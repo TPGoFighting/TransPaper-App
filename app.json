@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "TransPaper",
+    "slug": "tpaper",
+    "version": "1.2.0",
+    "runtimeVersion": "1.2.0",
+    "updates": {
+      "enabled": true,
+      "url": "https://tpaper.tpgofighting.top/api/ota/manifest",
+      "checkAutomatically": "NEVER",
+      "fallbackToCacheTimeout": 3000
+    },
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "tpaper",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "android": {
+      "package": "top.tpgofighting.tpaper",
+      "versionCode": 4,
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      },
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFFFFF",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 140
+        }
+      ],
+      "expo-sharing",
+      "expo-status-bar",
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#2563EB"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

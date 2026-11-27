@@ -1,0 +1,89 @@
+import { Stack, usePathname } from 'expo-router';
+import { useState, type ReactNode } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useReducedMotion } from 'react-native-reanimated';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { ApkUpgradeModal } from '@/components/motion/ApkUpgradeModal';
+import { OtaUpdateModal } from '@/components/motion/OtaUpdateModal';
+import { ToastProvider } from '@/components/motion/ToastHost';
+import { ActiveGenerationProvider, useActiveGeneration } from '@/context/ActiveGenerationContext';
+import { AuthProvider } from '@/context/AuthProvider';
+import { useNativeApkUpgrade } from '@/hooks/useNativeApkUpgrade';
+import { OtaCheckContext, useOtaUpdate } from '@/hooks/useOtaUpdate';
+import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
+
+function OtaWatcher({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { generating, restoring } = useActiveGeneration();
+  const suppressed = pathname.startsWith('/paper/') || generating || restoring;
+  const update = useOtaUpdate(suppressed);
+  const nativeApkUpgrade = useNativeApkUpgrade();
+  const [manualApk, setManualApk] = useState(false);
+  const idleTab = pathname === '/' || pathname === '/library' || pathname === '/me';
+  const settings = pathname === '/settings';
+  const otaVisible = idleTab || (settings && (update.manual || (manualApk && nativeApkUpgrade.visible)));
+  const apkVisible = !suppressed && update.status === 'idle' && nativeApkUpgrade.visible &&
+    (idleTab || (settings && manualApk));
+
+  async function checkForUpdate() {
+    if (await nativeApkUpgrade.refresh()) {
+      setManualApk(true);
+      return true;
+    }
+    return update.checkManually();
+  }
+
+  function reopenApk() {
+    nativeApkUpgrade.reopen();
+    setManualApk(true);
+  }
+
+  return (
+    <OtaCheckContext.Provider value={{
+      checkForUpdate, apkRelease: nativeApkUpgrade.available ? nativeApkUpgrade.release : null, reopenApk,
+    }}>
+      <OtaUpdateModal {...update} status={otaVisible ? update.status : 'idle'} />
+      {nativeApkUpgrade.release && (
+        <ApkUpgradeModal visible={apkVisible} release={nativeApkUpgrade.release}
+          onDownload={nativeApkUpgrade.openDownload} onShare={nativeApkUpgrade.shareDownloadUrl}
+          onDismiss={() => {
+            nativeApkUpgrade.dismiss();
+            setManualApk(false);
+          }} />
+      )}
+      {children}
+    </OtaCheckContext.Provider>
+  );
+}
+
+function Navigation() {
+  const reduced = useReducedMotion();
+  const { colors } = useTheme();
+  return (
+    <Stack screenOptions={{ headerShown: false, animation: reduced ? 'fade' : 'default', contentStyle: { backgroundColor: colors.canvas } }}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="paper/[slug]" options={{ animation: reduced ? 'fade' : 'slide_from_right' }} />
+    </Stack>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <ActiveGenerationProvider>
+              <ToastProvider>
+                <OtaWatcher>
+                  <Navigation />
+                </OtaWatcher>
+              </ToastProvider>
+            </ActiveGenerationProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
