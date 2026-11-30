@@ -1,15 +1,16 @@
 import { router, useFocusEffect } from 'expo-router';
-import { BookOpen, GraduationCap, LibraryBig, RotateCcw, School, Search, Sparkles, X } from 'lucide-react-native';
+import { Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, ScrollView, View } from 'react-native';
+import { FlatList, Keyboard, RefreshControl, ScrollView, View } from 'react-native';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { fetchPapers, type PaperSummary } from '@/api/tpaper';
-import { MascotView } from '@/components/MascotView';
 import { getPaperSchool, PaperCard } from '@/components/PaperCard';
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
-import { SegmentedControl } from '@/components/motion/SegmentedControl';
+import { EmptyLibraryArt } from '@/components/illustrations/AcademicArtwork';
+import { DragSheet } from '@/components/motion/DragSheet';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -25,7 +26,7 @@ const sourceOptions = [
   { key: 'sample', label: '精选样例' },
 ] as const;
 const sortOptions = [
-  { key: 'default', label: '默认排序' },
+  { key: 'default', label: '默认' },
   { key: 'progress', label: '最近有进度' },
   { key: 'questions', label: '题量最多' },
 ] as const;
@@ -72,29 +73,33 @@ function FilterRow<T extends string>({ label, options, value, onChange }: {
   onChange: (key: T) => void;
 }) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ gap: 6 }}
-      accessibilityRole="radiogroup"
-      accessibilityLabel={label}>
-      {options.map(({ key, label: optionLabel }) => {
-        const selected = key === value;
-        return (
-          <Button
-            key={key}
-            variant={selected ? 'secondary' : 'outline'}
-            size="sm"
-            className="rounded-full"
-            accessibilityRole="radio"
-            aria-checked={selected}
-            onPress={() => onChange(key)}>
-            <Text className="text-[13px]">{optionLabel}</Text>
-          </Button>
-        );
-      })}
-    </ScrollView>
+    <View className="gap-2">
+      <Text accessibilityRole="header" className="text-sm font-semibold">{label}</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+        accessibilityRole="radiogroup"
+        accessibilityLabel={label}>
+        {options.map(({ key, label: optionLabel }) => {
+          const selected = key === value;
+          return (
+            <Button
+              key={key}
+              variant={selected ? 'secondary' : 'outline'}
+              size="xs"
+              className="max-w-[160px]"
+              accessibilityLabel={optionLabel}
+              accessibilityRole="radio"
+              aria-checked={selected}
+              onPress={() => onChange(key)}>
+              <Text numberOfLines={1}>{optionLabel}</Text>
+            </Button>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -105,6 +110,8 @@ export default function LibraryScreen() {
   const [papers, setPapers] = useState<PaperSummary[]>([]);
   const [progressMap, setProgressMap] = useState<Awaited<ReturnType<typeof loadPaperProgressSummary>>>({});
   const [recentOrder, setRecentOrder] = useState<string[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const closeFilters = useCallback(() => setFilterOpen(false), []);
   const [source, setSource] = useState<Source>('all');
   const [school, setSchool] = useState(allSchools);
   const [subject, setSubject] = useState(allSubjects);
@@ -155,14 +162,19 @@ export default function LibraryScreen() {
   const subjects = useMemo(() => [allSubjects, ...new Set(papers.map((paper) => paper.subject?.trim()).filter(Boolean).sort(byName))], [papers]);
   const activeSchool = schools.includes(school) ? school : allSchools;
   const activeSubject = subjects.includes(subject) ? subject : allSubjects;
-  const hasFilters = !!query || source !== 'all' || school !== allSchools || subject !== allSubjects || sort !== 'default';
+  const activeFilterCount = Number(activeSchool !== allSchools) + Number(activeSubject !== allSubjects) + Number(sort !== 'default');
+  const hasFilters = !!query.trim() || source !== 'all' || activeFilterCount > 0;
+
+  function resetDetails() {
+    setSchool(allSchools);
+    setSubject(allSubjects);
+    setSort('default');
+  }
 
   function resetFilters() {
     setQuery('');
     setSource('all');
-    setSchool(allSchools);
-    setSubject(allSubjects);
-    setSort('default');
+    resetDetails();
   }
 
   const visiblePapers = useMemo(() => {
@@ -186,18 +198,10 @@ export default function LibraryScreen() {
     return matches;
   }, [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source]);
 
-  const overview = [
-    { label: '全部试卷', value: papers.length, Icon: LibraryBig },
-    {
-      label: '在练试卷',
-      value: papers.filter(({ id, questionCount }) => {
-        const answered = progressMap[id]?.answered ?? 0;
-        return answered > 0 && (questionCount <= 0 || answered < questionCount);
-      }).length,
-      Icon: BookOpen,
-    },
-    { label: '精选样例', value: papers.filter(({ isSample }) => isSample).length, Icon: Sparkles },
-  ];
+  const studyingCount = papers.filter(({ id, questionCount }) => {
+    const answered = progressMap[id]?.answered ?? 0;
+    return answered > 0 && (questionCount <= 0 || answered < questionCount);
+  }).length;
   const initialLoading = refreshing && papers.length === 0;
 
   return (
@@ -214,67 +218,70 @@ export default function LibraryScreen() {
               onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: item.id } })}
             />
           )}
-          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, gap: 10, paddingHorizontal: 20, paddingBottom: 20 }}
+          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, gap: 10, paddingHorizontal: 16, paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={refresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
           ListHeaderComponent={(
-            <View className="gap-3 pt-4 pb-2">
-              <Text accessibilityRole="header" className="text-[29px] font-extrabold tracking-tight">试卷库</Text>
-              <Card className="flex-row gap-0 px-1 py-3">
-                {overview.map(({ label, value, Icon }, index) => (
-                  <View key={label} className={index > 0 ? 'min-w-0 flex-1 gap-1 border-l border-border px-2.5' : 'min-w-0 flex-1 gap-1 px-2.5'}>
-                    <Icon color={colors.blueAccent} size={16} />
-                    {initialLoading ? <Skeleton className="h-7 w-10" /> : (
-                      <Text className="text-xl font-bold" style={{ fontVariant: ['tabular-nums'] }}>{value}</Text>
-                    )}
-                    <Text className="text-xs text-text-secondary">{label}</Text>
+            <View className="gap-2.5 pt-3 pb-1">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text accessibilityRole="header" className="text-[28px] leading-9 font-extrabold tracking-tight">试卷库</Text>
+                {!initialLoading && (
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge variant="secondary" className="rounded-full"><Text>{papers.length} 份</Text></Badge>
+                    <Badge variant="blue" className="rounded-full"><Text>{studyingCount} 在练</Text></Badge>
                   </View>
-                ))}
-              </Card>
-              <View className="relative justify-center">
-                <Input
-                  accessibilityLabel="搜索试卷"
-                  placeholder="搜索标题、学科、学校或年级"
-                  value={query}
-                  onChangeText={setQuery}
-                  returnKeyType="search"
-                  className={query ? 'rounded-2xl pr-12 pl-10 text-sm' : 'rounded-2xl pl-10 text-sm'}
-                />
-                <View pointerEvents="none" className="absolute left-3">
-                  <Search color={colors.textSecondary} size={18} />
-                </View>
-                {!!query && (
-                  <Button variant="ghost" size="icon" className="absolute top-0 right-0" accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
-                    <X color={colors.textSecondary} size={17} />
-                  </Button>
                 )}
               </View>
-              <SegmentedControl options={sourceOptions} value={source} onChange={setSource} />
-              <View className="gap-1">
-                <View className="flex-row items-center gap-2">
-                  <School color={colors.textSecondary} size={16} />
-                  <View className="min-w-0 flex-1">
-                    <FilterRow label="学校筛选" options={schools.map((key) => ({ key, label: key }))} value={activeSchool} onChange={setSchool} />
+              <View className="flex-row items-center gap-2">
+                <View className="relative min-w-0 flex-1 justify-center">
+                  <Input
+                    accessibilityLabel="搜索试卷"
+                    placeholder="搜索试卷"
+                    value={query}
+                    onChangeText={setQuery}
+                    returnKeyType="search"
+                    className={query ? 'h-11 pr-11 pl-10 text-sm' : 'h-11 pl-10 text-sm'}
+                  />
+                  <View pointerEvents="none" className="absolute left-3">
+                    <Search color={colors.textSecondary} size={17} />
                   </View>
-                </View>
-                <View className="flex-row items-center gap-2">
-                  <GraduationCap color={colors.textSecondary} size={16} />
-                  <View className="min-w-0 flex-1">
-                    <FilterRow label="学科筛选" options={subjects.map((key) => ({ key, label: key }))} value={activeSubject} onChange={setSubject} />
-                  </View>
-                </View>
-              </View>
-              <View className="gap-1">
-                <FilterRow label="试卷排序" options={sortOptions} value={sort} onChange={setSort} />
-                <View className="flex-row items-center justify-between gap-2">
-                  {!initialLoading && !failed && <Text className="text-xs text-text-secondary">{visiblePapers.length} 份试卷</Text>}
-                  {hasFilters && (
-                    <Button variant="ghost" size="sm" className="ml-auto" onPress={resetFilters}>
-                      <RotateCcw color={colors.blueAccent} size={14} />
-                      <Text className="text-xs text-blue-accent">重置筛选</Text>
+                  {!!query && (
+                    <Button variant="ghost" size="icon" className="absolute top-0 right-0 h-11" accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
+                      <X color={colors.textSecondary} size={16} />
                     </Button>
                   )}
                 </View>
+                <Button
+                  variant={filterOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+                  className="h-11 gap-1.5 px-3"
+                  accessibilityLabel={activeFilterCount ? `筛选，已启用 ${activeFilterCount} 项` : '筛选'}
+                  aria-expanded={filterOpen}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setFilterOpen(true);
+                  }}>
+                  <SlidersHorizontal color={filterOpen || activeFilterCount > 0 ? colors.blueAccent : colors.textSecondary} size={16} />
+                  <Text className="text-sm" numberOfLines={1}>筛选</Text>
+                  {activeFilterCount > 0 && (
+                    <View className="min-w-[18px] items-center justify-center rounded-full bg-blue-surface px-1">
+                      <Text className="text-[11px] leading-[18px] text-blue-accent">{activeFilterCount}</Text>
+                    </View>
+                  )}
+                </Button>
+              </View>
+              <View accessibilityRole="tablist" className="flex-row gap-0.5 rounded-xl border border-border bg-surface-subtle p-0.5">
+                {sourceOptions.map(({ key, label }) => (
+                  <Button
+                    key={key}
+                    accessibilityRole="tab"
+                    aria-selected={source === key}
+                    size="xs"
+                    variant={source === key ? 'secondary' : 'ghost'}
+                    className="flex-1 px-1"
+                    onPress={() => setSource(key)}>
+                    <Text numberOfLines={1}>{label}</Text>
+                  </Button>
+                ))}
               </View>
               {failed && visiblePapers.length > 0 && (
                 <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -286,7 +293,7 @@ export default function LibraryScreen() {
           )}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
             <Card className="items-center gap-3 px-4 py-6">
-              <MascotView pose="think" size={64} />
+              <EmptyLibraryArt size={148} />
               <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red' : 'text-center font-semibold'}>
                 {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
               </Text>
@@ -296,6 +303,26 @@ export default function LibraryScreen() {
             </Card>
           )}
         />
+        <DragSheet visible={filterOpen} title="筛选试卷" height={368} onClose={closeFilters}>
+          <View className="flex-1 px-5">
+            <ScrollView
+              className="flex-1"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 12, paddingTop: 4, paddingBottom: 10 }}>
+              <FilterRow label="学校" options={schools.map((key) => ({ key, label: key }))} value={activeSchool} onChange={setSchool} />
+              <FilterRow label="学科" options={subjects.map((key) => ({ key, label: key }))} value={activeSubject} onChange={setSubject} />
+              <FilterRow label="排序" options={sortOptions} value={sort} onChange={setSort} />
+            </ScrollView>
+            <View className="flex-row gap-2 border-t border-border pt-3 pb-2.5">
+              <Button variant="outline" size="xs" disabled={!activeFilterCount} onPress={resetDetails}>
+                <Text>重置</Text>
+              </Button>
+              <Button size="xs" className="flex-1" onPress={closeFilters}>
+                <Text>查看 {visiblePapers.length} 份试卷</Text>
+              </Button>
+            </View>
+          </View>
+        </DragSheet>
       </SafeAreaView>
     </View>
   );

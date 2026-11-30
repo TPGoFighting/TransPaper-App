@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 import { TextClassContext } from './Text';
 
-const badgeVariants = cva('flex-row items-center gap-1 self-start rounded-full border px-2 py-1', {
+const badgeVariants = cva('flex-row items-center gap-1 self-start rounded-md border px-2 py-0.5', {
   variants: {
     variant: {
       default: 'border-transparent bg-primary',
@@ -22,7 +22,7 @@ const badgeVariants = cva('flex-row items-center gap-1 self-start rounded-full b
   defaultVariants: { variant: 'default' },
 });
 
-const badgeTextVariants = cva('text-xs font-semibold', {
+const badgeTextVariants = cva('text-[11px] leading-4 font-semibold', {
   variants: {
     variant: {
       default: 'text-on-primary',

@@ -15,7 +15,6 @@ import type { JobState } from '@/api/tpaper';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -66,18 +65,18 @@ export function PipelineProgressCard({ job, paused = false, onStart, onReset }: 
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
   return (
-    <Card className="gap-3 rounded-3xl px-4">
+    <Card className="gap-3">
       <View className="flex-row items-center gap-2.5">
-        <View className="size-9 items-center justify-center rounded-xl bg-surface-subtle">
+        <View className="size-[34px] items-center justify-center rounded-lg bg-blue-soft">
           <StatusIcon color={statusColor} size={19} />
         </View>
-        <Text accessibilityRole="header" className="min-w-0 flex-1 text-lg font-bold">{title}</Text>
-        <Badge variant={ready ? 'green' : failed ? 'red' : paused ? 'orange' : 'blue'}>
+        <Text accessibilityRole="header" className="min-w-0 flex-1 text-base leading-6 font-bold">{title}</Text>
+        <Badge variant={ready ? 'green' : failed ? 'red' : paused ? 'orange' : 'blue'} className="self-center">
           <Text style={{ fontVariant: ['tabular-nums'] }}>{Math.round(percent)}%</Text>
         </Badge>
       </View>
       <View
-        className="relative h-1.5 overflow-hidden rounded-full bg-blue-surface"
+        className="relative h-1 overflow-hidden rounded-full bg-blue-surface"
         accessibilityRole="progressbar"
         accessibilityLabel="试卷生成进度"
         aria-valuemin={0}
@@ -90,8 +89,7 @@ export function PipelineProgressCard({ job, paused = false, onStart, onReset }: 
       {!!job?.liveActivity && !ready && (
         <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-text-secondary">{job.liveActivity}</Text>
       )}
-      <Separator />
-      <View className="gap-1">
+      <View className="gap-0.5 rounded-xl bg-surface-subtle p-1.5">
         {stages.map((label, index) => {
           const done = ready || index < stage;
           const current = !ready && !failed && index === stage;
@@ -101,15 +99,15 @@ export function PipelineProgressCard({ job, paused = false, onStart, onReset }: 
               accessible
               accessibilityLabel={`${label}，${done ? '已完成' : current ? (paused ? '已暂停' : '进行中') : '待开始'}`}
               className={current
-                ? `min-h-9 flex-row items-center gap-2 rounded-xl px-2 py-1 ${paused ? 'bg-orange-soft' : 'bg-blue-soft'}`
-                : 'min-h-9 flex-row items-center gap-2 px-2 py-1'}>
-              <View className={done ? 'size-6 items-center justify-center rounded-full bg-green-soft' : 'size-6 items-center justify-center rounded-full border border-border bg-surface'}>
-                {done ? <Check color={colors.green} size={14} /> : (
-                  <Text className="text-xs font-semibold text-text-secondary">{index + 1}</Text>
+                ? `min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-0.5 ${paused ? 'bg-orange-soft' : 'bg-blue-soft'}`
+                : 'min-h-8 flex-row items-center gap-2 px-2 py-0.5'}>
+              <View className={done ? 'size-5 items-center justify-center rounded-full bg-green-soft' : 'size-5 items-center justify-center rounded-full border border-border bg-surface'}>
+                {done ? <Check color={colors.green} size={12} /> : (
+                  <Text className="text-[11px] font-semibold text-text-secondary tabular-nums">{index + 1}</Text>
                 )}
               </View>
               <Text className={current ? 'min-w-0 flex-1 text-sm font-semibold' : 'min-w-0 flex-1 text-sm text-text-secondary'}>{label}</Text>
-              {current && <Badge variant={paused ? 'orange' : 'blue'}><Text>{paused ? '已暂停' : '进行中'}</Text></Badge>}
+              {current && <Badge variant={paused ? 'orange' : 'blue'} className="self-center"><Text>{paused ? '已暂停' : '进行中'}</Text></Badge>}
             </View>
           );
         })}

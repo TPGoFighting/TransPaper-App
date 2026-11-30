@@ -1,16 +1,16 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { ArrowRight, Atom, Calculator, ChevronRight, Cpu, Orbit, School } from 'lucide-react-native';
+import { ArrowRight, ChevronRight } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useResolveClassNames } from 'uniwind';
 
 import { fetchPapers, type PaperSummary } from '@/api/tpaper';
-import { MascotView } from '@/components/MascotView';
-import { getPaperSchool, PaperCard, PaperSubjectBadge } from '@/components/PaperCard';
+import { getPaperSchool, PaperCard } from '@/components/PaperCard';
 import { UploadWorkbench } from '@/components/UploadWorkbench';
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
+import { SubjectEmblem, WorkbenchHeroArt } from '@/components/illustrations/AcademicArtwork';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -22,12 +22,12 @@ import { useTheme } from '@/theme/ThemeProvider';
 const logo = require('@/assets/brand/tp-logo.png');
 const sampleRows = [
   [
-    { id: 'calculus-midterm', title: '微积分', Icon: Calculator, tint: 'surfaceSubtle', ink: 'ink' },
-    { id: 'njupt-physics-exam', title: '大学物理', Icon: Atom, tint: 'blueSoft', ink: 'blueAccent' },
+    { id: 'calculus-midterm', title: '微积分', subject: 'calculus' },
+    { id: 'njupt-physics-exam', title: '大学物理', subject: 'physics' },
   ],
   [
-    { id: 'os-exam-b', title: '操作系统', Icon: Cpu, tint: 'orangeSoft', ink: 'orange' },
-    { id: 'physics-mechanics', title: '高考物理', Icon: Orbit, tint: 'blueSoft', ink: 'blueAccent' },
+    { id: 'os-exam-b', title: '操作系统', subject: 'os' },
+    { id: 'physics-mechanics', title: '高考物理', subject: 'mechanics' },
   ],
 ] as const;
 
@@ -37,7 +37,7 @@ function openPaper(id: string) {
 
 export default function WorkbenchScreen() {
   const { colors } = useTheme();
-  const sampleButton = useResolveClassNames('min-w-0 flex-1');
+  const sampleButton = useResolveClassNames('h-[94px] min-w-0 flex-1');
   const [recent, setRecent] = useState<PaperSummary[]>([]);
   const [lastStudied, setLastStudied] = useState<PaperSummary | null>(null);
   const [samples, setSamples] = useState<Record<string, PaperSummary>>({});
@@ -76,22 +76,18 @@ export default function WorkbenchScreen() {
   const generated = recent.filter(({ isSample }) => !isSample);
   const prioritizeStudy = !!latest && !generating && !restoring;
   const continueCard = latest && (
-    <Card className="gap-3 rounded-3xl border-blue-border bg-blue-soft px-4">
+    <Card className="gap-2.5 border-blue-border bg-blue-soft">
       <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <Text accessibilityRole="header" className="text-sm font-semibold text-blue-accent">继续学习</Text>
-        {total > 0 && <Text className="text-xs font-semibold text-blue-accent">已答 {answered}/{total} 题</Text>}
+        {total > 0 && <Text className="text-xs font-semibold text-blue-accent tabular-nums">已答 {answered}/{total} 题</Text>}
       </View>
       <Text className="text-lg leading-6 font-bold">{latest.title}</Text>
-      <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-        {!!latest.subject && <PaperSubjectBadge subject={latest.subject} />}
-        <View className="max-w-full flex-row items-center gap-1.5">
-          <School color={colors.textSecondary} size={14} />
-          <Text className="shrink text-xs text-text-secondary">{getPaperSchool(samples[latest.id] ?? latest)}</Text>
-        </View>
-      </View>
+      <Text className="text-xs leading-4 text-text-secondary">
+        {[latest.subject?.trim(), getPaperSchool(samples[latest.id] ?? latest)].filter(Boolean).join(' · ')}
+      </Text>
       {total > 0 && (
         <View
-          className="h-1.5 overflow-hidden rounded-full bg-blue-surface"
+          className="h-[3px] overflow-hidden rounded-full bg-blue-surface"
           accessibilityRole="progressbar"
           accessibilityLabel="答题进度"
           aria-valuemin={0}
@@ -100,7 +96,7 @@ export default function WorkbenchScreen() {
           <View className="h-full rounded-full bg-blue-accent" style={{ width: `${answered / total * 100}%` }} />
         </View>
       )}
-      <Button size="sm" className="self-start" onPress={() => openPaper(latest.id)}>
+      <Button className="w-full" onPress={() => openPaper(latest.id)}>
         <Text>继续刷题</Text>
         <ArrowRight color={colors.onPrimary} size={16} />
       </Button>
@@ -112,14 +108,14 @@ export default function WorkbenchScreen() {
       <WhiteGridBackground />
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
         <ScrollView
-          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: 24, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 }}
+          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: 19, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled">
           <View className="min-h-14 flex-row items-center justify-between gap-3">
             <View className="shrink flex-row items-center gap-2.5">
               <Image source={logo} style={{ width: 32, height: 32 }} contentFit="contain" />
               <Text accessibilityRole="header" className="shrink text-[27px] font-extrabold tracking-tight">TransPaper</Text>
             </View>
-            <MascotView pose="greet" size={48} />
+            <WorkbenchHeroArt size={72} />
           </View>
 
           {prioritizeStudy && continueCard}
@@ -130,25 +126,23 @@ export default function WorkbenchScreen() {
             <Text accessibilityRole="header" className="text-xl font-bold">精选样例</Text>
             {sampleRows.map((row) => (
               <View key={row[0].id} className="flex-row gap-2.5">
-                {row.map(({ id, title, Icon, tint, ink }) => {
+                {row.map(({ id, title, subject }) => {
                   const paper = samples[id] ?? recent.find((item) => item.id === id);
                   return (
                     <PressableScale key={id} style={sampleButton} onPress={() => openPaper(id)}>
-                      <Card className="flex-1 gap-2 px-3 py-3">
-                        <View className="flex-row items-center justify-between gap-2">
-                          <View className="size-8 items-center justify-center rounded-lg" style={{ backgroundColor: colors[tint] }}>
-                            <Icon color={colors[ink]} size={18} />
+                      <Card className="flex-1 justify-between gap-0 px-3 py-2.5">
+                        <View className="flex-row items-center gap-1.5">
+                          <SubjectEmblem subject={subject} size={34} />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-sm leading-5 font-bold" numberOfLines={1}>{title}</Text>
+                            <Text className="text-xs leading-4 text-text-secondary" numberOfLines={1}>{getPaperSchool(paper ?? { id })}</Text>
                           </View>
-                          <ChevronRight color={colors.textSecondary} size={15} />
+                          <ChevronRight color={colors.textSecondary} size={14} />
                         </View>
-                        <View className="gap-1">
-                          <Text className="text-[15px] font-bold">{title}</Text>
-                          <Text className="text-xs text-text-secondary">{getPaperSchool(paper ?? { id })}</Text>
-                        </View>
-                        {!!paper && (
-                          <View className="mt-auto flex-row flex-wrap gap-x-2 gap-y-1">
-                            {paper.totalPoints > 0 && <Text className="text-xs font-medium text-text-secondary">{paper.totalPoints} 分</Text>}
-                            {paper.questionCount > 0 && <Text className="text-xs font-medium text-text-secondary">{paper.questionCount} 题</Text>}
+                        {!!paper && (paper.totalPoints > 0 || paper.questionCount > 0) && (
+                          <View className="flex-row items-center gap-2 border-t border-border pt-1.5">
+                            {paper.totalPoints > 0 && <Text className="text-xs text-text-secondary tabular-nums">{paper.totalPoints} 分</Text>}
+                            {paper.questionCount > 0 && <Text className="text-xs text-text-secondary tabular-nums">{paper.questionCount} 题</Text>}
                           </View>
                         )}
                       </Card>

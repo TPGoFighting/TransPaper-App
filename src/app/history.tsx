@@ -1,12 +1,14 @@
 import { router, useFocusEffect } from 'expo-router';
-import { Clock, History } from 'lucide-react-native';
+import { Clock } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
+import { EmptyLibraryArt } from '@/components/illustrations/AcademicArtwork';
 import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
+import { Button } from '@/components/ui/Button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { clearRecentPapers, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
@@ -52,15 +54,13 @@ export default function HistoryScreen() {
 
   return (
     <AccountScreen title="浏览记录" action={papers.length > 0 && !loading && !failed
-      ? <ActionButton label="清空记录" secondary onPress={confirmClear} /> : undefined}>
+      ? <Button variant="secondary" size="sm" className="h-auto min-h-9 shrink py-1.5" onPress={confirmClear}><Text>清空记录</Text></Button> : undefined}>
       {loading && <ActivityIndicator color={colors.blueAccent} accessibilityLabel="加载浏览记录" />}
       {!loading && (failed ? (
         <Text accessibilityRole="alert" className="rounded-xl border border-red-border bg-red-soft p-4 text-sm text-red">无法读取浏览记录</Text>
       ) : papers.length === 0 ? (
-        <Card className="items-center rounded-3xl px-5 py-8">
-          <View className="size-14 items-center justify-center rounded-2xl bg-blue-soft">
-            <History size={25} color={colors.blueAccent} />
-          </View>
+        <Card className="items-center rounded-3xl py-6">
+          <EmptyLibraryArt size={144} />
           <View className="gap-1">
             <CardTitle className="text-center">暂无浏览记录</CardTitle>
             <CardDescription className="text-center">看过的试卷会出现在这里。</CardDescription>

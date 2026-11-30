@@ -4,7 +4,9 @@ import { Image } from 'expo-image';
 import { Check, ChevronDown, ChevronRight, ChevronUp, ClipboardList, Star, X } from 'lucide-react-native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  GestureDetector, GestureStateManager, ScrollView as RNGHScrollView, usePanGesture,
+} from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, cubicBezier, Easing, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion,
   useSharedValue, withSequence, withSpring, withTiming,
@@ -85,6 +87,9 @@ function blankValues(answer: string, count: number): string[] {
 function blankLabel(blank: NonNullable<Question['blanks']>[number], index: number) {
   return blank.label?.trim() || '第 ' + (index + 1) + ' 空';
 }
+
+const AnimatedScrollView = Animated.createAnimatedComponent(RNGHScrollView);
+const scrollOverflowTolerance = 8;
 
 const emptyAnswers: ExamProgress['answers'] = {};
 const lightImpact = Haptics.ImpactFeedbackStyle.Light;
@@ -283,11 +288,12 @@ export function NativeExamRunner({
   const scrollY = useSharedValue(0);
   const layoutHeight = useSharedValue(0);
   const contentHeight = useSharedValue(0);
-  const beganAtTop = useSharedValue(false);
-  const beganAtBottom = useSharedValue(false);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentSize, setContentSize] = useState({ index: initialIndex, height: 0 });
+  const touchStart = useSharedValue({ x: 0, y: 0 });
+  const edgesAtTouchStart = useSharedValue({ top: false, bottom: false });
   const dragDirection = useSharedValue(0);
   const startY = useSharedValue(0);
-  const activationY = useSharedValue(0);
   const committing = useSharedValue(false);
 
   const examMode = mode === 'exam';
@@ -399,74 +405,96 @@ export function NativeExamRunner({
     onStepQuestion(direction, velocity);
   }, [onStepQuestion]);
 
-  const scrollGesture = useMemo(() => Gesture.Native(), []);
+  const scrollEnabled = viewportHeight > 0 && contentSize.index === index
+    && contentSize.height > viewportHeight + scrollOverflowTolerance;
   const onScroll = useAnimatedScrollHandler((event) => {
     "worklet";
     scrollY.set(event.contentOffset.y);
   });
 
-  const pan = useMemo(() => Gesture.Pan()
-    .enabled(!busy && !drawerOpen && !explanationOpen && !keyboardVisible)
-    .activeOffsetY([-12, 12])
-    .failOffsetX([-16, 16])
-    .simultaneousWithExternalGesture(scrollGesture)
-    .onBegin(() => {
+  const pan = usePanGesture({
+    enabled: !busy && !drawerOpen && !explanationOpen && !keyboardVisible,
+    manualActivation: true,
+    maxPointers: 1,
+    onTouchesDown: ({ allTouches, handlerTag, numberOfTouches }) => {
       "worklet";
+      if (committing.get() || numberOfTouches !== 1) {
+        GestureStateManager.fail(handlerTag);
+        return;
+      }
+      const { absoluteX, absoluteY } = allTouches[0];
+      touchStart.set({ x: absoluteX, y: absoluteY });
+      dragDirection.set(0);
       const viewport = layoutHeight.get();
       const content = contentHeight.get();
       const offset = scrollY.get();
-      const measured = viewport > 0 && content > 0;
-      const fits = content <= viewport + 4;
-      // A scroll that starts away from an edge cannot turn the page on release.
-      beganAtTop.set(measured && (fits || offset <= 2));
-      beganAtBottom.set(measured && (fits || offset + viewport >= content - 4));
-      dragDirection.set(0);
-    })
-    .onStart(({ translationY }) => {
+      const fits = content <= viewport + scrollOverflowTolerance;
+      edgesAtTouchStart.set({
+        top: fits || offset <= 4,
+        bottom: fits || offset + viewport >= content - scrollOverflowTolerance,
+      });
+    },
+    onTouchesMove: ({ allTouches, handlerTag }) => {
       "worklet";
-      if (committing.get()) return;
-      if (translationY > 0 && beganAtTop.get()) dragDirection.set(1);
-      if (translationY < 0 && beganAtBottom.get()) dragDirection.set(-1);
-      if (!dragDirection.get()) return;
+      if (dragDirection.get() || !allTouches.length) return;
+      const { absoluteX, absoluteY } = allTouches[0];
+      const start = touchStart.get();
+      const dx = Math.abs(absoluteX - start.x);
+      const dy = absoluteY - start.y;
+      if (dx >= 12 && dx >= Math.abs(dy)) {
+        GestureStateManager.fail(handlerTag);
+        return;
+      }
+      if (Math.abs(dy) < 12) return;
+      // A drag started inside the scroll range belongs to the ScrollView until release.
+      const edges = edgesAtTouchStart.get();
+      if (dy > 0 ? !edges.top : !edges.bottom) {
+        GestureStateManager.fail(handlerTag);
+        return;
+      }
+      dragDirection.set(dy > 0 ? 1 : -1);
+      GestureStateManager.activate(handlerTag);
+    },
+    onActivate: () => {
+      "worklet";
       cancelAnimation(translateY);
       cancelAnimation(questionOpacity);
       startY.set(translateY.get());
-      activationY.set(translationY);
-    })
-    .onUpdate(({ translationY }) => {
+    },
+    onUpdate: ({ translationY }) => {
       "worklet";
       const direction = dragDirection.get();
-      if (reduceMotion || committing.get() || !direction) return;
-      const dy = direction * Math.max(0, direction * (translationY - activationY.get()));
+      if (reduceMotion || !direction) return;
+      const dy = direction * Math.max(0, direction * translationY);
       const atBoundary = direction > 0 ? previous === undefined : next === undefined;
       const offset = startY.get() + (atBoundary ? rubberband(dy, height) : dy);
       translateY.set(offset);
-      questionOpacity.set(Math.max(0.35, 1 - Math.abs(offset) / height));
-    })
-    .onEnd(({ translationY, velocityY }, success) => {
+      questionOpacity.set(1 - Math.min(0.18, Math.abs(offset) / height * 0.4));
+    },
+    onDeactivate: ({ translationY, velocityY, canceled }) => {
       "worklet";
       const direction = dragDirection.get();
-      if (committing.get() || !direction) return;
-      const velocity = success ? velocityY : 0;
-      const projected = translationY + project(velocity);
-      const threshold = Math.min(height * 0.24, 120);
+      if (!direction) return;
+      const velocity = canceled ? 0 : velocityY;
+      const threshold = Math.min(height * 0.14, 96);
+      const projected = translationY + Math.max(-threshold, Math.min(threshold, project(velocity)));
       const target = direction > 0 ? previous : next;
-      if (success && target !== undefined && direction * translationY > 0 && direction * projected > threshold) {
+      if (!canceled && target !== undefined && direction * translationY >= 16 && direction * projected >= threshold) {
         committing.set(true);
         scheduleOnRN(onSwipe, -direction, velocity);
       } else if (!reduceMotion) {
         translateY.set(withSpring(0, { ...pageSpring, velocity }));
         questionOpacity.set(withTiming(1, cardTurn));
       }
-    }), [busy, drawerOpen, explanationOpen, keyboardVisible, scrollGesture, layoutHeight, contentHeight, scrollY,
-    beganAtTop, beganAtBottom, dragDirection, committing, startY, activationY, translateY, questionOpacity,
-    previous, next, height, reduceMotion, onSwipe]);
+    },
+  });
 
   const canvasStyle = useAnimatedStyle(() => {
     "worklet";
+    const offset = translateY.get();
     return {
       opacity: questionOpacity.get(),
-      transform: [{ translateY: translateY.get() }],
+      transform: [{ translateY: offset }, { scale: 1 - Math.min(0.025, Math.abs(offset) / height * 0.08) }],
     };
   });
   const progressStyle = useAnimatedStyle(() => {
@@ -640,7 +668,7 @@ export function NativeExamRunner({
     return !examMode && progress.wrongIds.includes(item.id) ? 'wrong' : 'answered';
   }
 
-  return (
+  const content = (
     <View style={styles.root}>
       <View
         style={styles.progressTrack}
@@ -684,13 +712,20 @@ export function NativeExamRunner({
           </PressableScale>
         </View>
       )}
-      <GestureDetector gesture={pan} touchAction="pan-y">
+      <View style={styles.viewport} onLayout={(event) => {
+        const measuredHeight = event.nativeEvent.layout.height;
+        layoutHeight.set(measuredHeight);
+        setViewportHeight(measuredHeight);
+      }}>
         <Animated.View style={[styles.canvas, canvasStyle]} collapsable={false}>
-          <GestureDetector gesture={scrollGesture} touchAction="auto">
-            <Animated.ScrollView key={question.id} nestedScrollEnabled keyboardShouldPersistTaps="handled"
+            <AnimatedScrollView key={question.id} simultaneousWith={pan} scrollEnabled={scrollEnabled}
+              nestedScrollEnabled keyboardShouldPersistTaps="handled"
               overScrollMode="never" bounces={false} scrollEventThrottle={16} onScroll={onScroll}
-              onLayout={(event) => layoutHeight.set(event.nativeEvent.layout.height)}
-              onContentSizeChange={(_width, measuredHeight) => contentHeight.set(measuredHeight)}
+              onContentSizeChange={(_width, measuredHeight) => {
+                contentHeight.set(measuredHeight);
+                setContentSize((size) => size.index === index && size.height === measuredHeight
+                  ? size : { index, height: measuredHeight });
+              }}
               contentContainerStyle={styles.body}>
               <View style={styles.badges}>
                 <Text style={styles.badge}>{questionTypes[question.type]}</Text>
@@ -827,10 +862,9 @@ export function NativeExamRunner({
                   }))}
                 />}
               </View>
-            </Animated.ScrollView>
-          </GestureDetector>
+            </AnimatedScrollView>
         </Animated.View>
-      </GestureDetector>
+      </View>
       {!keyboardVisible && (
         <View style={[styles.footer, { paddingBottom: Math.max(bottom, 8) }]}>
           <PressableScale disabled={busy || previous === undefined} onPress={() => onStepQuestion(-1)} style={[styles.action, styles.footerSide, (busy || previous === undefined) && styles.disabled]}>
@@ -869,6 +903,7 @@ export function NativeExamRunner({
       )}
     </View>
   );
+  return <GestureDetector gesture={pan} touchAction="pan-y">{content}</GestureDetector>;
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
@@ -876,8 +911,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   progressTrack: { height: 2.5, backgroundColor: colors.blueSurface, overflow: 'hidden' },
   progressFill: { ...StyleSheet.absoluteFill, backgroundColor: colors.blueAccent },
   top: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12,
-    backgroundColor: colors.canvas, minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14,
+    backgroundColor: colors.canvas, minHeight: 48, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
   },
   icon: { minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   starred: { backgroundColor: colors.yellowSoft },
@@ -892,8 +927,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   starButton: { marginLeft: 'auto' },
   mode: { paddingHorizontal: 12, paddingVertical: 4, justifyContent: 'center', borderRadius: 12, backgroundColor: colors.surfaceSubtle },
   activeMode: { color: colors.blueAccent, backgroundColor: colors.blueSoft, borderRadius: 6 },
+  viewport: { flex: 1, overflow: 'hidden' },
   canvas: { flex: 1 },
-  body: { padding: 16, gap: 14 },
+  body: { paddingHorizontal: 14, paddingVertical: 10, gap: 10 },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: colors.blueSoft, color: colors.ink, fontSize: 12, fontWeight: '700' },
   languageGroup: { marginLeft: 'auto', flexDirection: 'row', padding: 2, borderRadius: 18, backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
@@ -901,13 +937,13 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   languageSelected: { backgroundColor: colors.blueSoft },
   languageLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
   languageSelectedLabel: { color: colors.blueAccent },
-  heading: { color: colors.ink, fontSize: 20, fontWeight: '800', lineHeight: 28 },
+  heading: { color: colors.ink, fontSize: 20, fontWeight: '800', lineHeight: 26 },
   stemPrimary: { fontSize: 18, fontWeight: '700', lineHeight: 25 },
   stemTranslation: { marginTop: 4 },
   stemSecondary: { color: colors.textSecondary, fontSize: 15, fontWeight: '400', lineHeight: 21 },
   questionImage: { width: '100%', height: 220, backgroundColor: colors.surface },
-  answers: { gap: 8 },
-  option: { minHeight: 50, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 10, paddingLeft: 12, backgroundColor: colors.surface, justifyContent: 'center', overflow: 'hidden' },
+  answers: { gap: 6 },
+  option: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: colors.surface, justifyContent: 'center', overflow: 'hidden' },
   optionLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   verdictBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
   optionKeyBadge: {
@@ -942,7 +978,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   correctStamp: { borderColor: colors.green, color: colors.green, backgroundColor: colors.greenSoft },
   wrongStamp: { borderColor: colors.red, color: colors.red, backgroundColor: colors.redSoft },
   result: { marginHorizontal: 16, marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: colors.blueSoft, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-  footer: { flexDirection: 'row', paddingHorizontal: 12, paddingTop: 8, gap: 6, backgroundColor: colors.canvas, borderTopWidth: 1, borderColor: colors.border },
+  footer: { flexDirection: 'row', paddingHorizontal: 14, paddingTop: 6, gap: 8, backgroundColor: colors.canvas, borderTopWidth: 1, borderColor: colors.border },
   footerSide: { flex: 1 },
   action: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 8, borderRadius: 10, backgroundColor: colors.surfaceSubtle },
   navLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 },

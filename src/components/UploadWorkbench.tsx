@@ -268,22 +268,22 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
       ) : (
         <>
           <Text accessibilityRole="header" className="text-xl font-bold">导入试卷</Text>
-          <Card className="gap-2 rounded-3xl px-3 py-3">
-            <View className="flex-row gap-2">
-              <ImportButton Icon={FileUp} title="导入文件" formats="PDF / Word (.docx) / TXT"
-                highlighted disabled={disabled} onPress={chooseFile} />
-              <ImportButton Icon={ClipboardPaste} title="粘贴文本" highlighted={showText} expanded={showText}
+          <View className="gap-2.5">
+            <View className="flex-row gap-2.5">
+              <ImportButton Icon={FileUp} title="导入文件" formats="PDF / Word / TXT"
+                disabled={disabled} onPress={chooseFile} />
+              <ImportButton Icon={ClipboardPaste} title="粘贴文本" formats="快速识别粘贴文本" expanded={showText}
                 disabled={disabled} onPress={() => {
                   if (showText) Keyboard.dismiss();
                   setShowText(!showText);
                 }} />
             </View>
-            <View className="flex-row gap-2">
-              <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImage(true)} />
-              <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImage(false)} />
+            <View className="flex-row gap-2.5">
+              <ImportButton Icon={Camera} title="拍照识题" formats="拍摄纸质试卷" disabled={disabled} onPress={() => chooseImage(true)} />
+              <ImportButton Icon={Images} title="相册选图" formats="导入试卷图片" disabled={disabled} onPress={() => chooseImage(false)} />
             </View>
             {busy && <Text accessibilityLiveRegion="polite" className="text-center text-xs text-text-secondary">正在处理导入…</Text>}
-          </Card>
+          </View>
           {showText && (
             <Card className="gap-2 px-3 py-3">
               <Input
@@ -331,26 +331,27 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
   );
 }
 
-function ImportButton({ Icon, title, formats, onPress, highlighted, expanded, disabled }: {
+function ImportButton({ Icon, title, formats, onPress, expanded, disabled }: {
   Icon: LucideIcon;
   title: string;
-  formats?: string;
+  formats: string;
   onPress: () => void;
-  highlighted?: boolean;
   expanded?: boolean;
   disabled: boolean;
 }) {
   const { colors } = useTheme();
   return (
     <Button
-      variant={highlighted ? 'secondary' : 'outline'}
+      variant={expanded ? 'secondary' : 'outline'}
       disabled={disabled}
       aria-expanded={expanded}
       onPress={onPress}
-      className="h-auto min-w-0 flex-1 flex-col items-start gap-1.5 px-3 py-2.5">
-      <Icon color={highlighted ? colors.blueAccent : colors.ink} size={20} />
-      <Text className="text-sm font-bold">{title}</Text>
-      {!!formats && <Text className="text-xs text-text-secondary">{formats}</Text>}
+      className="h-[104px] min-w-0 flex-1 flex-col items-stretch justify-start gap-1 rounded-2xl px-3 pt-3">
+      <View className="mb-0.5 size-[34px] items-center justify-center rounded-lg bg-blue-soft">
+        <Icon color={colors.blueAccent} size={18} />
+      </View>
+      <Text className="text-sm leading-5 font-bold text-ink" numberOfLines={1}>{title}</Text>
+      <Text className="text-xs leading-4 font-normal text-text-secondary" numberOfLines={1}>{formats}</Text>
     </Button>
   );
 }

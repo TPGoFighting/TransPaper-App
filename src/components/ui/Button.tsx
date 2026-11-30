@@ -7,7 +7,8 @@ import { cn } from '@/lib/utils';
 
 import { TextClassContext } from './Text';
 
-const buttonVariants = cva('min-h-12 min-w-12 flex-row items-center justify-center gap-2 rounded-xl', {
+// Override PressableScale's 48dp layout minimum. Its hitSlop still expands the touch area.
+const buttonVariants = cva('min-h-0 min-w-0 flex-row items-center justify-center gap-2', {
   variants: {
     variant: {
       default: 'bg-primary',
@@ -17,16 +18,17 @@ const buttonVariants = cva('min-h-12 min-w-12 flex-row items-center justify-cent
       destructive: 'border border-red-border bg-red-soft',
     },
     size: {
-      default: 'h-12 px-4',
-      sm: 'h-12 px-3',
-      lg: 'h-14 px-6',
-      icon: 'size-12',
+      xs: 'h-8 gap-1.5 rounded-lg px-2.5',
+      sm: 'h-9 gap-1.5 rounded-xl px-3.5',
+      default: 'h-11 rounded-xl px-4',
+      lg: 'h-12 rounded-2xl px-5',
+      icon: 'size-10 rounded-xl',
     },
   },
   defaultVariants: { variant: 'default', size: 'default' },
 });
 
-const buttonTextVariants = cva('font-semibold', {
+const buttonTextVariants = cva('shrink font-semibold', {
   variants: {
     variant: {
       default: 'text-on-primary',
@@ -35,7 +37,7 @@ const buttonTextVariants = cva('font-semibold', {
       ghost: 'text-ink',
       destructive: 'text-red',
     },
-    size: { default: 'text-base', sm: 'text-sm', lg: 'text-lg', icon: 'text-base' },
+    size: { xs: 'text-xs', sm: 'text-sm', default: 'text-base', lg: 'text-lg', icon: 'text-base' },
   },
   defaultVariants: { variant: 'default', size: 'default' },
 });

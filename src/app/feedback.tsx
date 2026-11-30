@@ -69,12 +69,12 @@ export default function FeedbackScreen() {
 
   return (
     <AccountScreen title="帮助与反馈">
-      <Card className="flex-row flex-wrap items-center gap-3 rounded-3xl px-4">
+      <Card className="flex-row flex-wrap items-center rounded-3xl">
         <View className="size-12 items-center justify-center rounded-xl bg-surface-subtle">
           <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 36, height: 36 }} contentFit="contain" />
         </View>
-        <Text className="flex-1 text-lg font-bold">TransPaper</Text>
-        <Badge variant="outline"><Text>v{version}</Text></Badge>
+        <Text className="min-w-0 flex-1 text-lg font-bold">TransPaper</Text>
+        <Badge variant="outline" className="self-center"><Text>v{version}</Text></Badge>
       </Card>
       <AccountSection title="常见问题">
         <View>
@@ -98,7 +98,7 @@ export default function FeedbackScreen() {
       <AccountSection title="提交反馈">
         <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
           {categories.map((item) => (
-            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="rounded-full"
+            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="h-auto min-h-9 rounded-full py-1.5"
               disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
               onPress={() => setCategory(item)}>
               <Text>{item}</Text>

@@ -5,7 +5,6 @@ import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SamplePaper } from '@/api/tpaper';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Separator } from '@/components/ui/Separator';
@@ -44,9 +43,9 @@ export function ExamPortal({
   const total = paper.questions.length;
   const canResume = answered > 0 && answered < total;
   const stats = [
-    { label: '总题量', value: total },
-    { label: '已作答', value: answered },
-    { label: '单选得分率', value: choiceMax ? `${Math.round(choiceScore / choiceMax * 100)}%` : '—' },
+    { label: '总题', value: total },
+    { label: '已答', value: answered },
+    { label: '得分率', accessibilityLabel: '单选得分率', value: choiceMax ? `${Math.round(choiceScore / choiceMax * 100)}%` : '—' },
     { label: '错题', value: wrongCount },
   ];
 
@@ -63,44 +62,34 @@ export function ExamPortal({
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: bottom + 20 }}>
-      <View className="mx-auto w-full max-w-2xl gap-5 px-4 pt-3">
+      <View className="mx-auto w-full max-w-2xl gap-4 px-4 pt-3">
         <Card className="gap-4">
           <CardHeader className="gap-2">
-            {(!!paper.subject || !!paper.grade) && (
-              <View className="flex-row flex-wrap gap-2">
-                {!!paper.subject && <Badge variant="blue"><Text>{paper.subject}</Text></Badge>}
-                {!!paper.grade && <Badge variant="secondary"><Text>{paper.grade}</Text></Badge>}
-              </View>
-            )}
-            <CardTitle className="text-2xl font-bold leading-8">{paper.title}</CardTitle>
+            <CardTitle className="text-[22px] leading-[30px] font-bold">{paper.title}</CardTitle>
             {!!paper.titleEn && paper.titleEn.trim() !== paper.title.trim() && <CardDescription>{paper.titleEn}</CardDescription>}
-            {!!paper.school && <Text className="text-sm font-medium text-text-secondary">{paper.school}</Text>}
-          </CardHeader>
-          <CardContent className="gap-4">
-            <Separator />
-            <View className="flex-row flex-wrap items-center gap-x-4 gap-y-2">
-              <Text className="text-sm font-semibold">总分 {paper.totalPoints} 分</Text>
+            {!![paper.subject, paper.school, paper.grade].some((value) => value?.trim()) && (
+              <Text className="text-xs leading-[18px] text-text-secondary">
+                {[paper.subject, paper.school, paper.grade].map((value) => value?.trim()).filter(Boolean).join(' · ')}
+              </Text>
+            )}
+            <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+              <Text className="text-xs font-semibold tabular-nums">总分 {paper.totalPoints} 分</Text>
               <View className="flex-row items-center gap-1.5">
-                <Clock size={15} color={colors.textSecondary} />
-                <Text className="text-sm text-text-secondary">{paper.durationMinutes} 分钟</Text>
+                <Clock size={13} color={colors.textSecondary} />
+                <Text className="text-xs text-text-secondary tabular-nums">{paper.durationMinutes} 分钟</Text>
               </View>
             </View>
-            <View className="overflow-hidden rounded-xl border border-border bg-surface-subtle">
-              {[stats.slice(0, 2), stats.slice(2)].map((row, index) => (
-                <Fragment key={index}>
-                  {index > 0 && <Separator />}
-                  <View className="flex-row">
-                    {row.map(({ label, value }, column) => (
-                      <Fragment key={label}>
-                        {column > 0 && <Separator orientation="vertical" />}
-                        <View className="min-w-0 flex-1 gap-0.5 px-3 py-2">
-                          <Text className="text-xl font-bold tabular-nums">{value}</Text>
-                          <Text className="text-xs text-text-secondary">{label}</Text>
-                        </View>
-                      </Fragment>
-                    ))}
-                  </View>
-                </Fragment>
+          </CardHeader>
+          <CardContent className="gap-2.5">
+            <View className="flex-row overflow-hidden rounded-xl border border-border bg-surface-subtle">
+              {stats.map(({ label, accessibilityLabel, value }, index) => (
+                <View key={label} accessible accessibilityLabel={`${accessibilityLabel ?? label} ${value}`}
+                  className={index === 0
+                    ? 'min-w-0 flex-1 items-center gap-0.5 px-1 py-2.5'
+                    : 'min-w-0 flex-1 items-center gap-0.5 border-l border-border px-1 py-2.5'}>
+                  <Text className="text-lg leading-6 font-bold tabular-nums" numberOfLines={1}>{value}</Text>
+                  <Text className="text-xs text-text-secondary" numberOfLines={1}>{label}</Text>
+                </View>
               ))}
             </View>
             <View className="h-1 overflow-hidden rounded-full bg-blue-surface"
@@ -117,8 +106,9 @@ export function ExamPortal({
             <Text className="shrink">{canResume ? (resumeNumber ? `继续刷题 · 第 ${resumeNumber} 题` : '继续刷题') : '开始刷题'}</Text>
           </Button>
           <View className="flex-row gap-2">
-            <Button className="min-w-0 flex-1 px-2" size="sm" variant="destructive" disabled={!wrongCount} onPress={onReview}>
-              <RotateCcw size={16} color={colors.red} />
+            <Button className={wrongCount ? 'min-w-0 flex-1 px-2' : 'min-w-0 flex-1 bg-surface-subtle px-2'}
+              size="sm" variant={wrongCount ? 'destructive' : 'outline'} disabled={!wrongCount} onPress={onReview}>
+              <RotateCcw size={16} color={wrongCount ? colors.red : colors.textSecondary} />
               <Text className="shrink">错题回顾</Text>
             </Button>
             <Button className="min-w-0 flex-1 px-2" size="sm" variant="outline" disabled={!total} onPress={onOverview}>
@@ -131,14 +121,15 @@ export function ExamPortal({
         {sections.size > 0 && (
           <View className="gap-2">
             <Text accessibilityRole="header" className="text-lg font-bold">章节</Text>
-            <Card className="gap-0 overflow-hidden py-0">
+            <Card className="gap-0 overflow-hidden p-0">
               {[...sections].map(([name, { index, count }], order) => (
                 <Fragment key={name}>
                   {order > 0 && <Separator />}
-                  <Button variant="ghost" className="h-auto min-h-12 w-full justify-start rounded-none px-3 py-2" onPress={() => onSection(index)}>
-                    <Text className="min-w-0 flex-1">{name}</Text>
-                    <Badge variant="secondary"><Text>{count} 题</Text></Badge>
-                    <ChevronRight size={17} color={colors.textSecondary} />
+                  <Button variant="ghost" className="h-auto min-h-12 w-full justify-start gap-2 rounded-none px-4 py-2" onPress={() => onSection(index)}>
+                    <Text className="w-6 shrink-0 text-xs text-text-secondary tabular-nums">{String(order + 1).padStart(2, '0')}</Text>
+                    <Text className="min-w-0 flex-1 text-sm leading-5">{name}</Text>
+                    <Text className="shrink-0 text-xs font-medium text-text-secondary tabular-nums">{count} 题</Text>
+                    <ChevronRight size={15} color={colors.textSecondary} />
                   </Button>
                 </Fragment>
               ))}

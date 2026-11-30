@@ -83,7 +83,7 @@ export default function MeScreen() {
 
   return (
     <AccountScreen title="我的" tab>
-      <Card className="gap-4 rounded-3xl px-4 py-5 shadow-xs">
+      <Card className="rounded-3xl shadow-xs">
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text className="text-sm font-semibold text-text-secondary">TransPaper 账号</Text>
           <Badge variant="outline"><Text>v{version}</Text></Badge>
@@ -101,7 +101,7 @@ export default function MeScreen() {
               {user && <Text className="text-sm text-text-secondary">{user.email}</Text>}
             </View>
             {user && (
-              <Button variant="ghost" size="icon" accessibilityLabel="编辑个人资料" disabled={busy} onPress={() => {
+              <Button variant="ghost" size="icon" className="shrink-0" accessibilityLabel="编辑个人资料" disabled={busy} onPress={() => {
                 setDraft({ name: displayName, school: profile?.school ?? '', grade: profile?.grade ?? '' });
                 setError('');
               }}>
@@ -111,7 +111,7 @@ export default function MeScreen() {
           </View>
         )}
         {user && education ? (
-          <Badge variant="blue">
+          <Badge variant="blue" className="max-w-full">
             <GraduationCap size={14} color={colors.blueAccent} />
             <Text className="shrink">{education}</Text>
           </Badge>
@@ -123,12 +123,12 @@ export default function MeScreen() {
         <Card key={group[0].label} className="gap-0 p-0">
           {group.map(({ label, detail, Icon, href, surface, color }, index) => (
             <View key={label}>
-              {index > 0 && <Separator className="ml-[66px] mr-4" />}
-              <Button variant="ghost" className="h-auto justify-start px-4 py-3" onPress={() => router.push(href)}>
-                <View className={`size-10 items-center justify-center rounded-xl ${surface}`}>
-                  <Icon color={colors[color]} size={19} />
+              {index > 0 && <Separator className="ml-16 mr-4" />}
+              <Button variant="ghost" className="h-auto min-h-[56px] justify-start gap-3 px-4 py-2" onPress={() => router.push(href)}>
+                <View className={`size-9 shrink-0 items-center justify-center rounded-xl ${surface}`}>
+                  <Icon color={colors[color]} size={18} />
                 </View>
-                <View className="ml-1 flex-1 gap-0.5">
+                <View className="min-w-0 flex-1 gap-0.5">
                   <Text className="font-semibold">{label}</Text>
                   <Text className="text-xs font-normal text-text-secondary">{detail}</Text>
                 </View>
@@ -155,8 +155,8 @@ export default function MeScreen() {
                 <Field label="年级" value={draft.grade} onChangeText={(grade) => setDraft({ ...draft, grade })} editable={!busy} />
                 {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
                 <View className="flex-row gap-2">
-                  <Button className="h-auto flex-1 py-3" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
-                  <Button className="h-auto flex-1 py-3" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
+                  <Button className="h-auto min-h-11 flex-1 py-2" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
+                  <Button className="h-auto min-h-11 flex-1 py-2" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
                 </View>
               </Card>
             )}

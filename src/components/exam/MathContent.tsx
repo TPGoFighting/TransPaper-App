@@ -8,7 +8,7 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { BASE_URL } from '@/api/tpaper';
 import { useTheme } from '@/theme/ThemeProvider';
 
-import { hasRichSyntax, KATEX_STYLESHEET, MATH_LAYOUT_CSS, renderMathDocument, renderMathMarkup } from './math-html';
+import { KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup } from './math-html';
 
 type MathRichTextProps = {
   text: string;
@@ -19,7 +19,7 @@ type MathRichTextProps = {
 
 type SurfaceProps = {
   document: Parameters<typeof renderMathDocument>[0];
-  containerStyle: ViewStyle;
+  containerStyle?: ViewStyle;
   accessibilityRole?: TextProps['accessibilityRole'];
   interactive?: boolean;
 };
@@ -31,18 +31,31 @@ export function MathFormula({ latex }: { latex: string }) {
       interactive
       document={{
         content: latex, mode: 'formula', textColor: colors.ink, fontSize: 16, lineHeight: 22,
-        backgroundColor: colors.surfaceSubtle, paddingX: 10, paddingY: 10,
+        backgroundColor: 'transparent', paddingX: 10, paddingY: 4,
       }}
-      containerStyle={{ backgroundColor: colors.surfaceSubtle, borderRadius: 8 }}
     />
   );
 }
 
 export function MathRichText({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
   const { colors } = useTheme();
-  const rich = useMemo(() => hasRichSyntax(text), [text]);
-  if (!rich) {
-    return <Text selectable accessibilityRole={accessibilityRole} style={[{ color: colors.ink }, style]}>{text}</Text>;
+  const inline = useMemo(() => parseNativeInline(text), [text]);
+  if (inline !== null) {
+    const codeStyle = { ...styles.inlineCode, backgroundColor: colors.surfaceSubtle };
+    const standalone = inline.length === 1 && inline[0].type === 'inline' ? inline[0] : undefined;
+    return (
+      <Text
+        selectable
+        accessibilityRole={accessibilityRole}
+        style={[
+          { color: colors.ink }, style,
+          standalone && codeStyle,
+          standalone && [styles.standaloneCode, { borderColor: colors.border }],
+        ]}
+      >
+        {standalone ? standalone.body : renderInlineParts(inline, codeStyle)}
+      </Text>
+    );
   }
 
   const { color = colors.ink, fontSize = 14, lineHeight = Math.ceil(fontSize * 1.4), fontWeight, flex } =
@@ -58,6 +71,18 @@ export function MathRichText({ text, style, accessibilityRole, interactive = fal
       interactive={interactive}
     />
   );
+}
+
+function renderInlineParts(parts: NonNullable<ReturnType<typeof parseNativeInline>>, codeStyle: TextStyle) {
+  return parts.map((part, index): React.ReactNode => {
+    if (part.type === 'text') return part.body;
+    if (part.type === 'inline') return <Text key={index} style={codeStyle}>{part.body}</Text>;
+    return (
+      <Text key={index} style={part.type === 'bold' ? styles.bold : styles.italic}>
+        {renderInlineParts(part.children, codeStyle)}
+      </Text>
+    );
+  });
 }
 
 function MathSurface(props: SurfaceProps) {
@@ -89,8 +114,12 @@ function NativeMath({ document, containerStyle, accessibilityRole, interactive =
     baseUrl: BASE_URL + '/',
   }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, backgroundColor, cssVariables, paddingX, paddingY]);
   const charsPerLine = Math.max(1, Math.floor((width || windowWidth - 32) / (fontSize * fontScale * 0.7)));
-  const estimatedHeight = mode === 'formula' ? 54 : content.split(/\r\n?|\n/)
-    .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / charsPerLine)), 0) * lineHeight * fontScale;
+  // LaTeX source length and line breaks substantially overstate the initial display height.
+  const estimatedLines = mode === 'formula' ? 1 : content
+    .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^\n$]+\$/g, ' x ')
+    .split(/\r\n?|\n/)
+    .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+  const estimatedHeight = estimatedLines * lineHeight * fontScale + 2 * (paddingY ?? 0);
 
   function onLayout({ nativeEvent: { layout } }: LayoutChangeEvent) {
     if (Math.abs(layout.width - width) < 1) return;
@@ -234,6 +263,10 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
 }
 
 const styles = StyleSheet.create({
+  inlineCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) },
+  standaloneCode: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 4, paddingHorizontal: 4 },
+  bold: { fontWeight: 'bold' },
+  italic: { fontStyle: 'italic' },
   container: { minWidth: 0, overflow: 'hidden' },
   surface: { minWidth: '100%' },
   webView: { backgroundColor: 'transparent' },

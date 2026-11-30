@@ -2,11 +2,11 @@ import { router } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { useMemo, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type TextInputProps } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
 import { Button } from '@/components/ui/Button';
-import { Card, CardTitle } from '@/components/ui/Card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
@@ -23,11 +23,12 @@ export function AccountScreen({ title, children, action, tab = false }: {
   title: string; children: ReactNode; action?: ReactNode; tab?: boolean;
 }) {
   const { colors } = useTheme();
+  const { bottom } = useSafeAreaInsets();
   return (
     <View className="flex-1 bg-canvas">
       <WhiteGridBackground />
       <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
-        <View className="w-full max-w-[640px] flex-row items-center gap-2 self-center px-5 py-3">
+        <View className="min-h-14 w-full max-w-[640px] flex-row items-center gap-2 self-center px-5 py-2">
           {!tab && (
             <Button variant="ghost" size="icon" className="-ml-2" accessibilityLabel="返回" onPress={() => {
               if (router.canGoBack()) router.back();
@@ -36,11 +37,15 @@ export function AccountScreen({ title, children, action, tab = false }: {
               <ArrowLeft size={22} color={colors.ink} />
             </Button>
           )}
-          <Text accessibilityRole="header" className="flex-1 text-3xl font-extrabold">{title}</Text>
+          <Text accessibilityRole="header" className={cn('min-w-0 flex-1 font-extrabold', tab ? 'text-3xl' : 'text-2xl')}>{title}</Text>
           {action}
         </View>
         {!tab && <View className="w-full max-w-[640px] self-center px-5"><Separator /></View>}
-        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerClassName="w-full max-w-[640px] gap-4 self-center px-5 pt-3 pb-8">
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerClassName="w-full max-w-[640px] gap-3.5 self-center px-5 pt-3"
+          contentContainerStyle={{ paddingBottom: tab ? 96 + bottom : 24 }}>
           {children}
         </ScrollView>
       </SafeAreaView>
@@ -50,9 +55,9 @@ export function AccountScreen({ title, children, action, tab = false }: {
 
 export function AccountSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Card className="gap-4 px-4">
-      <CardTitle>{title}</CardTitle>
-      {children}
+    <Card>
+      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
+      <CardContent className="gap-3">{children}</CardContent>
     </Card>
   );
 }
@@ -61,23 +66,24 @@ export function ActionButton({ label, onPress, disabled, secondary = false }: {
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean;
 }) {
   return (
-    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className="h-auto py-3">
+    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className="h-auto min-h-11 py-2">
       <Text className="text-center">{label}</Text>
     </Button>
   );
 }
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
+export function Field({ label, className, multiline, style, ...props }: TextInputProps & { label: string }) {
   const { isDark } = useTheme();
   return (
-    <View className="gap-2">
+    <View className="gap-1.5">
       <Text className="text-sm font-semibold">{label}</Text>
       <Input
         accessibilityLabel={label}
         keyboardAppearance={isDark ? 'dark' : 'light'}
         {...props}
-        className={cn('bg-surface-subtle px-3.5 py-2.5', props.multiline && 'min-h-28', props.className)}
-        style={[props.multiline && { textAlignVertical: 'top' }, props.style]}
+        multiline={multiline}
+        className={cn('bg-surface-subtle', multiline ? 'min-h-28' : 'h-auto min-h-11 py-2', className)}
+        style={[multiline && { textAlignVertical: 'top' }, style]}
       />
     </View>
   );

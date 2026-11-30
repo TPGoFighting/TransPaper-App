@@ -94,7 +94,7 @@ export default function AuthScreen() {
 
   return (
     <AccountScreen title="账号">
-      <Card className="rounded-3xl px-4 py-5 shadow-xs">
+      <Card className="rounded-3xl shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
           if (!busy) { setMode(next); setError(''); setNotice(''); }
         }} />

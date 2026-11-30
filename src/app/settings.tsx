@@ -149,7 +149,7 @@ export default function SettingsScreen() {
         <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2.5">
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <Text className="text-sm text-text-secondary">系统通知权限</Text>
-            <Badge variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
+            <Badge className="self-center" variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
               <Text>{permission ? permissionLabels[permission] : '未获取'}</Text>
             </Badge>
           </View>
@@ -166,12 +166,12 @@ export default function SettingsScreen() {
         <SettingSwitch label="每日续火花提醒" value={prefs.dailyReminderEnabled} disabled={disabled || !prefs.enabled}
           onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
         {prefs.dailyReminderEnabled && (
-          <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-2 pb-3">
+          <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-1.5 pb-3">
             {times.map(({ hour, minute }) => {
               const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
               const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
               return (
-                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="sm" className="rounded-full"
+                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="h-auto min-h-8 rounded-full py-1"
                   disabled={disabled || !prefs.enabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
                   onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
                   <Text className="tabular-nums">{label}</Text>
@@ -219,7 +219,7 @@ export default function SettingsScreen() {
           <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" disabled={!updates || checking} onPress={() => void checkUpdate()}>
             <RefreshCw size={18} color={colors.blueAccent} />
             <Text className="flex-1 text-sm">{checking ? '检查中…' : '检查更新'}</Text>
-            <Badge variant="outline"><Text>v{version}</Text></Badge>
+            <Badge variant="outline" className="self-center"><Text>v{version}</Text></Badge>
           </Button>
           {updates?.apkRelease && (
             <>

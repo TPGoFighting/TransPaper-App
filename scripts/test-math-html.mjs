@@ -3,7 +3,22 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { hasMathSyntax, renderMathMarkup } = require('../src/components/exam/math-html.ts');
+const { hasMathSyntax, parseNativeInline, renderMathMarkup } = require('../src/components/exam/math-html.ts');
+
+test('renders exam options as native code, with code contents kept literal', () => {
+  assert.deepEqual(parseNativeInline('`subtype/type`'), [{ type: 'inline', body: 'subtype/type' }]);
+  assert.deepEqual(parseNativeInline('**Use `$x*2$`** and *continue*'), [
+    { type: 'bold', children: [{ type: 'text', body: 'Use ' }, { type: 'inline', body: '$x*2$' }] },
+    { type: 'text', body: ' and ' },
+    { type: 'italic', children: [{ type: 'text', body: 'continue' }] },
+  ]);
+});
+
+test('keeps mathematical, fenced code and table options on the rich rendering path', () => {
+  for (const input of ['`code` and $x^2$', '```js\nconst x = 1;\n```', 'Table:\r| A | B |']) {
+    assert.equal(parseNativeInline(input), null);
+  }
+});
 
 const katex = /class="katex"/g;
 const rendersAsMath = [

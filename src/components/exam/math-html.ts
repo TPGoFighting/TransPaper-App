@@ -83,19 +83,23 @@ const tableRow = /^\s*\|.*\|\s*$/;
 const fencedCode = /^ {0,3}```([^\n`]*)\n([\s\S]*?)^ {0,3}```[ \t]*(?=\n|$)/gm;
 const inlineCode = /(?<!`)(`+)(?!`)([^\n]*?)\1(?!`)/g;
 
-type RichPart =
+type InlinePart =
   | { type: 'text'; body: string }
-  | { type: 'inline'; body: string }
+  | { type: 'inline'; body: string };
+
+type NativeInlinePart = InlinePart | { type: 'bold' | 'italic'; children: NativeInlinePart[] };
+
+type RichPart = InlinePart
   | { type: 'fenced'; body: string; lang: string };
 
-function* inlineParts(text: string): Generator<RichPart> {
+function* inlineParts(text: string): Generator<InlinePart> {
   let end = 0;
   for (const match of text.matchAll(inlineCode)) {
-    yield { type: 'text', body: text.slice(end, match.index) };
+    if (match.index > end) yield { type: 'text', body: text.slice(end, match.index) };
     yield { type: 'inline', body: match[2] };
     end = match.index + match[0].length;
   }
-  yield { type: 'text', body: text.slice(end) };
+  if (end < text.length) yield { type: 'text', body: text.slice(end) };
 }
 
 function* richParts(text: string): Generator<RichPart> {
@@ -114,6 +118,34 @@ export function hasMathSyntax(text: string): boolean {
     if (part.type === 'text' && !mathSegments(part.body).next().done) return true;
   }
   return false;
+}
+
+function parseInlineEmphasis(text: string): NativeInlinePart[] {
+  if (!text.includes('*')) return [...inlineParts(text)];
+
+  // Preserve offsets while hiding asterisks inside code from the emphasis matcher.
+  const masked = text.replace(inlineCode, (code) => ' '.repeat(code.length));
+  const parts: NativeInlinePart[] = [];
+  let end = 0;
+  for (const match of masked.matchAll(/\*\*(.+?)\*\*|\*([^*\n]+)\*/g)) {
+    parts.push(...inlineParts(text.slice(end, match.index)));
+    const delimiterLength = match[1] === undefined ? 1 : 2;
+    end = match.index + match[0].length;
+    parts.push({
+      type: delimiterLength === 2 ? 'bold' : 'italic',
+      children: parseInlineEmphasis(text.slice(match.index + delimiterLength, end - delimiterLength)),
+    });
+  }
+  parts.push(...inlineParts(text.slice(end)));
+  return parts;
+}
+
+export function parseNativeInline(text: string): NativeInlinePart[] | null {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  if (normalized.includes('```') || normalized.split('\n').some((line) => tableRow.test(line)) || hasMathSyntax(normalized)) {
+    return null;
+  }
+  return parseInlineEmphasis(normalized);
 }
 
 export function isLikelyCodeBlock(text: string): boolean {
