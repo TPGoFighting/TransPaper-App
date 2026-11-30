@@ -1,26 +1,39 @@
+import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
-import { Bell, ChevronRight, CircleHelp, History, Pencil, Settings, User } from 'lucide-react-native';
+import { Bell, ChevronRight, CircleHelp, GraduationCap, History, LogOut, Pencil, Settings, User } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, View } from 'react-native';
 
-import { AccountScreen, ActionButton, Field, useAccountStyles } from '@/components/me/AccountUI';
+import { useReducedMotion } from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AccountScreen, ActionButton, Field } from '@/components/me/AccountUI';
 import { StreakSparkCard } from '@/components/me/StreakSparkCard';
-import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card, CardTitle } from '@/components/ui/Card';
+import { Separator } from '@/components/ui/Separator';
+import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const links: { label: string; Icon: typeof History; href: Href }[] = [
-  { label: '浏览记录', Icon: History, href: '/history' },
-  { label: '应用设置', Icon: Settings, href: '/settings' },
-  { label: '通知管理', Icon: Bell, href: { pathname: '/settings', params: { section: 'notifications' } } },
-  { label: '帮助与反馈', Icon: CircleHelp, href: '/feedback' },
+const version = Constants.expoConfig?.version ?? '1.3.0';
+const menu: { label: string; detail: string; Icon: typeof History; surface: string; color: 'blueAccent' | 'orange' | 'green' | 'violet'; href: Href }[][] = [
+  [
+    { label: '浏览记录', detail: '继续最近的练习', Icon: History, surface: 'bg-blue-soft', color: 'blueAccent', href: '/history' },
+  ],
+  [
+    { label: '应用设置', detail: '外观、语言与更新', Icon: Settings, surface: 'bg-violet-soft', color: 'violet', href: '/settings' },
+    { label: '通知管理', detail: '打卡与生成提醒', Icon: Bell, surface: 'bg-orange-soft', color: 'orange', href: { pathname: '/settings', params: { section: 'notifications' } } },
+    { label: '帮助与反馈', detail: '常见问题与建议', Icon: CircleHelp, surface: 'bg-green-soft', color: 'green', href: '/feedback' },
+  ],
 ];
 
 export default function MeScreen() {
-  const styles = useAccountStyles();
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const { session, pending, profile, updateProfile, signOut } = useAuth();
   const { showToast } = useToast();
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
@@ -29,7 +42,9 @@ export default function MeScreen() {
   const working = useRef(false);
   const user = session?.user;
   const displayName = profile?.name?.trim() || user?.name || '';
-  const education = [profile?.school, profile?.grade].filter(Boolean).join(' · ');
+  const education = [profile?.school, profile?.grade].map((part) => part?.trim()).filter(Boolean).join(' · ');
+  const initial = (displayName || user?.email || '').match(/[\p{L}\p{N}]/u)?.[0].toUpperCase();
+  const [failedAvatar, setFailedAvatar] = useState<string>();
 
   async function save() {
     if (!draft || working.current) return;
@@ -68,72 +83,86 @@ export default function MeScreen() {
 
   return (
     <AccountScreen title="我的" tab>
-      <View style={styles.card}>
+      <Card className="gap-4 rounded-3xl px-4 py-5 shadow-xs">
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text className="text-sm font-semibold text-text-secondary">TransPaper 账号</Text>
+          <Badge variant="outline"><Text>v{version}</Text></Badge>
+        </View>
         {pending && !user ? <ActivityIndicator accessibilityLabel="正在加载账号" color={colors.blueAccent} /> : (
-          <View style={styles.row}>
-            <View style={[layout.avatar, { backgroundColor: colors.blueSoft }]}>
-              {user?.image
-                ? <Image source={user.image} style={layout.avatarImage} contentFit="cover" />
-                : <User size={25} color={colors.blueAccent} />}
+          <View className="flex-row items-center gap-3">
+            <View className="size-16 items-center justify-center overflow-hidden rounded-2xl border border-blue-border bg-blue-soft">
+              {user?.image && failedAvatar !== user.image
+                ? <Image source={user.image} style={{ width: 64, height: 64 }} contentFit="cover" onError={() => setFailedAvatar(user.image ?? undefined)} />
+                : initial ? <Text className="text-2xl font-bold text-blue-accent">{initial}</Text>
+                  : <User size={26} color={colors.blueAccent} />}
             </View>
-            <View style={layout.identity}>
-              <Text style={styles.heading}>{user ? displayName || 'TransPaper 用户' : '访客'}</Text>
-              {!!user && <Text style={styles.body}>{user.email}</Text>}
-              {!!user && (
-                <View style={styles.wrap}>
-                  {!!education && <View style={styles.pill}><Text style={styles.body}>{education}</Text></View>}
-                  <View style={[styles.pill, { backgroundColor: colors.blueSoft }]}>
-                    <Text style={styles.actionText}>免费版</Text>
-                  </View>
-                </View>
-              )}
+            <View className="min-w-0 flex-1 gap-1">
+              <Text className="text-xl font-bold">{user ? displayName || 'TransPaper 用户' : '访客'}</Text>
+              {user && <Text className="text-sm text-text-secondary">{user.email}</Text>}
             </View>
             {user && (
-              <PressableScale accessibilityLabel="编辑个人资料" style={styles.iconButton} disabled={busy} onPress={() => {
+              <Button variant="ghost" size="icon" accessibilityLabel="编辑个人资料" disabled={busy} onPress={() => {
                 setDraft({ name: displayName, school: profile?.school ?? '', grade: profile?.grade ?? '' });
                 setError('');
               }}>
                 <Pencil size={19} color={colors.blueAccent} />
-              </PressableScale>
+              </Button>
             )}
           </View>
         )}
+        {user && education ? (
+          <Badge variant="blue">
+            <GraduationCap size={14} color={colors.blueAccent} />
+            <Text className="shrink">{education}</Text>
+          </Badge>
+        ) : null}
         {!pending && !user && <ActionButton label="登录或注册" onPress={() => router.push('/auth')} />}
-      </View>
+      </Card>
       <StreakSparkCard />
-      <View style={styles.group}>
-        {links.map(({ label, Icon, href }, index) => (
-          <PressableScale style={[styles.listRow, index > 0 && styles.divider]} key={label} onPress={() => router.push(href)}>
-            <Icon color={colors.blueAccent} size={20} />
-            <Text style={[styles.label, { flex: 1 }]}>{label}</Text>
-            <ChevronRight color={colors.textMuted} size={17} />
-          </PressableScale>
-        ))}
-      </View>
-      {!!user && <ActionButton label="退出登录" secondary disabled={busy} onPress={() => void logout()} />}
-      <Modal visible={!!draft} transparent animationType="none" onRequestClose={() => { if (!busy) setDraft(null); }}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[layout.modal, { backgroundColor: colors.overlay }]}>
-          {draft && (
-            <View accessibilityViewIsModal style={[styles.card, layout.form]}>
-              <Text accessibilityRole="header" style={styles.heading}>编辑个人资料</Text>
-              <Field label="姓名" value={draft.name} onChangeText={(name) => setDraft({ ...draft, name })} editable={!busy} />
-              <Field label="学校" value={draft.school} onChangeText={(school) => setDraft({ ...draft, school })} editable={!busy} />
-              <Field label="年级" value={draft.grade} onChangeText={(grade) => setDraft({ ...draft, grade })} editable={!busy} />
-              {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-              <ActionButton label={busy ? '保存中…' : '保存'} disabled={busy} onPress={() => void save()} />
-              <ActionButton label="取消" secondary disabled={busy} onPress={() => setDraft(null)} />
+      {menu.map((group) => (
+        <Card key={group[0].label} className="gap-0 p-0">
+          {group.map(({ label, detail, Icon, href, surface, color }, index) => (
+            <View key={label}>
+              {index > 0 && <Separator className="ml-[66px] mr-4" />}
+              <Button variant="ghost" className="h-auto justify-start px-4 py-3" onPress={() => router.push(href)}>
+                <View className={`size-10 items-center justify-center rounded-xl ${surface}`}>
+                  <Icon color={colors[color]} size={19} />
+                </View>
+                <View className="ml-1 flex-1 gap-0.5">
+                  <Text className="font-semibold">{label}</Text>
+                  <Text className="text-xs font-normal text-text-secondary">{detail}</Text>
+                </View>
+                <ChevronRight color={colors.textMuted} size={17} />
+              </Button>
             </View>
-          )}
-        </ScrollView>
+          ))}
+        </Card>
+      ))}
+      {user && (
+        <Button variant="outline" disabled={busy} onPress={() => void logout()}>
+          <LogOut size={17} color={colors.textSecondary} />
+          <Text>退出登录</Text>
+        </Button>
+      )}
+      <Modal visible={!!draft} transparent animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => { if (!busy) setDraft(null); }}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.overlay }}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="grow items-center justify-center p-5">
+            {draft && (
+              <Card accessibilityViewIsModal className="w-full max-w-[420px] rounded-3xl p-5 shadow-sm">
+                <CardTitle className="text-xl font-bold">编辑个人资料</CardTitle>
+                <Field label="姓名" value={draft.name} onChangeText={(name) => { setDraft({ ...draft, name }); setError(''); }} editable={!busy} autoComplete="name" />
+                <Field label="学校" value={draft.school} onChangeText={(school) => setDraft({ ...draft, school })} editable={!busy} />
+                <Field label="年级" value={draft.grade} onChangeText={(grade) => setDraft({ ...draft, grade })} editable={!busy} />
+                {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
+                <View className="flex-row gap-2">
+                  <Button className="h-auto flex-1 py-3" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
+                  <Button className="h-auto flex-1 py-3" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
+                </View>
+              </Card>
+            )}
+          </ScrollView>
+        </SafeAreaView>
       </Modal>
     </AccountScreen>
   );
 }
-
-const layout = StyleSheet.create({
-  avatar: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  avatarImage: { width: 56, height: 56 },
-  identity: { flex: 1, gap: 5 },
-  modal: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  form: { width: '100%', maxWidth: 420 },
-});

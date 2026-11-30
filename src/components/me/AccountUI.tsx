@@ -1,11 +1,16 @@
 import { router } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { useMemo, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ScrollView, StyleSheet, View, type TextInputProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
-import { PressableScale } from '@/components/motion/PressableScale';
+import { Button } from '@/components/ui/Button';
+import { Card, CardTitle } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { Separator } from '@/components/ui/Separator';
+import { Text } from '@/components/ui/Text';
+import { cn } from '@/lib/utils';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
 
@@ -18,24 +23,24 @@ export function AccountScreen({ title, children, action, tab = false }: {
   title: string; children: ReactNode; action?: ReactNode; tab?: boolean;
 }) {
   const { colors } = useTheme();
-  const styles = useAccountStyles();
   return (
-    <View style={styles.screen}>
-      {tab && <WhiteGridBackground />}
-      <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={styles.fill}>
-        <View style={styles.toolbar}>
+    <View className="flex-1 bg-canvas">
+      <WhiteGridBackground />
+      <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
+        <View className="w-full max-w-[640px] flex-row items-center gap-2 self-center px-5 py-3">
           {!tab && (
-            <PressableScale accessibilityLabel="返回" onPress={() => {
+            <Button variant="ghost" size="icon" className="-ml-2" accessibilityLabel="返回" onPress={() => {
               if (router.canGoBack()) router.back();
               else router.replace('/me');
-            }} style={styles.iconButton}>
+            }}>
               <ArrowLeft size={22} color={colors.ink} />
-            </PressableScale>
+            </Button>
           )}
-          <Text accessibilityRole="header" style={styles.screenTitle}>{title}</Text>
+          <Text accessibilityRole="header" className="flex-1 text-3xl font-extrabold">{title}</Text>
           {action}
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        {!tab && <View className="w-full max-w-[640px] self-center px-5"><Separator /></View>}
+        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerClassName="w-full max-w-[640px] gap-4 self-center px-5 pt-3 pb-8">
           {children}
         </ScrollView>
       </SafeAreaView>
@@ -43,29 +48,36 @@ export function AccountScreen({ title, children, action, tab = false }: {
   );
 }
 
+export function AccountSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card className="gap-4 px-4">
+      <CardTitle>{title}</CardTitle>
+      {children}
+    </Card>
+  );
+}
+
 export function ActionButton({ label, onPress, disabled, secondary = false }: {
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean;
 }) {
-  const styles = useAccountStyles();
   return (
-    <PressableScale disabled={disabled} onPress={onPress} style={[styles.button, secondary && styles.secondaryButton]}>
-      <Text style={secondary ? styles.actionText : styles.primaryText}>{label}</Text>
-    </PressableScale>
+    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className="h-auto py-3">
+      <Text className="text-center">{label}</Text>
+    </Button>
   );
 }
 
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
-  const { colors, isDark } = useTheme();
-  const styles = useAccountStyles();
+  const { isDark } = useTheme();
   return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
+    <View className="gap-2">
+      <Text className="text-sm font-semibold">{label}</Text>
+      <Input
         accessibilityLabel={label}
-        placeholderTextColor={colors.textMuted}
         keyboardAppearance={isDark ? 'dark' : 'light'}
         {...props}
-        style={[styles.input, props.multiline && styles.multiline, props.style]}
+        className={cn('bg-surface-subtle px-3.5 py-2.5', props.multiline && 'min-h-28', props.className)}
+        style={[props.multiline && { textAlignVertical: 'top' }, props.style]}
       />
     </View>
   );

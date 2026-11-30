@@ -1,52 +1,37 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import { Check, Flame } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, View } from 'react-native';
 import Animated, {
-  useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming,
+  ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import Svg, { Defs, Path, LinearGradient, Stop } from 'react-native-svg';
 
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT } from '@/components/motion/worklets';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card, CardTitle } from '@/components/ui/Card';
+import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
-
-import { ActionButton, useAccountStyles } from './AccountUI';
 
 const key = '@tpaper/local-checkin';
 type Checkin = { date: string; userId?: string; synced?: boolean };
 const sparkIndices = [0, 1, 2, 3, 4, 5];
-const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 
 function localDate(date: Date) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map((part) => String(part).padStart(2, '0')).join('-');
 }
 
-function Flame({ lit, size }: { lit: boolean; size: number }) {
-  const { colors } = useTheme();
-  return (
-    <Svg width={size} height={size} viewBox="0 0 64 64" accessible={false}>
-      <Defs>
-        <LinearGradient id="flame" x1="0%" y1="0%" x2="80%" y2="100%">
-          <Stop offset="0%" stopColor={lit ? '#FCD34D' : colors.border} />
-          <Stop offset="100%" stopColor={lit ? '#F97316' : colors.textMuted} />
-        </LinearGradient>
-      </Defs>
-      <Path fill="url(#flame)" d="M34 3c3 13 15 15 18 27l2-6c7 10 5 24-4 31-9 8-25 8-34 0-10-8-10-22-2-33l4 8C20 17 30 14 34 3Z" />
-      <Path fill={lit ? '#FFF2B5' : colors.surfaceSubtle} d="M33 28c1 9 11 12 11 21 0 6-5 11-12 11s-12-5-12-11c0-5 4-10 6-12l2 6c1-6 4-10 5-15Z" />
-      <Path fill={lit ? '#FFFFFF' : colors.border} d="M32 45c3 5 5 7 5 10a5 5 0 1 1-10 0c0-3 3-7 5-10Z" />
-    </Svg>
-  );
-}
-
-function Spark({ index, progress }: { index: number; progress: SharedValue<number> }) {
+function Spark({ index, progress, color }: { index: number; progress: SharedValue<number>; color: string }) {
   const angle = index * Math.PI / 3 - Math.PI / 2;
-  const dx = Math.cos(angle) * 51;
-  const dy = Math.sin(angle) * 51;
+  const dx = Math.cos(angle) * 37;
+  const dy = Math.sin(angle) * 37;
   const motion = useAnimatedStyle(() => {
     const value = progress.get();
     return {
@@ -54,11 +39,10 @@ function Spark({ index, progress }: { index: number; progress: SharedValue<numbe
       transform: [{ translateX: dx * value }, { translateY: dy * value }, { scale: 1 - value * 0.55 }],
     };
   });
-  return <Animated.View pointerEvents="none" style={[layout.spark, motion]} />;
+  return <Animated.View pointerEvents="none" style={[{ position: 'absolute', width: 5, height: 5, borderRadius: 3, backgroundColor: color }, motion]} />;
 }
 
 export function StreakSparkCard() {
-  const styles = useAccountStyles();
   const { colors } = useTheme();
   const { session, authedFetch } = useAuth();
   const { showToast } = useToast();
@@ -75,7 +59,6 @@ export function StreakSparkCard() {
   const reduced = useReducedMotion();
   const burst = useSharedValue(0);
   const ignition = useSharedValue(1);
-  const glow = useSharedValue(0.24);
 
   const sync = useCallback(async () => {
     if (!userId || activeAccount.current !== userId) return;
@@ -162,12 +145,20 @@ export function StreakSparkCard() {
   }, [refresh]));
 
   const dateKey = localDate(today);
-  const lit = entries.some((entry) => entry.date === dateKey && (!entry.userId || entry.userId === userId));
-  const lastSeven = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index);
-    const date = localDate(day);
-    return { day, date, lit: entries.some((entry) => entry.date === date && (!entry.userId || entry.userId === userId)) };
+  const dates = new Set(entries.filter((entry) => !entry.userId || entry.userId === userId).map((entry) => entry.date));
+  const lit = dates.has(dateKey);
+  const weekOffset = (today.getDay() + 6) % 7;
+  const week = weekdays.map((label, index) => {
+    const date = localDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - weekOffset + index));
+    return { date, label, checked: dates.has(date), future: index > weekOffset };
   });
+  const streakDay = new Date(today);
+  if (!lit) streakDay.setDate(streakDay.getDate() - 1);
+  let streak = 0;
+  while (dates.has(localDate(streakDay))) {
+    streak += 1;
+    streakDay.setDate(streakDay.getDate() - 1);
+  }
 
   function checkIn() {
     if (!loaded || lit || pressing.current) return;
@@ -184,9 +175,11 @@ export function StreakSparkCard() {
       setEntries(next);
       if (!reduced) {
         burst.set(0);
-        burst.set(withTiming(1, { duration: 440, easing: EASE_OUT }));
-        ignition.set(withSequence(withTiming(1.18, { duration: 130 }), withTiming(1, { duration: 280, easing: EASE_OUT })));
-        glow.set(withRepeat(withSequence(withTiming(0.65, { duration: 350 }), withTiming(0.24, { duration: 650 })), 3));
+        burst.set(withTiming(1, { duration: 280, easing: EASE_OUT, reduceMotion: ReduceMotion.System }));
+        ignition.set(withSequence(
+          withTiming(1.12, { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.System }),
+          withTiming(1, { duration: 160, easing: EASE_OUT, reduceMotion: ReduceMotion.System }),
+        ));
       }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     });
@@ -199,41 +192,44 @@ export function StreakSparkCard() {
   }
 
   const flameMotion = useAnimatedStyle(() => ({ transform: [{ scale: ignition.get() }] }));
-  const glowMotion = useAnimatedStyle(() => ({ opacity: glow.get() }));
   return (
-    <View style={[styles.card, { borderColor: colors.orangeBorder }]}>
-      <View style={styles.row}>
-        <View style={layout.flame}>
-          {lit && <Animated.View style={[layout.glow, { backgroundColor: colors.orange }, glowMotion]} />}
-          <Animated.View style={flameMotion}><Flame size={64} lit={lit} /></Animated.View>
-          {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} />)}
+    <Card className="rounded-3xl border-orange-border px-4 py-5">
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle>学习火花</CardTitle>
+        <Badge variant={lit ? 'green' : 'outline'}>
+          {lit && <Check size={14} color={colors.green} />}
+          <Text>{lit ? '今日已打卡' : loaded ? '今日待打卡' : '读取中'}</Text>
+        </Badge>
+      </View>
+      <View className="flex-row items-center gap-4">
+        <View className="size-[60px] items-center justify-center rounded-2xl bg-orange-soft" accessible={false}>
+          <Animated.View style={flameMotion}>
+            <Flame size={34} color={lit ? colors.orange : colors.textMuted} />
+          </Animated.View>
+          {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
         </View>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.heading}>学习火花</Text>
-          <Text style={styles.body}>近 7 天已点亮 {lastSeven.filter((day) => day.lit).length} 天</Text>
+        <View accessibilityLiveRegion="polite" className="flex-1 flex-row flex-wrap items-baseline gap-x-2">
+          <Text className="text-4xl font-extrabold tabular-nums">{loaded ? streak : '—'}</Text>
+          <Text className="text-sm font-medium text-text-secondary">天连续打卡</Text>
         </View>
       </View>
-      <View style={layout.calendar}>
-        {lastSeven.map((day) => (
-          <View accessible key={day.date} accessibilityLabel={`${day.date}，${day.lit ? '已点亮' : '未点亮'}`}
-            style={[layout.day, {
-              backgroundColor: day.lit ? colors.orangeSoft : colors.surfaceSubtle,
-              borderColor: day.date === dateKey ? colors.orangeBorder : 'transparent',
-            }]}>
-            <Text style={{ color: day.lit ? colors.orange : colors.textSecondary, fontSize: 12 }}>{weekdays[day.day.getDay()]}</Text>
-            <Flame size={17} lit={day.lit} />
-          </View>
-        ))}
+      <View className="gap-2">
+        <Text className="text-sm font-semibold text-text-secondary">本周 · {week.filter(({ checked, future }) => checked && !future).length} 天</Text>
+        <View className="flex-row gap-1">
+          {week.map(({ date, label, checked, future }) => (
+            <View accessible key={date} accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
+              className={`min-h-12 flex-1 items-center justify-center gap-1 rounded-lg border p-1 ${checked ? 'bg-orange-soft' : 'bg-surface-subtle'} ${date === dateKey ? 'border-orange-border' : 'border-transparent'}`}>
+              <Text className={`text-xs font-semibold ${checked ? 'text-orange' : 'text-text-secondary'}`}>{label}</Text>
+              {checked ? <Check size={14} color={colors.orange} /> : <View className="size-1.5 rounded-full bg-border" />}
+            </View>
+          ))}
+        </View>
       </View>
-      <ActionButton secondary={lit} label={lit ? '今日已续火花' : '点亮今日火花'} disabled={!loaded || lit || saving} onPress={checkIn} />
-    </View>
+      <Button variant="outline" className={`h-auto py-3 ${lit ? 'border-green-border bg-green-soft opacity-100' : 'border-orange-border bg-orange-soft'}`}
+        disabled={!loaded || lit || saving} onPress={checkIn}>
+        {lit ? <Check size={18} color={colors.green} /> : <Flame size={18} color={colors.orange} />}
+        <Text className={lit ? 'text-green' : 'text-orange'}>{lit ? '今日火花已点亮' : saving ? '打卡中…' : '点亮今日火花'}</Text>
+      </Button>
+    </Card>
   );
 }
-
-const layout = StyleSheet.create({
-  flame: { width: 82, height: 72, alignItems: 'center', justifyContent: 'center' },
-  glow: { position: 'absolute', width: 63, height: 63, borderRadius: 32 },
-  spark: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#FB923C' },
-  calendar: { flexDirection: 'row', gap: 4 },
-  day: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: 8, borderWidth: 1 },
-});

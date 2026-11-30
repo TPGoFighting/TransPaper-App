@@ -1,38 +1,40 @@
-import { useMemo } from 'react';
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { BookOpen, FilePlus2, User } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { View } from 'react-native';
 
-import { PressableScale } from '@/components/motion/PressableScale';
+import { WhiteGridBackground } from '@/components/WhiteGridBackground';
+import { Button } from '@/components/ui/Button';
+import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
-import { type ThemeColors } from '@/theme/tokens';
 
 function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
-    <View accessibilityRole="tablist" style={[styles.barArea, {
-      paddingBottom: Math.max(insets.bottom, 6),
-      paddingLeft: insets.left + 20,
-      paddingRight: insets.right + 20,
-    }]}>
-      <View style={styles.bar}>
+    <View className="items-center bg-canvas pt-1.5" style={{
+      paddingBottom: Math.max(insets.bottom, 10),
+      paddingLeft: insets.left + 16,
+      paddingRight: insets.right + 16,
+    }}>
+      <WhiteGridBackground />
+      <View accessibilityRole="tablist" className="w-full max-w-[420px] flex-row gap-1 rounded-full border border-border bg-surface p-1 shadow-sm">
         {state.routes.map((route, index) => {
           const selected = state.index === index;
           const { options } = descriptors[route.key];
-          const color = selected ? colors.blueAccent : colors.textSecondary;
           const Icon = route.name === 'index' ? FilePlus2 : route.name === 'library' ? BookOpen : User;
 
           return (
-            <PressableScale
+            <Button
               key={route.key}
+              variant="ghost"
               accessibilityRole="tab"
-              accessibilityState={{ selected }}
+              aria-selected={selected}
               accessibilityLabel={options.tabBarAccessibilityLabel}
               testID={options.tabBarButtonTestID}
-              style={[styles.tab, selected && styles.active]}
+              className={selected
+                ? 'h-auto flex-1 gap-1.5 rounded-full bg-blue-surface px-1 py-2'
+                : 'h-auto flex-1 gap-1.5 rounded-full px-1 py-2'}
               onPress={() => {
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (selected || event.defaultPrevented) return;
@@ -40,9 +42,11 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
                 navigateToTab(route.key);
               }}
               onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}>
-              <Icon color={color} size={18} />
-              <Text style={[styles.label, { color }]}>{options.title}</Text>
-            </PressableScale>
+              <Icon color={selected ? colors.blueAccent : colors.textSecondary} size={18} />
+              <Text className={selected ? 'shrink text-center text-sm font-bold text-blue-accent' : 'shrink text-center text-sm text-text-secondary'}>
+                {options.title}
+              </Text>
+            </Button>
           );
         })}
       </View>
@@ -61,23 +65,3 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
-
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  barArea: { alignItems: 'center', backgroundColor: colors.surface, paddingTop: 6 },
-  bar: {
-    width: '100%', maxWidth: 420, flexDirection: 'row', gap: 4, padding: 4,
-    backgroundColor: colors.surfaceSubtle, borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border, borderRadius: 999,
-  },
-  tab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    minWidth: 0,
-    borderRadius: 999,
-  },
-  active: { backgroundColor: colors.blueSurface },
-  label: { fontSize: 14, fontWeight: '700' },
-});

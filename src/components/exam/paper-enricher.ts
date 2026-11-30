@@ -1,6 +1,6 @@
 import type { Question, QuestionOption, SamplePaper } from '../../api/tpaper';
 
-type Figure = string | { svg: string; caption?: string };
+type Figure = NonNullable<SamplePaper['figures']>[string];
 type SourceQuestion = Partial<Question> & {
   figure?: string;
   stemFigure?: string;
@@ -11,6 +11,7 @@ type SourceQuestion = Partial<Question> & {
 type PaperData = {
   titleEn?: string;
   figures?: Record<string, Figure>;
+  passages?: SamplePaper['passages'];
   questions?: SourceQuestion[];
 };
 type Token = { raw: string; value?: string };
@@ -157,6 +158,12 @@ function localizeOptions(options?: QuestionOption[]) {
   });
 }
 
+export function hasPaperTranslations({ questions, passages }: Pick<SamplePaper, 'questions' | 'passages'>) {
+  return questions.some(({ questionZh, qEn, qZh, options }) => Boolean(questionZh || (qEn && qZh)
+    || options?.some(({ textZh }) => textZh)))
+    || Object.values(passages ?? {}).some((passage) => typeof passage !== 'string' && Boolean(passage?.contentZh));
+}
+
 export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePaper {
   let data: PaperData | undefined;
   const figures = new Map<string, Figure>();
@@ -193,7 +200,7 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
       }
     }
   }
-  for (const [key, figure] of Object.entries(data?.figures ?? {})) {
+  for (const [key, figure] of Object.entries({ ...paper.figures, ...data?.figures })) {
     if (typeof figure === 'string' || typeof figure?.svg === 'string') figures.set(key, figure);
   }
   const visual = (id?: string) => {
@@ -207,7 +214,13 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
 
   const source = Array.isArray(data?.questions) ? data.questions : [];
   const byId = new Map(source.filter((question) => question?.id != null).map((question) => [Number(question.id), question]));
-  const merged = paper.questions.map((question, index) => {
+  const questions = paper.questions?.length ? paper.questions : source.filter((question): question is Question =>
+    Number.isFinite(question?.id) && typeof question.question === 'string'
+    && typeof question.section === 'string' && typeof question.explanation === 'string'
+    && Number.isFinite(question.points) && (typeof question.correctAnswer === 'string' || Array.isArray(question.correctAnswer))
+    && (question.type === 'single-choice' || question.type === 'multiple-choice'
+      || question.type === 'fill-blank' || question.type === 'long-answer'));
+  const merged = questions.map((question, index) => {
     const extra = byId.get(Number(question.id)) ?? source[index];
     const original = question as SourceQuestion;
     const figure = visual(extra?.figure ?? original.figure);
@@ -220,8 +233,9 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
     const answerVisualHtml = visuals([
       ...(question.answerVisualHtml ?? []), visual(extra?.answerFigure ?? original.answerFigure), figureInAnswer ? figure : undefined,
     ]);
-    const qEn = extra?.qEn ?? question.qEn;
-    const qZh = extra?.qZh ?? question.qZh;
+    const questionZh = extra?.questionZh ?? question.questionZh;
+    let qEn = extra?.qEn ?? question.qEn;
+    const qZh = extra?.qZh ?? question.qZh ?? (questionZh !== question.question ? questionZh : undefined);
     const code = extra?.code ?? question.code;
     let stem = question.question;
     const codeBody = typeof code === 'string' ? code : code?.body;
@@ -235,33 +249,46 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
         .replace(/^[ \t]*\[Figure\s+\d+\s+展示(?:内容|输出)\][ \t]*(?:\n(?![ \t]*\n)[^\n]*)*/gim, '')
         .replace(placeholder, '').trim();
     }
+    if (questionZh && questionZh !== question.question) qEn ??= stem;
 
     const baseOptions = question.options ?? extra?.options;
     const options = baseOptions?.map((option, i) => {
       const translation = extra?.options?.find((item) => item.key === option.key) ?? extra?.options?.[i];
+      const text = option.text ?? translation?.text ?? option.textEn ?? option.textZh ?? translation?.textEn ?? translation?.textZh ?? '';
+      const textZh = translation?.textZh ?? option.textZh;
       return {
         ...option,
-        text: option.text ?? translation?.text ?? option.textEn ?? option.textZh ?? translation?.textEn ?? translation?.textZh ?? '',
-        textEn: translation?.textEn ?? option.textEn,
-        textZh: translation?.textZh ?? option.textZh,
+        text,
+        textEn: translation?.textEn ?? option.textEn ?? (textZh && textZh !== text ? text : undefined),
+        textZh,
       };
     });
 
     return {
-      ...question, question: stem, qEn, qZh, options, code, stemVisualHtml, answerVisualHtml,
+      ...question, question: stem, questionZh, qEn, qZh, options, code, stemVisualHtml, answerVisualHtml,
       explEn: extra?.explEn ?? question.explEn,
       explZh: extra?.explZh ?? question.explZh,
       blanks: extra?.blanks ?? question.blanks,
+      passageId: extra?.passageId ?? question.passageId,
+      passageHighlights: extra?.passageHighlights ?? question.passageHighlights,
     };
   });
+  const passages = data?.passages ? { ...paper.passages, ...data.passages } : paper.passages;
+  for (const [id, passage] of Object.entries(data?.passages ?? {})) {
+    const original = paper.passages?.[id];
+    if (passages && typeof original === 'object' && original?.contentZh && typeof passage === 'object' && passage && !passage.contentZh) {
+      passages[id] = { ...passage, contentZh: original.contentZh };
+    }
+  }
   const inline = merged.map((question) => question.qEn && question.qZh ? undefined : splitStem(question.question));
   const isBilingual = Boolean(paper.isBilingual || /\bfunction\s+setLang\b|\bdata-lang\b/.test(html ?? '')
-    || merged.some(({ qEn, qZh }) => qEn?.trim() && qZh?.trim() && qEn.trim() !== qZh.trim())
+    || hasPaperTranslations({ questions: merged, passages })
     || (inline.length && inline.filter(Boolean).length * 2 >= inline.length));
 
   return {
     ...paper,
     titleEn: data?.titleEn ?? paper.titleEn,
+    passages,
     isBilingual,
     questions: isBilingual ? merged.map((question, index) => ({
       ...question,

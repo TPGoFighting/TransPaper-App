@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Share } from 'react-native';
@@ -10,6 +11,7 @@ const semver = /^\d+\.\d+\.\d+$/;
 export type NativeApkRelease = {
   latestVersion: string;
   runtimeVersion: string;
+  minNativeRuntimeVersion?: string;
   apkUrl: string;
   releaseNotes: string[];
 };
@@ -23,10 +25,11 @@ function compareSemver(a: string, b: string) {
 }
 
 export function useNativeApkUpgrade() {
+  const appVersion = Constants.expoConfig?.version ?? '1.3.0';
   const currentRuntime = Updates.runtimeVersion;
   const enabled = Platform.OS !== 'web' && !__DEV__;
-  const [release, setRelease] = useState<NativeApkRelease | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [candidate, setCandidate] = useState<{ release: NativeApkRelease; needsUpgrade: boolean } | null>(null);
+  const [promptRequested, setPromptRequested] = useState<boolean | null>(null);
   const lastCheckAt = useRef(-Infinity);
   const request = useRef<AbortController | null>(null);
 
@@ -45,28 +48,42 @@ export function useNativeApkUpgrade() {
       if (
         typeof currentRuntime !== 'string' || !semver.test(currentRuntime) ||
         typeof latest?.runtimeVersion !== 'string' || !semver.test(latest.runtimeVersion) ||
-        typeof latest.latestVersion !== 'string' || !latest.latestVersion ||
-        typeof latest.apkUrl !== 'string' || !latest.apkUrl ||
-        compareSemver(currentRuntime, latest.runtimeVersion) >= 0
+        typeof latest.latestVersion !== 'string' || !semver.test(latest.latestVersion) ||
+        typeof latest.apkUrl !== 'string' || !latest.apkUrl
       ) {
-        setRelease(null);
+        setCandidate(null);
         return false;
       }
 
+      const minimum = latest.minNativeRuntimeVersion;
+      const minNativeRuntimeVersion = typeof minimum === 'string' && semver.test(minimum) ? minimum : undefined;
+      const requiresNative = minNativeRuntimeVersion !== undefined && compareSemver(currentRuntime, minNativeRuntimeVersion) < 0;
+      if (!requiresNative && compareSemver(currentRuntime, latest.runtimeVersion) >= 0) {
+        setCandidate(null);
+        return false;
+      }
+
+      const effectiveVersion = requiresNative || !semver.test(appVersion) ? currentRuntime : appVersion;
+      const needsUpgrade = requiresNative || compareSemver(effectiveVersion, latest.latestVersion) < 0;
       const notes: unknown[] = Array.isArray(latest.releaseNotes) ? latest.releaseNotes
         : typeof latest.releaseNotes === 'string' ? latest.releaseNotes.split(/\r?\n/) : [];
-      setRelease({
-        latestVersion: latest.latestVersion,
-        runtimeVersion: latest.runtimeVersion,
-        apkUrl: latest.apkUrl,
-        releaseNotes: notes.filter((note): note is string => typeof note === 'string'),
+      setCandidate({
+        needsUpgrade,
+        release: {
+          latestVersion: latest.latestVersion,
+          runtimeVersion: latest.runtimeVersion,
+          minNativeRuntimeVersion,
+          apkUrl: latest.apkUrl,
+          releaseNotes: notes.filter((note): note is string => typeof note === 'string'),
+        },
       });
-      if (manual) setDismissed(false);
-      return true;
+      // Manual checks can fall through to OTA. Only the APK entry opens an optional install.
+      if (manual && needsUpgrade) setPromptRequested(null);
+      return needsUpgrade;
     } catch {
       return false;
     }
-  }, [currentRuntime, enabled]);
+  }, [appVersion, currentRuntime, enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -82,6 +99,8 @@ export function useNativeApkUpgrade() {
     };
   }, [check, enabled]);
 
+  const release = candidate?.release ?? null;
+
   async function openDownload() {
     if (release) await Linking.openURL(release.apkUrl);
   }
@@ -92,12 +111,12 @@ export function useNativeApkUpgrade() {
 
   return {
     available: release !== null,
-    visible: release !== null && !dismissed,
+    visible: candidate !== null && (promptRequested ?? candidate.needsUpgrade),
     release,
     openDownload,
     shareDownloadUrl,
-    reopen: () => setDismissed(false),
-    dismiss: () => setDismissed(true),
+    reopen: () => setPromptRequested(true),
+    dismiss: () => setPromptRequested(false),
     refresh: () => check(true),
   };
 }

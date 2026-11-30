@@ -1,12 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Star, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, ChevronUp, ClipboardList, Star, X } from 'lucide-react-native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Keyboard, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, cubicBezier, Easing, FadeIn, FadeOut, ReduceMotion, useAnimatedStyle, useReducedMotion,
+  cancelAnimation, cubicBezier, Easing, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion,
   useSharedValue, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,7 +15,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { BASE_URL, gradeSubjectiveAnswer, type Question, type QuestionOption, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
 import { AnswerSheetDrawer, type AnswerStatus } from '@/components/exam/AnswerSheetDrawer';
 import { MathFormula, MathRichText } from '@/components/exam/MathContent';
-import { hasMathSyntax, isLikelyCodeBlock } from '@/components/exam/math-html';
+import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
+import { hasPaperTranslations } from '@/components/exam/paper-enricher';
+import { PassageCard } from '@/components/exam/PassageCard';
 import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { EASE_OUT, project, rubberband } from '@/components/motion/worklets';
@@ -28,7 +30,7 @@ export type NativeSession = {
   exam?: {
     answers: ExamProgress['answers'];
     startedAt: number;
-    result?: { score: number; grades: Record<number, SubjectiveGrade> };
+    result?: { score: number; total?: number; grades: Record<number, SubjectiveGrade> };
   };
 };
 
@@ -84,15 +86,10 @@ function blankLabel(blank: NonNullable<Question['blanks']>[number], index: numbe
   return blank.label?.trim() || '第 ' + (index + 1) + ' 空';
 }
 
-function needsHorizontalScroll(text: string) {
-  return hasMathSyntax(text) || isLikelyCodeBlock(text) || /^ {0,3}```|^[ \t]*\|.*\|[ \t]*$/m.test(text);
-}
-
-const enterExplanation = FadeIn.duration(180).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
-const exitExplanation = FadeOut.duration(120).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
 const emptyAnswers: ExamProgress['answers'] = {};
 const lightImpact = Haptics.ImpactFeedbackStyle.Light;
 const cardTurn = { duration: 180, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
+const pageSpring = { duration: 300, dampingRatio: 0.8, reduceMotion: ReduceMotion.System };
 const stampTiming = { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 const chevronTransition = {
   transitionProperty: 'transform',
@@ -183,8 +180,14 @@ function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expecte
     }
   });
 
-  const stampStyle = useAnimatedStyle(() => ({ transform: [{ scaleY: stampScale.get() }] }));
-  const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.get() }] }));
+  const stampStyle = useAnimatedStyle(() => {
+    "worklet";
+    return { transform: [{ scaleY: stampScale.get() }] };
+  });
+  const shakeStyle = useAnimatedStyle(() => {
+    "worklet";
+    return { transform: [{ translateX: shake.get() }] };
+  });
   const VerdictIcon = correct ? Check : X;
 
   return (
@@ -223,7 +226,7 @@ function selectedChoices(question: Question, answer: string) {
 }
 
 export function isCorrectChoice(question: Question, answer: string) {
-  if (!answer.trim()) return false;
+  if (question.answerUnconfirmed || !answer.trim()) return false;
   const expected = [question.correctAnswer].flat().map(normalizeChoice);
   const selected = selectedChoices(question, answer).map(normalizeChoice);
   return selected.length === expected.length && expected.every((key) => selected.includes(key));
@@ -256,15 +259,16 @@ export function NativeExamRunner({
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { questions } = paper;
   const { bottom } = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
-  const [{ index, lastDirection }, setPosition] = useState<{ index: number; lastDirection: 1 | -1 | 0 }>({ index: initialIndex, lastDirection: 0 });
+  const [{ index, lastDirection, entryVelocity }, setPosition] = useState({
+    index: initialIndex, lastDirection: 0, entryVelocity: 0,
+  });
   const [reviewing, setReviewing] = useState(Boolean(reviewIds));
   const [mode, setMode] = useState<'practice' | 'exam'>('practice');
   const [drawerOpen, setDrawerOpen] = useState(openOverview);
   const [draftOpen, setDraftOpen] = useState(false);
-  const [collapsedId, setCollapsedId] = useState<number>();
-  const [revealedIds, setRevealedIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [explanationOpen, setExplanationOpen] = useState(false);
   const [language, setLanguage] = useState<Language>('bi');
   const languageChanged = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -272,12 +276,18 @@ export function NativeExamRunner({
   const [error, setError] = useState('');
   const operation = useRef(false);
   const mounted = useRef(true);
-  const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
   const questionOpacity = useSharedValue(1);
   const starScale = useSharedValue(1);
   const trackWidth = useSharedValue(0);
-  const startX = useSharedValue(0);
-  const activationX = useSharedValue(0);
+  const scrollY = useSharedValue(0);
+  const layoutHeight = useSharedValue(0);
+  const contentHeight = useSharedValue(0);
+  const beganAtTop = useSharedValue(false);
+  const beganAtBottom = useSharedValue(false);
+  const dragDirection = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const activationY = useSharedValue(0);
   const committing = useSharedValue(false);
 
   const examMode = mode === 'exam';
@@ -297,32 +307,29 @@ export function NativeExamRunner({
     ? reviewIndices?.[position + 1] ?? index + 1
     : undefined;
   const question = questions[index];
+  const passage = question.passageId ? paper.passages?.[question.passageId] : undefined;
   const answer = answers[question.id] ?? '';
   const chosen = isChoiceAnswer(question) ? selectedChoices(question, answer).map(normalizeChoice) : [];
   const expectedChoices = [question.correctAnswer].flat().map(normalizeChoice);
-  const grade = grades?.[question.id];
+  const grade = question.answerUnconfirmed ? undefined : grades?.[question.id];
   const starred = progress.starred.includes(question.id);
   const isChoice = isChoiceAnswer(question);
-  const revealed = !examMode && !isChoice && revealedIds.has(question.id);
-  const showResult = Boolean(result || (!examMode && (revealed || grade || (isChoice && answer))));
-  const showExplanation = showResult && collapsedId !== question.id;
-  const lang = paper.isBilingual ? language : 'bi';
-  const englishStem = question.qEn?.trim();
-  const chineseStem = question.qZh?.trim();
-  const bilingualStem = paper.isBilingual && lang === 'bi' && Boolean(englishStem);
-  const stem = localized(lang, question.question, question.qEn, question.qZh);
-  const translation = bilingualStem && chineseStem !== englishStem ? chineseStem : undefined;
+  const showResult = Boolean(result || (!examMode && answer));
+  const canViewExplanation = !examMode || Boolean(result);
+  const score = grade?.score ?? (isChoice && !question.answerUnconfirmed && showResult
+    ? isCorrectChoice(question, answer) ? question.points : 0
+    : undefined);
+  const isBilingual = useMemo(() => Boolean(paper.isBilingual || hasPaperTranslations(paper)), [paper]);
+  const lang = isBilingual ? language : 'bi';
+  const chineseStem = question.qZh?.trim() || question.questionZh?.trim();
+  const englishStem = question.qEn?.trim() || (question.questionZh ? question.question.trim() : undefined);
+  const bilingualStem = isBilingual && lang === 'bi' && Boolean(englishStem && chineseStem && englishStem !== chineseStem);
+  const stem = localized(lang, question.question, englishStem, chineseStem);
+  const translation = bilingualStem ? chineseStem : undefined;
   const primaryStem = translation && stem.endsWith(translation) ? stem.slice(0, -translation.length).trimEnd() : stem;
-  const explanation = localized(lang, question.explanation, question.explEn, question.explZh);
   const code = typeof question.code === 'string' ? { body: question.code } : question.code;
   const blanks = question.blanks;
   const values = blanks?.length ? blankValues(answer, blanks.length) : undefined;
-  const reference = [question.correctAnswer].flat().join('、') || blanks?.map(
-    (blank, i) => blankLabel(blank, i) + '：' + (blank.display || blank.accepted?.join(' / ') || ''),
-  ).join('\n') || '';
-  const scrollableContent = Boolean(code?.body || question.formula || question.stemVisualHtml?.length || needsHorizontalScroll(stem)
-    || (showExplanation && (question.answerVisualHtml?.length || needsHorizontalScroll(reference)
-      || needsHorizontalScroll(explanation) || (grade?.feedback && needsHorizontalScroll(grade.feedback)))));
   const answered = useMemo(() => questions.filter(({ id }) => answers[id]?.trim()).length, [answers, questions]);
   const fraction = answered / questions.length;
   const answerProgress = useSharedValue(fraction);
@@ -333,13 +340,13 @@ export function NativeExamRunner({
   }, []);
 
   useEffect(() => {
-    if (!paper.isBilingual) return;
+    if (!isBilingual) return;
     let active = true;
     void AsyncStorage.getItem(languagePreferenceKey).then((saved) => {
       if (active && !languageChanged.current && (saved === 'bi' || saved === 'en' || saved === 'zh')) setLanguage(saved);
     }).catch(() => {});
     return () => { active = false; };
-  }, [paper.isBilingual]);
+  }, [isBilingual]);
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -355,81 +362,122 @@ export function NativeExamRunner({
   }, [answerProgress, fraction, reduceMotion]);
 
   useLayoutEffect(() => {
-    cancelAnimation(translateX);
+    scrollY.set(0);
+    contentHeight.set(0);
+    cancelAnimation(translateY);
     if (lastDirection && !reduceMotion) {
-      translateX.set(lastDirection * 44);
+      translateY.set(lastDirection * 44);
       questionOpacity.set(0.25);
-      translateX.set(withTiming(0, cardTurn));
+      translateY.set(withSpring(0, { ...pageSpring, velocity: entryVelocity, overshootClamping: true }));
       questionOpacity.set(withTiming(1, cardTurn));
     } else {
-      translateX.set(0);
+      translateY.set(0);
       questionOpacity.set(1);
     }
     committing.set(false);
-  }, [index, lastDirection, translateX, questionOpacity, committing, reduceMotion]);
+  }, [index, lastDirection, entryVelocity, translateY, questionOpacity, scrollY, contentHeight, committing, reduceMotion]);
 
-  const jump = useCallback((target: number) => {
+  const closeExplanation = useCallback(() => setExplanationOpen(false), []);
+  const jump = useCallback((target: number, velocity = 0) => {
     if (target === index) return;
     Keyboard.dismiss();
     setDraftOpen(false);
-    setCollapsedId(undefined);
+    setExplanationOpen(false);
     setError('');
     setPosition((current) => current.index === index
-      ? { index: target, lastDirection: target > index ? 1 : -1 }
+      ? { index: target, lastDirection: target > index ? 1 : -1, entryVelocity: velocity }
       : current);
   }, [index]);
 
-  const onStepQuestion = useCallback((direction: number) => {
+  const onStepQuestion = useCallback((direction: number, velocity = 0) => {
     const target = direction === 1 ? next : previous;
-    if (target !== undefined) jump(target);
+    if (target !== undefined) jump(target, velocity);
   }, [jump, next, previous]);
 
-  const pan = useMemo(() => Gesture.Pan()
-    .enabled(!busy && !drawerOpen && !keyboardVisible && !scrollableContent)
-    .activeOffsetX([-22, 22])
-    .failOffsetY([-8, 8])
-    .onStart((event) => {
-      'worklet';
-      if (committing.get()) return;
-      cancelAnimation(translateX);
-      startX.set(translateX.get());
-      activationX.set(event.translationX);
-    })
-    .onUpdate((event) => {
-      'worklet';
-      if (reduceMotion || committing.get()) return;
-      const x = startX.get() + event.translationX - activationX.get();
-      const atEdge = (x > 0 && previous === undefined) || (x < 0 && next === undefined);
-      translateX.set(atEdge ? rubberband(x, width) : x);
-    })
-    .onEnd((event, success) => {
-      'worklet';
-      if (committing.get()) return;
-      const displacement = reduceMotion ? event.translationX : translateX.get();
-      const distance = displacement + project(event.velocityX);
-      const threshold = width * 0.24;
-      const direction = distance < -threshold && next !== undefined ? 1
-        : distance > threshold && previous !== undefined ? -1 : 0;
-      if (success && direction) {
-        committing.set(true);
-        scheduleOnRN(playSwipeHaptic);
-        scheduleOnRN(onStepQuestion, direction);
-      } else if (!reduceMotion) {
-        translateX.set(withSpring(0, {
-          duration: 300, dampingRatio: 0.8, velocity: event.velocityX, reduceMotion: ReduceMotion.System,
-        }));
-      }
-    }), [busy, drawerOpen, keyboardVisible, scrollableContent, activationX, committing, next, onStepQuestion, previous, reduceMotion, startX, translateX, width]);
+  const onSwipe = useCallback((direction: number, velocity: number) => {
+    playSwipeHaptic();
+    onStepQuestion(direction, velocity);
+  }, [onStepQuestion]);
 
-  const canvasStyle = useAnimatedStyle(() => ({
-    opacity: questionOpacity.get(),
-    transform: [{ translateX: translateX.get() }],
-  }));
+  const scrollGesture = useMemo(() => Gesture.Native(), []);
+  const onScroll = useAnimatedScrollHandler((event) => {
+    "worklet";
+    scrollY.set(event.contentOffset.y);
+  });
+
+  const pan = useMemo(() => Gesture.Pan()
+    .enabled(!busy && !drawerOpen && !explanationOpen && !keyboardVisible)
+    .activeOffsetY([-12, 12])
+    .failOffsetX([-16, 16])
+    .simultaneousWithExternalGesture(scrollGesture)
+    .onBegin(() => {
+      "worklet";
+      const viewport = layoutHeight.get();
+      const content = contentHeight.get();
+      const offset = scrollY.get();
+      const measured = viewport > 0 && content > 0;
+      const fits = content <= viewport + 4;
+      // A scroll that starts away from an edge cannot turn the page on release.
+      beganAtTop.set(measured && (fits || offset <= 2));
+      beganAtBottom.set(measured && (fits || offset + viewport >= content - 4));
+      dragDirection.set(0);
+    })
+    .onStart(({ translationY }) => {
+      "worklet";
+      if (committing.get()) return;
+      if (translationY > 0 && beganAtTop.get()) dragDirection.set(1);
+      if (translationY < 0 && beganAtBottom.get()) dragDirection.set(-1);
+      if (!dragDirection.get()) return;
+      cancelAnimation(translateY);
+      cancelAnimation(questionOpacity);
+      startY.set(translateY.get());
+      activationY.set(translationY);
+    })
+    .onUpdate(({ translationY }) => {
+      "worklet";
+      const direction = dragDirection.get();
+      if (reduceMotion || committing.get() || !direction) return;
+      const dy = direction * Math.max(0, direction * (translationY - activationY.get()));
+      const atBoundary = direction > 0 ? previous === undefined : next === undefined;
+      const offset = startY.get() + (atBoundary ? rubberband(dy, height) : dy);
+      translateY.set(offset);
+      questionOpacity.set(Math.max(0.35, 1 - Math.abs(offset) / height));
+    })
+    .onEnd(({ translationY, velocityY }, success) => {
+      "worklet";
+      const direction = dragDirection.get();
+      if (committing.get() || !direction) return;
+      const velocity = success ? velocityY : 0;
+      const projected = translationY + project(velocity);
+      const threshold = Math.min(height * 0.24, 120);
+      const target = direction > 0 ? previous : next;
+      if (success && target !== undefined && direction * translationY > 0 && direction * projected > threshold) {
+        committing.set(true);
+        scheduleOnRN(onSwipe, -direction, velocity);
+      } else if (!reduceMotion) {
+        translateY.set(withSpring(0, { ...pageSpring, velocity }));
+        questionOpacity.set(withTiming(1, cardTurn));
+      }
+    }), [busy, drawerOpen, explanationOpen, keyboardVisible, scrollGesture, layoutHeight, contentHeight, scrollY,
+    beganAtTop, beganAtBottom, dragDirection, committing, startY, activationY, translateY, questionOpacity,
+    previous, next, height, reduceMotion, onSwipe]);
+
+  const canvasStyle = useAnimatedStyle(() => {
+    "worklet";
+    return {
+      opacity: questionOpacity.get(),
+      transform: [{ translateY: translateY.get() }],
+    };
+  });
   const progressStyle = useAnimatedStyle(() => {
+    "worklet";
     const measured = trackWidth.get();
     return { opacity: measured > 0 ? 1 : 0, transform: [{ translateX: measured * (answerProgress.get() - 1) }] };
   });
-  const starStyle = useAnimatedStyle(() => ({ transform: [{ scale: starScale.get() }] }));
+  const starStyle = useAnimatedStyle(() => {
+    "worklet";
+    return { transform: [{ scale: starScale.get() }] };
+  });
 
   function setAnswer(update: string | ((previous: string) => string)) {
     const resolve = (previous: ExamProgress['answers']) =>
@@ -442,7 +490,9 @@ export function NativeExamRunner({
       updateProgress((current) => {
         const value = resolve(current.answers);
         const wrong = new Set(current.wrongIds);
-        if (isChoice && value) {
+        if (question.answerUnconfirmed) {
+          wrong.delete(question.id);
+        } else if (isChoice && value) {
           if (isCorrectChoice(question, value)) wrong.delete(question.id);
           else wrong.add(question.id);
         }
@@ -456,18 +506,7 @@ export function NativeExamRunner({
         });
       }
     }
-    setCollapsedId(undefined);
     setError('');
-  }
-
-  function toggleReference() {
-    setRevealedIds((previous) => {
-      const next = new Set(previous);
-      if (showExplanation) next.delete(question.id);
-      else next.add(question.id);
-      return next;
-    });
-    setCollapsedId(showExplanation ? question.id : undefined);
   }
 
   function selectOption(key: string) {
@@ -477,7 +516,7 @@ export function NativeExamRunner({
     setAnswer(multiple
       ? (deselecting ? selected.filter((option) => normalizeChoice(option) !== normalizeChoice(key)) : [...selected, key]).join(',')
       : key);
-    if (examMode || deselecting) return;
+    if (examMode || deselecting || question.answerUnconfirmed) return;
     return expectedChoices.includes(normalizeChoice(key)) ? 'correct' : 'wrong';
   }
 
@@ -498,6 +537,7 @@ export function NativeExamRunner({
     Keyboard.dismiss();
     setError('');
     setReviewing(false);
+    setExplanationOpen(false);
     setMode('exam');
     if (!exam) {
       updateSession((current) => ({ ...current, exam: { answers: {}, startedAt: Date.now() } }));
@@ -506,7 +546,7 @@ export function NativeExamRunner({
   }
 
   async function gradeAnswer() {
-    if (operation.current || !answer.trim()) return;
+    if (operation.current || question.answerUnconfirmed || !answer.trim()) return;
     operation.current = true;
     setBusy(true);
     setError('');
@@ -523,7 +563,6 @@ export function NativeExamRunner({
         else wrong.add(question.id);
         return { ...current, wrongIds: [...wrong] };
       });
-      setCollapsedId(undefined);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '批改失败，请重试');
     } finally {
@@ -543,7 +582,12 @@ export function NativeExamRunner({
       const graded: Record<number, SubjectiveGrade> = {};
       const correct = new Set<number>();
       let score = 0;
+      let total = paper.totalPoints;
       for (const item of questions) {
+        if (item.answerUnconfirmed) {
+          total -= item.points;
+          continue;
+        }
         const response = exam.answers[item.id]?.trim();
         if (!response) continue;
         if (isChoiceAnswer(item)) {
@@ -563,20 +607,19 @@ export function NativeExamRunner({
       updateProgress((current) => {
         const wrong = new Set(current.wrongIds);
         questions.forEach((item) => {
-          if (correct.has(item.id)) wrong.delete(item.id);
+          if (item.answerUnconfirmed || correct.has(item.id)) wrong.delete(item.id);
           else wrong.add(item.id);
         });
         return {
           ...current,
           wrongIds: [...wrong],
           history: [{
-            score, total: paper.totalPoints, durationSec: Math.floor((submittedAt - exam.startedAt) / 1000),
+            score, total, durationSec: Math.floor((submittedAt - exam.startedAt) / 1000),
             date: new Date(submittedAt).toISOString(),
           }, ...current.history],
         };
       });
-      updateSession((current) => ({ ...current, exam: { ...exam, result: { score, grades: graded } } }));
-      setCollapsedId(undefined);
+      updateSession((current) => ({ ...current, exam: { ...exam, result: { score, total, grades: graded } } }));
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '交卷失败，请重试');
     } finally {
@@ -587,7 +630,7 @@ export function NativeExamRunner({
 
   function tileStatus(item: Question): AnswerStatus {
     const response = answers[item.id]?.trim();
-    if (examMode && !result) return response ? 'answered' : 'unanswered';
+    if (item.answerUnconfirmed || (examMode && !result)) return response ? 'answered' : 'unanswered';
     if (!response) return result ? 'wrong' : 'unanswered';
     if (isChoiceAnswer(item)) {
       return isCorrectChoice(item, response) ? 'correct' : 'wrong';
@@ -632,7 +675,7 @@ export function NativeExamRunner({
       </View>
       {result && (
         <View style={styles.result}>
-          <Text accessibilityRole="header" style={styles.heading}>成绩 {result.score} / {paper.totalPoints} 分</Text>
+          <Text accessibilityRole="header" style={styles.heading}>成绩 {result.score} / {result.total ?? paper.totalPoints} 分</Text>
           <PressableScale style={styles.mode} onPress={() => {
             updateSession((current) => ({ ...current, exam: { answers: {}, startedAt: Date.now() } }));
             jump(0);
@@ -641,176 +684,157 @@ export function NativeExamRunner({
           </PressableScale>
         </View>
       )}
-      <GestureDetector gesture={pan} touchAction={scrollableContent ? 'auto' : 'pan-y'}>
+      <GestureDetector gesture={pan} touchAction="pan-y">
         <Animated.View style={[styles.canvas, canvasStyle]} collapsable={false}>
-          <ScrollView key={question.id} nestedScrollEnabled keyboardShouldPersistTaps="handled" overScrollMode="never" contentContainerStyle={styles.body}>
-            <View style={styles.badges}>
-              <Text style={styles.badge}>{questionTypes[question.type]}</Text>
-              <Text style={styles.badge}>{question.points} 分</Text>
-              {paper.isBilingual && (
-                <View style={styles.languageGroup} accessibilityRole="radiogroup" accessibilityLabel="题目语言">
-                  {languages.map(([value, label]) => (
-                    <PressableScale key={value} accessibilityRole="radio" accessibilityState={{ checked: lang === value }}
-                      onPress={() => {
-                        languageChanged.current = true;
-                        setLanguage(value);
-                        void AsyncStorage.setItem(languagePreferenceKey, value).catch(() => {});
-                      }}
-                      style={[styles.languageSegment, lang === value && styles.languageSelected]}>
-                      <Text numberOfLines={1} style={[styles.languageLabel, lang === value && styles.languageSelectedLabel]}>{label}</Text>
-                    </PressableScale>
-                  ))}
-                </View>
-              )}
-            </View>
-            <View>
-              <MathRichText interactive accessibilityRole="header"
-                style={[styles.heading, bilingualStem ? styles.stemPrimary : undefined]}
-                text={primaryStem} />
-              {translation && (
-                <View style={styles.stemTranslation}>
-                  <MathRichText interactive style={styles.stemSecondary} text={translation} />
-                </View>
-              )}
-            </View>
-            {!!question.formula && <MathFormula latex={question.formula} />}
-            {!!question.image && <Image
-              source={/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`}
-              contentFit="contain"
-              style={styles.questionImage}
-              accessibilityLabel="试题配图"
-            />}
-            {question.stemVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
-            {!!code?.body && <CodeCard code={code.body} lang={code.lang} />}
-            {isChoice ? (
-              <View style={styles.answers}>
-                {(question.options ?? []).map((option) => {
-                  const key = normalizeChoice(option.key);
-                  const english = option.textEn?.trim();
-                  const chinese = option.textZh?.trim();
-                  const bilingualOption = paper.isBilingual && lang === 'bi' && Boolean(english);
-                  return (
-                    <ChoiceOptionRow
-                      key={option.key}
-                      option={option}
-                      text={bilingualOption && english ? english : localized(lang, option.text, option.textEn, option.textZh)}
-                      secondary={bilingualOption && english !== chinese ? chinese : undefined}
-                      bilingual={bilingualOption}
-                      selected={chosen.includes(key)}
-                      expected={expectedChoices.includes(key)}
-                      showResult={showResult}
-                      editable={canEdit}
-                      onSelect={() => selectOption(option.key)}
-                    />
-                  );
-                })}
+          <GestureDetector gesture={scrollGesture} touchAction="auto">
+            <Animated.ScrollView key={question.id} nestedScrollEnabled keyboardShouldPersistTaps="handled"
+              overScrollMode="never" bounces={false} scrollEventThrottle={16} onScroll={onScroll}
+              onLayout={(event) => layoutHeight.set(event.nativeEvent.layout.height)}
+              onContentSizeChange={(_width, measuredHeight) => contentHeight.set(measuredHeight)}
+              contentContainerStyle={styles.body}>
+              <View style={styles.badges}>
+                <Text style={styles.badge}>{questionTypes[question.type]}</Text>
+                <Text style={styles.badge}>{question.points} 分</Text>
+                {isBilingual && (
+                  <View style={styles.languageGroup} accessibilityRole="radiogroup" accessibilityLabel="题目语言">
+                    {languages.map(([value, label]) => (
+                      <PressableScale key={value} accessibilityRole="radio" accessibilityState={{ checked: lang === value }}
+                        onPress={() => {
+                          languageChanged.current = true;
+                          setLanguage(value);
+                          void AsyncStorage.setItem(languagePreferenceKey, value).catch(() => {});
+                        }}
+                        style={[styles.languageSegment, lang === value && styles.languageSelected]}>
+                        <Text numberOfLines={1} style={[styles.languageLabel, lang === value && styles.languageSelectedLabel]}>{label}</Text>
+                      </PressableScale>
+                    ))}
+                  </View>
+                )}
               </View>
-            ) : (
-              <View style={styles.answers}>
-                <View style={styles.answerBox}>
-                  {blanks?.length && values ? (
-                    <View style={styles.blankFields}>
-                      {blanks.map((blank, i) => {
-                        const label = blankLabel(blank, i);
-                        return (
-                          <View key={i} style={styles.blankField}>
-                            <Text style={styles.smallButton}>{label}</Text>
-                            <TextInput accessibilityLabel={label} editable={canEdit} value={values[i]}
-                              style={[styles.input, styles.blankInput]}
-                              onChangeText={(value) => setAnswer((previous) => {
-                                const next = blankValues(previous, blanks.length);
-                                next[i] = value;
-                                return next.some((item) => item.trim()) ? '@blanks:' + JSON.stringify(next) : '';
-                              })}
-                            />
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : <TextInput
-                    accessibilityLabel="作答"
-                    placeholder={question.type === 'fill-blank' ? '填写答案' : '输入解题过程与答案'}
-                    placeholderTextColor={colors.textSecondary}
-                    multiline
-                    editable={canEdit}
-                    style={styles.input}
-                    value={answer}
-                    onChangeText={setAnswer}
-                  />}
-                  {busy && <Animated.View pointerEvents="none" style={[styles.scanLine, !reduceMotion && scan]} />}
+              {passage !== undefined && <PassageCard passage={passage} mode="stem" language={lang} />}
+              <View>
+                <MathRichText interactive accessibilityRole="header"
+                  style={[styles.heading, bilingualStem ? styles.stemPrimary : undefined]}
+                  text={primaryStem} />
+                {translation && (
+                  <View style={styles.stemTranslation}>
+                    <MathRichText interactive style={styles.stemSecondary} text={translation} />
+                  </View>
+                )}
+              </View>
+              {!!question.formula && <MathFormula latex={question.formula} />}
+              {!!question.image && <Image
+                source={/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`}
+                contentFit="contain"
+                style={styles.questionImage}
+                accessibilityLabel="试题配图"
+              />}
+              {question.stemVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
+              {!!code?.body && <CodeCard code={code.body} lang={code.lang} />}
+              {isChoice ? (
+                <View style={styles.answers}>
+                  {(question.options ?? []).map((option) => {
+                    const key = normalizeChoice(option.key);
+                    const chinese = option.textZh?.trim();
+                    const english = option.textEn?.trim() || (chinese && chinese !== option.text.trim() ? option.text : undefined);
+                    const bilingualOption = isBilingual && lang === 'bi' && Boolean(english && chinese && english !== chinese);
+                    return (
+                      <ChoiceOptionRow
+                        key={option.key}
+                        option={option}
+                        text={bilingualOption && english ? english : localized(lang, option.text, english, chinese)}
+                        secondary={bilingualOption && english !== chinese ? chinese : undefined}
+                        bilingual={bilingualOption}
+                        selected={chosen.includes(key)}
+                        expected={expectedChoices.includes(key)}
+                        showResult={showResult && !question.answerUnconfirmed}
+                        editable={canEdit}
+                        onSelect={() => selectOption(option.key)}
+                      />
+                    );
+                  })}
                 </View>
-                {!examMode && (
-                  <View style={styles.subjectiveActions}>
+              ) : (
+                <View style={styles.answers}>
+                  <View style={styles.answerBox}>
+                    {blanks?.length && values ? (
+                      <View style={styles.blankFields}>
+                        {blanks.map((blank, i) => {
+                          const label = blankLabel(blank, i);
+                          return (
+                            <View key={i} style={styles.blankField}>
+                              <Text style={styles.smallButton}>{label}</Text>
+                              <TextInput accessibilityLabel={label} editable={canEdit} value={values[i]}
+                                style={[styles.input, styles.blankInput]}
+                                onChangeText={(value) => setAnswer((previous) => {
+                                  const next = blankValues(previous, blanks.length);
+                                  next[i] = value;
+                                  return next.some((item) => item.trim()) ? '@blanks:' + JSON.stringify(next) : '';
+                                })}
+                              />
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : <TextInput
+                      accessibilityLabel="作答"
+                      placeholder={question.type === 'fill-blank' ? '填写答案' : '输入解题过程与答案'}
+                      placeholderTextColor={colors.textSecondary}
+                      multiline
+                      editable={canEdit}
+                      style={styles.input}
+                      value={answer}
+                      onChangeText={setAnswer}
+                    />}
+                    {busy && <Animated.View pointerEvents="none" style={[styles.scanLine, !reduceMotion && scan]} />}
+                  </View>
+                  {!examMode && !question.answerUnconfirmed && (
                     <PressableScale onPress={() => void gradeAnswer()} disabled={!canEdit || !answer.trim()}
-                      style={[styles.action, styles.subjectiveAction, styles.primary, (!canEdit || !answer.trim()) && styles.disabled]}>
+                      style={[styles.action, styles.primary, (!canEdit || !answer.trim()) && styles.disabled]}>
                       <Text style={styles.primaryText}>{busy ? '批改中…' : '提交 / AI 批改'}</Text>
                     </PressableScale>
-                    <PressableScale onPress={toggleReference} accessibilityState={{ expanded: showExplanation }}
-                      style={[styles.action, styles.subjectiveAction, styles.outline]}>
-                      <Text style={styles.smallButton}>{showExplanation ? '收起参考解析' : '查看参考解析'}</Text>
-                    </PressableScale>
-                  </View>
-                )}
-              </View>
-            )}
-            {!!error && <Text accessibilityLiveRegion="polite" style={styles.wrongText}>{error}</Text>}
-            {showResult && (
-              <View style={styles.explanation}>
-                <PressableScale accessibilityState={{ expanded: showExplanation }}
-                  onPress={() => setCollapsedId(showExplanation ? question.id : undefined)}
-                  style={styles.accordion}>
+                  )}
+                </View>
+              )}
+              {!!error && <Text accessibilityLiveRegion="polite" style={styles.wrongText}>{error}</Text>}
+              {canViewExplanation && (
+                <PressableScale accessibilityRole="button" disabled={busy}
+                  onPress={() => { Keyboard.dismiss(); setExplanationOpen(true); }}
+                  style={[styles.accordion, styles.panel, busy && styles.disabled]}>
                   <View style={styles.accordionLine}>
-                    <Text style={styles.smallButton}>答案解析</Text>
-                    {!!grade && <Text style={[
-                      styles.scoreStamp, grade.score >= question.points ? styles.correctStamp : styles.wrongStamp,
-                    ]}>{grade.score} / {question.points} 分</Text>}
-                    <AccordionChevron expanded={showExplanation} reduced={reduceMotion} />
+                    <Text style={styles.smallButton}>查看答案解析</Text>
+                    {score !== undefined && (
+                      <Text style={[styles.scoreStamp, score >= question.points ? styles.correctStamp : styles.wrongStamp]}>
+                        {score} / {question.points} 分
+                      </Text>
+                    )}
+                    <ChevronRight size={17} color={colors.textSecondary} />
                   </View>
                 </PressableScale>
-                {showExplanation && (
-                  <Animated.View entering={reduceMotion ? undefined : enterExplanation} exiting={reduceMotion ? undefined : exitExplanation} style={styles.explanationBody}>
-                    {grade && (
-                      <>
-                        <MathRichText interactive style={styles.copy} text={grade.feedback} />
-                        {grade.missingPoints.length > 0 && <Text selectable style={styles.copy}>遗漏点：{grade.missingPoints.join('；')}</Text>}
-                      </>
-                    )}
-                    {!!reference && (
-                      <View style={styles.reference}>
-                        <Text style={styles.smallButton}>参考答案</Text>
-                        {isLikelyCodeBlock(reference)
-                          ? <CodeCard code={reference} />
-                          : <MathRichText interactive style={styles.copy} text={reference} />}
-                      </View>
-                    )}
-                    {question.answerVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
-                    {!!explanation && <MathRichText interactive style={styles.copy} text={explanation} />}
-                  </Animated.View>
-                )}
+              )}
+              <View style={styles.panel}>
+                <PressableScale accessibilityState={{ expanded: draftOpen }} onPress={() => setDraftOpen(!draftOpen)} style={styles.accordion}>
+                  <View style={styles.accordionLine}>
+                    <Text style={styles.smallButton}>草稿</Text>
+                    <AccordionChevron expanded={draftOpen} reduced={reduceMotion} />
+                  </View>
+                </PressableScale>
+                {draftOpen && <TextInput accessibilityLabel="逐题草稿" multiline placeholder="记录思路"
+                  placeholderTextColor={colors.textSecondary}
+                  style={[styles.input, styles.draft]} value={progress.drafts[question.id] ?? ''}
+                  onChangeText={(value) => updateProgress((current) => ({
+                    ...current, drafts: { ...current.drafts, [question.id]: value },
+                  }))}
+                />}
               </View>
-            )}
-            <View style={styles.explanation}>
-              <PressableScale accessibilityState={{ expanded: draftOpen }} onPress={() => setDraftOpen(!draftOpen)} style={styles.accordion}>
-                <View style={styles.accordionLine}>
-                  <Text style={styles.smallButton}>草稿</Text>
-                  <AccordionChevron expanded={draftOpen} reduced={reduceMotion} />
-                </View>
-              </PressableScale>
-              {draftOpen && <TextInput accessibilityLabel="逐题草稿" multiline placeholder="记录思路"
-                placeholderTextColor={colors.textSecondary}
-                style={[styles.input, styles.draft]} value={progress.drafts[question.id] ?? ''}
-                onChangeText={(value) => updateProgress((current) => ({
-                  ...current, drafts: { ...current.drafts, [question.id]: value },
-                }))}
-              />}
-            </View>
-          </ScrollView>
+            </Animated.ScrollView>
+          </GestureDetector>
         </Animated.View>
       </GestureDetector>
       {!keyboardVisible && (
         <View style={[styles.footer, { paddingBottom: Math.max(bottom, 8) }]}>
           <PressableScale disabled={busy || previous === undefined} onPress={() => onStepQuestion(-1)} style={[styles.action, styles.footerSide, (busy || previous === undefined) && styles.disabled]}>
-            <View style={styles.navLabel}><ChevronLeft size={16} color={colors.ink} /><Text style={styles.smallButton}>上一题</Text></View>
+            <View style={styles.navLabel}><ChevronUp size={16} color={colors.ink} /><Text style={styles.smallButton}>上一题</Text></View>
           </PressableScale>
           <PressableScale disabled={busy} onPress={() => { Keyboard.dismiss(); setDrawerOpen(true); }} style={styles.action}>
             <View style={styles.navLabel}><ClipboardList size={16} color={colors.ink} /><Text style={styles.smallButton}>答题卡</Text></View>
@@ -822,10 +846,14 @@ export function NativeExamRunner({
           }} style={[styles.action, styles.footerSide, styles.primary, busy && styles.disabled]}>
             <View style={styles.navLabel}>
               <Text style={styles.primaryText}>{next !== undefined ? '下一题' : busy && examMode ? '评分中…' : examMode && !result ? '交卷' : '返回大盘'}</Text>
-              {next !== undefined && <ChevronRight size={16} color={colors.onPrimary} />}
+              {next !== undefined && <ChevronDown size={16} color={colors.onPrimary} />}
             </View>
           </PressableScale>
         </View>
+      )}
+      {explanationOpen && canViewExplanation && (
+        <ExplanationSheet visible={explanationOpen} onClose={closeExplanation}
+          question={question} passage={passage} language={lang} grade={grade} score={score} />
       )}
       {drawerOpen && (
         <AnswerSheetDrawer
@@ -902,12 +930,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   blankFields: { gap: 8 },
   blankField: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   blankInput: { flex: 1, minHeight: 48, textAlignVertical: 'center' },
-  subjectiveActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  subjectiveAction: { flex: 1, minWidth: 120 },
-  outline: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   scanLine: { position: 'absolute', top: 0, left: 0, width: '25%', height: 2, backgroundColor: colors.blueAccent },
   draft: { margin: 8, backgroundColor: colors.surfaceSubtle },
-  explanation: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  panel: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   accordion: { justifyContent: 'center', paddingHorizontal: 12, borderRadius: 12 },
   accordionLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   scoreStamp: {
@@ -916,9 +941,6 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   correctStamp: { borderColor: colors.green, color: colors.green, backgroundColor: colors.greenSoft },
   wrongStamp: { borderColor: colors.red, color: colors.red, backgroundColor: colors.redSoft },
-  explanationBody: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
-  reference: { gap: 6, padding: 8, backgroundColor: colors.orangeSoft, borderWidth: 1, borderColor: colors.orangeBorder, borderRadius: 8 },
-  copy: { color: colors.textSecondary, lineHeight: 22, fontSize: 14 },
   result: { marginHorizontal: 16, marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: colors.blueSoft, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
   footer: { flexDirection: 'row', paddingHorizontal: 12, paddingTop: 8, gap: 6, backgroundColor: colors.canvas, borderTopWidth: 1, borderColor: colors.border },
   footerSide: { flex: 1 },

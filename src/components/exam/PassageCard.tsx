@@ -1,0 +1,131 @@
+import { ChevronDown, ChevronRight } from 'lucide-react-native';
+import { Fragment, useState } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+
+import type { PaperPassage, PassageHighlight } from '@/api/tpaper';
+import { PressableScale } from '@/components/motion/PressableScale';
+import type { PaperLanguage } from '@/storage/exam-store';
+import { useTheme } from '@/theme/ThemeProvider';
+
+import { matchPassageHighlights } from './passage-highlights';
+
+type Props = {
+  passage: PaperPassage | string;
+  highlights?: PassageHighlight[];
+  language?: PaperLanguage;
+  mode: 'stem' | 'annotated';
+};
+
+const markerColors = {
+  yellow: { fill: '#FEF08A', lightLine: '#A16207', darkLine: '#FDE047' },
+  cyan: { fill: '#A5F3FC', lightLine: '#0E7490', darkLine: '#67E8F9' },
+  pink: { fill: '#FBCFE8', lightLine: '#BE185D', darkLine: '#F9A8D4' },
+  green: { fill: '#BBF7D0', lightLine: '#15803D', darkLine: '#86EFAC' },
+};
+
+export function PassageCard({ passage, highlights, mode, language = 'bi' }: Props) {
+  const { colors, isDark } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  const original = typeof passage === 'string' ? passage : passage.content;
+  const chinese = typeof passage === 'string' ? undefined : passage.contentZh?.trim();
+  const content = language === 'zh' && chinese ? chinese : original;
+  const translation = language === 'bi' && chinese !== original.trim() ? chinese : undefined;
+  const title = typeof passage === 'string' ? undefined : passage.title;
+  const cardStyle = [styles.card, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }];
+  const headingStyle = [styles.heading, { color: colors.ink }];
+  const textStyle = [styles.passage, { color: colors.ink }];
+
+  if (mode === 'stem') {
+    const Chevron = expanded ? ChevronDown : ChevronRight;
+    return (
+      <View style={cardStyle}>
+        <PressableScale onPress={() => setExpanded((open) => !open)} accessibilityState={{ expanded }}
+          style={styles.toggle}>
+          <View style={styles.labels}>
+            <Text style={headingStyle}>阅读原文</Text>
+            {!!title && <Text style={[styles.title, { color: colors.textSecondary }]}>{title}</Text>}
+          </View>
+          <Chevron size={18} color={colors.textSecondary} accessible={false} />
+        </PressableScale>
+        {expanded && (
+          <View style={[styles.reading, { borderColor: colors.border }]}>
+            <Text style={textStyle}>{content}</Text>
+            {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{translation}</Text>}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  const ink = isDark ? '#93C5FD' : '#1D4ED8';
+  const excerpts = matchPassageHighlights(content, highlights ?? []);
+  return (
+    <View style={[...cardStyle, styles.annotated]}>
+      <Text accessibilityRole="header" style={headingStyle}>原文荧光笔划线与手写批注</Text>
+      {language === 'zh' && !!chinese && !excerpts.some(({ text }) => text && chinese.includes(text)) && (
+        <Text style={textStyle}>{content}</Text>
+      )}
+      {excerpts.map(({ text, marks, notes }, index) => {
+        let cursor = 0;
+        const markedText = marks.sort((a, b) => a.start - b.start).map(({ start, end, color }, i) => {
+          if (end <= cursor) return null;
+          const before = text.slice(cursor, Math.max(start, cursor));
+          const marked = text.slice(Math.max(start, cursor), end);
+          cursor = end;
+          const marker = markerColors[color ?? 'yellow'];
+          return (
+            <Fragment key={i}>
+              {before}
+              <Text style={{
+                backgroundColor: marker.fill + (isDark ? '45' : 'B3'),
+                textDecorationLine: 'underline',
+                textDecorationColor: isDark ? marker.darkLine : marker.lightLine,
+              }}>{marked}</Text>
+            </Fragment>
+          );
+        });
+        return (
+          <View key={index} style={styles.excerpt}>
+            {!!text && <Text style={textStyle}>{markedText}{text.slice(cursor)}</Text>}
+            {notes.map(({ tag, note }, i) => (
+              <View key={i} style={[styles.annotation, { borderColor: colors.blueBorder }]}>
+                {!!tag && (
+                  <Text style={[styles.tag, { color: ink, backgroundColor: colors.blueSurface }]}>{tag}</Text>
+                )}
+                <Text style={[styles.note, { color: ink }]}>{note}</Text>
+              </View>
+            ))}
+          </View>
+        );
+      })}
+      {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{translation}</Text>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderWidth: 1, borderRadius: 12 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  labels: { flex: 1, gap: 2 },
+  heading: { fontSize: 14, fontWeight: '700', lineHeight: 20 },
+  title: { fontSize: 13, lineHeight: 18 },
+  reading: { borderTopWidth: 1, padding: 12, gap: 12 },
+  passage: {
+    fontFamily: Platform.select({ ios: 'Georgia', default: 'serif' }),
+    fontSize: 16,
+    lineHeight: 24,
+  },
+  annotated: { padding: 12, gap: 12 },
+  excerpt: { gap: 8 },
+  annotation: { borderLeftWidth: 2, paddingLeft: 10, gap: 4 },
+  tag: {
+    alignSelf: 'flex-start', borderRadius: 10, overflow: 'hidden',
+    paddingHorizontal: 8, paddingVertical: 2, fontSize: 12, fontWeight: '600',
+  },
+  note: {
+    fontFamily: Platform.select({ ios: 'Georgia', android: 'cursive', web: 'cursive', default: 'serif' }),
+    fontStyle: 'italic',
+    fontSize: 16,
+    lineHeight: 24,
+  },
+});

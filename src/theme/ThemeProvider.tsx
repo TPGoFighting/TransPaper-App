@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
+import { Uniwind } from 'uniwind';
 
 import { darkColors, lightColors, type ThemeColors } from './tokens';
 
@@ -19,6 +20,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const changed = useRef(false);
   const system = useColorScheme();
   const isDark = mode === 'dark' || (mode === 'system' && system === 'dark');
+
+  useLayoutEffect(() => {
+    Uniwind.setTheme(mode);
+  }, [mode]);
 
   useEffect(() => {
     let active = true;

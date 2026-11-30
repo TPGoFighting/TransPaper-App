@@ -2,21 +2,22 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { Camera, ClipboardPaste, CloudUpload, Images } from 'lucide-react-native';
-import { useMemo, useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Camera, ClipboardPaste, FileUp, Images, type LucideIcon } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Keyboard, View } from 'react-native';
 
 import { fetchJobStatus, uploadPaperFile, uploadPaperText, type JobState } from '@/api/tpaper';
 import { PipelineProgressCard } from '@/components/PipelineProgressCard';
-import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
 import { sendPaperReadyNotification } from '@/lib/notifications';
 import { recordRecentPaper, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radii, spacing, type ThemeColors } from '@/theme/tokens';
-
-type Mode = 'camera' | 'text';
 
 const documentTypes = [
   'application/pdf',
@@ -28,10 +29,8 @@ const pollInterval = 2500;
 const maxPolls = 720;
 
 export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [showText, setShowText] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const { activeJob, setActiveJob, setGenerating, restoring, restoreFailed } = useActiveGeneration();
@@ -255,8 +254,10 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
     }
   }
 
+  const disabled = restoring || busy;
+
   return (
-    <View style={styles.workbench}>
+    <View className="gap-2.5">
       {activeJob ? (
         <PipelineProgressCard
           job={job}
@@ -266,156 +267,90 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
         />
       ) : (
         <>
-          <View style={styles.uploadCard}>
-            <PressableScale disabled={restoring || busy} onPress={chooseFile} style={[styles.dropzone, busy && styles.disabled]}>
-              <View style={styles.uploadIcon}><CloudUpload color={colors.blueAccent} size={24} /></View>
-              <View style={styles.fileCopy}>
-                <Text style={styles.uploadTitle}>选择试卷文件</Text>
-                <Text style={styles.formats}>PDF · DOCX · 图片 · TXT</Text>
-              </View>
-            </PressableScale>
-            <View style={styles.quickActions}>
-              <PressableScale disabled={restoring || busy} accessibilityState={{ expanded: mode === 'camera' }}
-                onPress={() => setMode(mode === 'camera' ? null : 'camera')} style={[styles.quickAction, mode === 'camera' && styles.quickActionActive]}>
-                <Camera color={colors.ink} size={18} />
-                <Text style={styles.actionText}>拍试卷</Text>
-              </PressableScale>
-              <PressableScale disabled={restoring || busy} accessibilityState={{ expanded: mode === 'text' }}
-                onPress={() => {
-                  if (mode === 'text') Keyboard.dismiss();
-                  setMode(mode === 'text' ? null : 'text');
-                }} style={[styles.quickAction, mode === 'text' && styles.quickActionActive]}>
-                <ClipboardPaste color={colors.ink} size={18} />
-                <Text style={styles.actionText}>贴文本</Text>
-              </PressableScale>
+          <Text accessibilityRole="header" className="text-xl font-bold">导入试卷</Text>
+          <Card className="gap-2 rounded-3xl px-3 py-3">
+            <View className="flex-row gap-2">
+              <ImportButton Icon={FileUp} title="导入文件" formats="PDF / Word (.docx) / TXT"
+                highlighted disabled={disabled} onPress={chooseFile} />
+              <ImportButton Icon={ClipboardPaste} title="粘贴文本" highlighted={showText} expanded={showText}
+                disabled={disabled} onPress={() => {
+                  if (showText) Keyboard.dismiss();
+                  setShowText(!showText);
+                }} />
             </View>
-            {busy && <Text accessibilityLiveRegion="polite" style={styles.busyText}>处理中…</Text>}
-          </View>
-          {mode === 'camera' && (
-            <View style={[styles.drawer, styles.imageActions]}>
-              <PressableScale disabled={restoring || busy} onPress={() => chooseImage(true)} style={styles.imageButton}>
-                <View style={styles.secondary}>
-                  <Camera color={colors.blueAccent} size={19} />
-                  <Text style={styles.actionText}>拍照上传</Text>
-                </View>
-              </PressableScale>
-              <PressableScale disabled={restoring || busy} onPress={() => chooseImage(false)} style={styles.imageButton}>
-                <View style={styles.secondary}>
-                  <Images color={colors.blueAccent} size={19} />
-                  <Text style={styles.actionText}>从相册选图</Text>
-                </View>
-              </PressableScale>
+            <View className="flex-row gap-2">
+              <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImage(true)} />
+              <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImage(false)} />
             </View>
-          )}
-          {mode === 'text' && (
-            <View style={styles.drawer}>
-              <TextInput
+            {busy && <Text accessibilityLiveRegion="polite" className="text-center text-xs text-text-secondary">正在处理导入…</Text>}
+          </Card>
+          {showText && (
+            <Card className="gap-2 px-3 py-3">
+              <Input
                 accessibilityLabel="试卷文本"
-                placeholder="粘贴试卷文本"
-                placeholderTextColor={colors.textMuted}
+                placeholder="在此粘贴试卷文本"
                 value={draft}
                 onChangeText={setDraft}
-                editable={!busy}
+                editable={!disabled}
                 multiline
                 textAlignVertical="top"
-                underlineColorAndroid="transparent"
-                style={styles.input}
+                className="min-h-28 max-h-52 bg-surface-subtle text-[15px]"
               />
-              <PressableScale disabled={restoring || busy || !draft.trim()} onPress={sendText}>
-                <View style={[styles.primary, (busy || !draft.trim()) && styles.disabled]}>
-                  <Text style={styles.primaryText}>生成交互试卷</Text>
-                </View>
-              </PressableScale>
-            </View>
+              <View className="flex-row items-center justify-between gap-2">
+                <Badge variant="secondary"><Text>{Array.from(draft).length} 字</Text></Badge>
+                <Button variant="ghost" size="sm" disabled={disabled || !draft} onPress={() => setDraft('')}>
+                  <Text className="text-xs text-text-secondary">清空文本</Text>
+                </Button>
+              </View>
+              <Button disabled={disabled || !draft.trim()} onPress={sendText}>
+                <Text>生成交互试卷</Text>
+              </Button>
+            </Card>
           )}
         </>
       )}
-      {reconnecting && <Text accessibilityLiveRegion="polite" style={styles.busyText}>网络波动，正在自动重连…</Text>}
-      {visibleError ? <Text accessibilityRole="alert" style={styles.error}>{visibleError}</Text> : null}
+      {reconnecting && (
+        <Text accessibilityLiveRegion="polite" className="text-sm text-orange">网络波动，正在自动重连…</Text>
+      )}
+      {!!visibleError && <Text accessibilityRole="alert" className="text-sm text-red">{visibleError}</Text>}
       {paused && (
-        <View style={styles.imageActions}>
-          <PressableScale disabled={restoring || busy} style={styles.imageButton} onPress={() => {
+        <View className="flex-row flex-wrap gap-2">
+          <Button disabled={disabled} variant="secondary" onPress={() => {
             if (submitting.current) return;
             setError('');
             setPaused(false);
           }}>
-            <View style={styles.secondary}>
-              <Text style={styles.actionText}>重新查询</Text>
-            </View>
-          </PressableScale>
-          <PressableScale disabled={restoring || busy} onPress={clearPausedJob} style={styles.imageButton}>
-            <View style={styles.secondary}>
-              <Text style={styles.actionText}>取消任务</Text>
-            </View>
-          </PressableScale>
+            <Text>重新查询</Text>
+          </Button>
+          <Button disabled={disabled} variant="destructive" onPress={clearPausedJob}>
+            <Text>取消任务</Text>
+          </Button>
         </View>
       )}
     </View>
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  workbench: { gap: spacing.sm },
-  uploadCard: {
-    borderRadius: 20, padding: 14, gap: 12, backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
-    boxShadow: '0 4px 16px rgba(15, 23, 42, 0.06)',
-  },
-  dropzone: {
-    minHeight: 120, alignItems: 'center', justifyContent: 'center',
-    gap: 8, paddingHorizontal: 12, paddingVertical: 14, borderRadius: 14,
-    backgroundColor: colors.blueSoft, borderColor: colors.blueBorder, borderWidth: 1, borderStyle: 'dashed',
-  },
-  uploadIcon: {
-    width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: colors.surface,
-  },
-  fileCopy: { alignItems: 'center', gap: 3 },
-  uploadTitle: { color: colors.ink, fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  quickActions: { flexDirection: 'row', gap: 10 },
-  quickAction: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
-    paddingHorizontal: 8, paddingVertical: 8, borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surfaceSubtle,
-  },
-  quickActionActive: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
-  drawer: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: 14, padding: 10, gap: 10 },
-  busyText: { color: colors.textSecondary, fontSize: 12, textAlign: 'center' },
-  actionText: { color: colors.ink, textAlign: 'center', fontWeight: '700' },
-  formats: { color: colors.textSecondary, fontSize: 12 },
-  imageActions: { flexDirection: 'row', gap: spacing.sm },
-  imageButton: { flex: 1 },
-  secondary: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    minHeight: 64,
-    padding: spacing.sm,
-    gap: spacing.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  input: {
-    minHeight: 108,
-    maxHeight: 220,
-    borderRadius: radii.md,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    color: colors.ink,
-    fontSize: 15,
-  },
-  primary: {
-    minHeight: 48,
-    padding: spacing.sm,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: colors.primary,
-    borderRadius: radii.md,
-  },
-  disabled: { opacity: 0.55 },
-  primaryText: { color: colors.onPrimary, fontWeight: '700' },
-  error: { color: colors.red, fontSize: 13 },
-});
+function ImportButton({ Icon, title, formats, onPress, highlighted, expanded, disabled }: {
+  Icon: LucideIcon;
+  title: string;
+  formats?: string;
+  onPress: () => void;
+  highlighted?: boolean;
+  expanded?: boolean;
+  disabled: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Button
+      variant={highlighted ? 'secondary' : 'outline'}
+      disabled={disabled}
+      aria-expanded={expanded}
+      onPress={onPress}
+      className="h-auto min-w-0 flex-1 flex-col items-start gap-1.5 px-3 py-2.5">
+      <Icon color={highlighted ? colors.blueAccent : colors.ink} size={20} />
+      <Text className="text-sm font-bold">{title}</Text>
+      {!!formats && <Text className="text-xs text-text-secondary">{formats}</Text>}
+    </Button>
+  );
+}

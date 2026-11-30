@@ -6,6 +6,7 @@ import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
 import { cachePaper, loadCachedPaper } from '@/storage/exam-store';
 
 export const BASE_URL = 'https://tpaper.tpgofighting.top';
+export const UPLOAD_BASE_URL = 'https://tpaper-up.tpgofighting.top:8443';
 
 export interface QuestionOption {
   key: string;
@@ -14,11 +15,27 @@ export interface QuestionOption {
   textZh?: string;
 }
 
+export interface PaperPassage {
+  id: string;
+  title?: string;
+  content: string;
+  contentZh?: string;
+}
+
+export interface PassageHighlight {
+  quote: string;
+  color?: 'yellow' | 'cyan' | 'pink' | 'green';
+  note: string;
+  tag?: string;
+}
+
 export interface Question {
   id: number;
+  sourceNumber?: string;
   type: 'single-choice' | 'multiple-choice' | 'fill-blank' | 'long-answer';
   section: string;
   question: string;
+  questionZh?: string;
   qEn?: string;
   qZh?: string;
   explEn?: string;
@@ -31,7 +48,10 @@ export interface Question {
   image?: string;
   options?: QuestionOption[];
   correctAnswer: string | string[];
+  answerUnconfirmed?: boolean;
   explanation: string;
+  passageId?: string;
+  passageHighlights?: PassageHighlight[];
   points: number;
 }
 
@@ -40,12 +60,15 @@ export interface SamplePaper {
   title: string;
   titleEn?: string;
   isBilingual?: boolean;
+  enriching?: boolean;
   subject: string;
   grade: string;
   durationMinutes: number;
   totalPoints: number;
   description: string;
   questions: Question[];
+  figures?: Record<string, string | { svg: string; caption?: string }>;
+  passages?: Record<string, PaperPassage | string>;
   school?: string;
   accessTier?: 'free' | 'member';
 }
@@ -155,12 +178,12 @@ function parseApiResponse<T>(action: string, status: number, body: string): T {
   return result;
 }
 
-function request<T>(path: string, action: string, init?: RequestInit, timeoutMs = 15_000) {
+function request<T>(path: string, action: string, init?: RequestInit, timeoutMs = 15_000, baseUrl = BASE_URL) {
   return withTimeout(action, timeoutMs, async (signal) => {
     let response: Response;
     let body: string;
     try {
-      response = await fetch(`${BASE_URL}/api/papers${path}`, { ...init, signal });
+      response = await fetch(`${baseUrl}/api/papers${path}`, { ...init, signal });
       body = await response.text();
     } catch (error) {
       throw toTransportError(action, error);
@@ -175,6 +198,68 @@ function jsonPost(payload: object): RequestInit {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   };
+}
+
+const singleUploadLimit = 8 * 1024 * 1024;
+const uploadChunkSize = 96 * 1024;
+const maxUploadSize = 2000 * 32 * 1024;
+
+function encodeChunkBase64(bytes: Uint8Array): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let encoded = '';
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index];
+    const second = bytes[index + 1] ?? 0;
+    const third = bytes[index + 2] ?? 0;
+    encoded += alphabet[first >> 2] + alphabet[((first & 3) << 4) | (second >> 4)];
+    encoded += index + 1 < bytes.length ? alphabet[((second & 15) << 2) | (third >> 6)] : '=';
+    encoded += index + 2 < bytes.length ? alphabet[third & 63] : '=';
+  }
+  return encoded;
+}
+
+async function uploadChunkedPaper(
+  size: number,
+  readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
+  fileName: string,
+  mimeType?: string | null,
+): Promise<JobReceipt> {
+  if (size > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
+
+  const randomId = globalThis.crypto?.randomUUID?.()
+    ?? [Math.random(), Math.random()].map(value => value.toString(36).slice(2)).join('');
+  const uploadId = `up_${Date.now()}_${randomId}`;
+  const totalChunks = Math.ceil(size / uploadChunkSize);
+  let nextIndex = 0;
+  let failed = false;
+
+  async function uploadChunks() {
+    try {
+      while (!failed && nextIndex < totalChunks) {
+        const chunkIndex = nextIndex++;
+        const start = chunkIndex * uploadChunkSize;
+        const bytes = await readChunk(start, Math.min(start + uploadChunkSize, size));
+        const body = jsonPost({ uploadId, chunkIndex, totalChunks, dataBase64: encodeChunkBase64(bytes) });
+        for (let attempt = 0; !failed; attempt++) {
+          try {
+            await request('/upload/chunk', '上传试卷分片', body, 25_000, UPLOAD_BASE_URL);
+            break;
+          } catch (error) {
+            if (attempt === 3) throw error;
+            if (!failed) await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
+          }
+        }
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(4, totalChunks) }, uploadChunks));
+  return request<JobReceipt>(
+    '/upload/complete', '完成试卷上传', jsonPost({ uploadId, totalChunks, fileName, mimeType: mimeType || undefined }), 25_000, UPLOAD_BASE_URL,
+  );
 }
 
 export async function fetchPapers(): Promise<PaperSummary[]> {
@@ -204,17 +289,37 @@ export async function uploadPaperFile({
       }
       throw new Error('读取试卷文件失败，请重新选择文件');
     });
+    if (file.size > singleUploadLimit) {
+      return uploadChunkedPaper(file.size, async (start, end) => {
+        return new Uint8Array(await file.slice(start, end).arrayBuffer());
+      }, name, mimeType || file.type);
+    }
     const body = new FormData();
     body.append('file', mimeType ? file.slice(0, file.size, mimeType) : file, name);
     body.append('fileName', name);
-    return request<JobReceipt>('/upload', action, { method: 'POST', body }, uploadTimeout);
+    return request<JobReceipt>('/upload', action, { method: 'POST', body }, uploadTimeout, UPLOAD_BASE_URL);
+  }
+
+  let sourceFile: File;
+  let size: number;
+  try {
+    sourceFile = new File(uri);
+    size = sourceFile.size;
+  } catch (error) {
+    throw toTransportError(action, error);
+  }
+  if (size > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
+  if (size > singleUploadLimit) {
+    const bytes = await sourceFile.bytes().catch(error => {
+      throw toTransportError('读取试卷文件', error);
+    });
+    return uploadChunkedPaper(bytes.length, (start, end) => bytes.subarray(start, end), name, mimeType);
   }
 
   const { status, body } = await withTimeout(action, uploadTimeout, async (signal) => {
     let tempFile: File | undefined;
     let task: UploadTask | undefined;
     try {
-      const sourceFile = new File(uri);
       if (!/^[\x20-\x7E]+$/.test(sourceFile.name)) {
         const extension = /\.[a-z0-9]{1,10}$/i;
         const ext = sourceFile.name.match(extension)?.[0] ?? name.match(extension)?.[0] ?? '.bin';
@@ -223,7 +328,7 @@ export async function uploadPaperFile({
       }
 
       const uploadFile = tempFile ?? sourceFile;
-      task = new UploadTask(uploadFile, `${BASE_URL}/api/papers/upload`, {
+      task = new UploadTask(uploadFile, `${UPLOAD_BASE_URL}/api/papers/upload`, {
         httpMethod: 'POST',
         uploadType: UploadType.MULTIPART,
         fieldName: 'file',
@@ -264,19 +369,24 @@ export async function fetchJobStatus(jobId: string): Promise<JobState> {
   return job;
 }
 
-export async function fetchPaperDetail(id: string): Promise<PaperDetail> {
-  let result: PaperDetail;
-  try {
-    result = await request<PaperDetail>(`/${encodeURIComponent(id)}`, '加载试卷详情', undefined, 45_000);
-  } catch (error) {
-    if (error instanceof TransportError) {
-      const paper = await loadCachedPaper(id).catch(() => null);
-      if (paper) return { paper };
-    }
-    throw error;
+function requestPaperDetail(path: string) {
+  const action = '加载试卷详情';
+  return request<PaperDetail>(path, action, undefined, 8_000, UPLOAD_BASE_URL)
+    .catch(() => request<PaperDetail>(path, action, undefined, 45_000));
+}
+
+export async function fetchPaperDetail(id: string, { forceRefresh = false } = {}): Promise<PaperDetail> {
+  if (!forceRefresh) {
+    const paper = await loadCachedPaper(id).catch(() => null);
+    if (paper?.id === id && Array.isArray(paper.questions) && paper.questions.length) return { paper };
   }
+
+  const path = `/${encodeURIComponent(id)}`;
+  let result = await requestPaperDetail(`${path}?slim=1`);
+  if (!result.paper.questions?.length && !result.html) result = await requestPaperDetail(path);
+
   const paper = enrichPaperFromHtml(result.paper, result.html);
-  await cachePaper(id, paper).catch(() => {});
+  if (paper.questions.length) await cachePaper(id, paper).catch(() => {});
   return { paper };
 }
 

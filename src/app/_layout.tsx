@@ -1,3 +1,5 @@
+import '../global.css';
+
 import { Stack, usePathname } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';

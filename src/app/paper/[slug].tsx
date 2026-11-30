@@ -18,6 +18,7 @@ import { type ThemeColors } from '@/theme/tokens';
 type RunnerEntry = { index: number; reviewIds?: number[]; overview?: boolean };
 const sampleIds = new Set(['calculus-midterm', 'njupt-physics-exam', 'os-exam-b', 'physics-mechanics']);
 const pendingWrites = new Map<string, Promise<void>>();
+const enrichmentTimeoutMs = 120_000;
 
 export default function PaperRoute() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
@@ -64,6 +65,38 @@ function PaperScreen({ slug }: { slug?: string }) {
     });
     return () => { active = false; };
   }, [attempt, sessionKey, showToast, slug]);
+
+  const enriching = paper?.enriching;
+  useEffect(() => {
+    if (!slug || !enriching) return;
+    let active = true;
+    let inFlight = false;
+    const deadline = Date.now() + enrichmentTimeoutMs;
+
+    const interval = setInterval(async () => {
+      if (!active || inFlight || Date.now() >= deadline) return;
+      inFlight = true;
+      try {
+        const { paper: loaded } = await fetchPaperDetail(slug, { forceRefresh: true });
+        if (!active || Date.now() >= deadline) return;
+        setPaper(loaded);
+        if (!loaded.enriching) stop();
+      } catch {
+        // Keep the current paper and retry on the next tick.
+      } finally {
+        inFlight = false;
+      }
+    }, 4_000);
+    const timeout = setTimeout(stop, enrichmentTimeoutMs);
+
+    function stop() {
+      active = false;
+      clearInterval(interval);
+      clearTimeout(timeout);
+    }
+
+    return stop;
+  }, [enriching, slug]);
 
   const exitRunner = useCallback(() => {
     if (runner) {
@@ -142,6 +175,9 @@ function PaperScreen({ slug }: { slug?: string }) {
   }
 
   const wrongIds = new Set(progress?.wrongIds);
+  paper?.questions.forEach((question) => {
+    if (question.answerUnconfirmed) wrongIds.delete(question.id);
+  });
   const reviewIndex = paper?.questions.findIndex((question) => wrongIds.has(question.id)) ?? -1;
 
   return (
@@ -194,7 +230,7 @@ function PaperScreen({ slug }: { slug?: string }) {
                 question.type === 'single-choice' && isCorrectChoice(question, progress.answers[question.id] ?? '')
                   ? sum + question.points : sum, 0)}
               choiceMax={paper.questions.reduce((sum, question) =>
-                question.type === 'single-choice' ? sum + question.points : sum, 0)}
+                question.type === 'single-choice' && !question.answerUnconfirmed ? sum + question.points : sum, 0)}
               wrongCount={paper.questions.filter((question) => wrongIds.has(question.id)).length}
               history={progress.history}
               onStart={() => {

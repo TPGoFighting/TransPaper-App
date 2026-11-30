@@ -1,16 +1,18 @@
 import { router, useFocusEffect } from 'expo-router';
+import { Clock, History } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
-import { AccountScreen, ActionButton, useAccountStyles } from '@/components/me/AccountUI';
+import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
+import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
+import { Text } from '@/components/ui/Text';
 import { clearRecentPapers, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 export default function HistoryScreen() {
-  const styles = useAccountStyles();
   const { colors } = useTheme();
   const { showToast } = useToast();
   const [papers, setPapers] = useState<PaperSummary[]>([]);
@@ -49,18 +51,37 @@ export default function HistoryScreen() {
   }
 
   return (
-    <AccountScreen title="浏览记录" action={papers.length && !loading
+    <AccountScreen title="浏览记录" action={papers.length > 0 && !loading && !failed
       ? <ActionButton label="清空记录" secondary onPress={confirmClear} /> : undefined}>
-      {loading ? <ActivityIndicator color={colors.blueAccent} accessibilityLabel="加载浏览记录" />
-        : failed ? <Text accessibilityRole="alert" style={styles.error}>无法读取浏览记录</Text>
-          : !papers.length ? <Text style={styles.body}>暂无浏览记录</Text>
-            : papers.map((paper) => (
-              <View key={paper.id} style={{ gap: 5 }}>
-                <PaperCard paper={paper} progress={progress[paper.id]}
-                  onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
-                {!!paper.viewedAt && <Text style={styles.body}>{new Date(paper.viewedAt).toLocaleString()}</Text>}
+      {loading && <ActivityIndicator color={colors.blueAccent} accessibilityLabel="加载浏览记录" />}
+      {!loading && (failed ? (
+        <Text accessibilityRole="alert" className="rounded-xl border border-red-border bg-red-soft p-4 text-sm text-red">无法读取浏览记录</Text>
+      ) : papers.length === 0 ? (
+        <Card className="items-center rounded-3xl px-5 py-8">
+          <View className="size-14 items-center justify-center rounded-2xl bg-blue-soft">
+            <History size={25} color={colors.blueAccent} />
+          </View>
+          <View className="gap-1">
+            <CardTitle className="text-center">暂无浏览记录</CardTitle>
+            <CardDescription className="text-center">看过的试卷会出现在这里。</CardDescription>
+          </View>
+          <ActionButton label="前往试卷库" onPress={() => router.push('/library')} />
+        </Card>
+      ) : papers.map((paper) => {
+        const viewedAt = paper.viewedAt ? new Date(paper.viewedAt) : undefined;
+        return (
+          <View key={paper.id} className="gap-1.5">
+            <PaperCard paper={paper} progress={progress[paper.id]}
+              onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
+            {viewedAt && Number.isFinite(viewedAt.getTime()) && (
+              <View className="flex-row items-center gap-1.5 px-2">
+                <Clock size={13} color={colors.textSecondary} />
+                <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
               </View>
-            ))}
+            )}
+          </View>
+        );
+      }))}
     </AccountScreen>
   );
 }

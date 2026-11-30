@@ -1,15 +1,21 @@
+import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { Image } from 'expo-image';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, View } from 'react-native';
 
-import { AccountScreen, ActionButton, Field, useAccountStyles } from '@/components/me/AccountUI';
-import { PressableScale } from '@/components/motion/PressableScale';
+import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Separator } from '@/components/ui/Separator';
+import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
+const version = Constants.expoConfig?.version ?? '1.3.0';
 const categories = ['题目渲染', '转换超时', '功能建议', '其他'] as const;
 const faq = [
   ['可以导入哪些文件？', '工作台支持 PDF、Word（.docx）、图片和文本。也可以直接拍照或粘贴题目。'],
@@ -19,7 +25,6 @@ const faq = [
 ];
 
 export default function FeedbackScreen() {
-  const styles = useAccountStyles();
   const { colors } = useTheme();
   const { authedFetch } = useAuth();
   const { showToast } = useToast();
@@ -32,7 +37,11 @@ export default function FeedbackScreen() {
   const submitting = useRef(false);
 
   async function submit() {
-    if (submitting.current || !description.trim()) return;
+    if (submitting.current) return;
+    if (!description.trim()) {
+      setError('请填写问题描述。');
+      return;
+    }
     submitting.current = true;
     setSending(true);
     setError('');
@@ -42,7 +51,7 @@ export default function FeedbackScreen() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           category, description: description.trim(), contact: contact.trim() || undefined,
-          appVersion: '1.2.0', platform: Platform.OS, deviceModel: Device.modelName,
+          appVersion: version, platform: Platform.OS, deviceModel: Device.modelName,
         }),
       });
       const payload = await response.json().catch(() => null);
@@ -60,44 +69,48 @@ export default function FeedbackScreen() {
 
   return (
     <AccountScreen title="帮助与反馈">
-      <View style={[styles.card, styles.row]}>
-        <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 48, height: 48 }} contentFit="contain" />
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text style={styles.heading}>TransPaper v1.2.0</Text>
-          <Text style={styles.body}>把试卷转换成可交互的练习。</Text>
+      <Card className="flex-row flex-wrap items-center gap-3 rounded-3xl px-4">
+        <View className="size-12 items-center justify-center rounded-xl bg-surface-subtle">
+          <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 36, height: 36 }} contentFit="contain" />
         </View>
-      </View>
-      <View style={styles.group}>
-        {faq.map(([question, answer], index) => {
-          const open = expanded === index;
-          const Icon = open ? ChevronUp : ChevronDown;
-          return (
-            <View key={question} style={index > 0 && styles.divider}>
-              <PressableScale accessibilityState={{ expanded: open }} style={styles.listRow}
-                onPress={() => setExpanded(open ? undefined : index)}>
-                <Text style={[styles.label, { flex: 1 }]}>{question}</Text>
-                <Icon size={18} color={colors.textSecondary} />
-              </PressableScale>
-              {open && <Text style={[styles.body, { paddingHorizontal: 16, paddingBottom: 12 }]}>{answer}</Text>}
-            </View>
-          );
-        })}
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.heading}>提交反馈</Text>
-        <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
+        <Text className="flex-1 text-lg font-bold">TransPaper</Text>
+        <Badge variant="outline"><Text>v{version}</Text></Badge>
+      </Card>
+      <AccountSection title="常见问题">
+        <View>
+          {faq.map(([question, answer], index) => {
+            const open = expanded === index;
+            const Icon = open ? ChevronUp : ChevronDown;
+            return (
+              <View key={question}>
+                {index > 0 && <Separator />}
+                <Button variant="ghost" accessibilityState={{ expanded: open }} className="h-auto justify-start px-0 py-3"
+                  onPress={() => setExpanded(open ? undefined : index)}>
+                  <Text className="flex-1 text-sm">{question}</Text>
+                  <Icon size={18} color={colors.textSecondary} />
+                </Button>
+                {open && <Text className="pb-3 text-sm leading-5 text-text-secondary">{answer}</Text>}
+              </View>
+            );
+          })}
+        </View>
+      </AccountSection>
+      <AccountSection title="提交反馈">
+        <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
           {categories.map((item) => (
-            <PressableScale key={item} disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
-              onPress={() => setCategory(item)} style={[styles.pill, item === category && styles.pillActive]}>
-              <Text style={item === category ? styles.actionText : styles.body}>{item}</Text>
-            </PressableScale>
+            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="rounded-full"
+              disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
+              onPress={() => setCategory(item)}>
+              <Text>{item}</Text>
+            </Button>
           ))}
         </View>
-        <Field label="问题描述" multiline value={description} onChangeText={setDescription} editable={!sending} maxLength={3000} />
-        <Field label="联系方式（选填）" value={contact} onChangeText={setContact} editable={!sending} maxLength={160} />
-        {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <ActionButton label={sending ? '提交中…' : '提交反馈'} disabled={sending || !description.trim()} onPress={() => void submit()} />
-      </View>
+        <Field label="问题描述" placeholder="例如，哪一道题显示异常？" multiline value={description}
+          onChangeText={(next) => { setDescription(next); setError(''); }} editable={!sending} maxLength={3000} />
+        <Field label="联系方式（选填）" value={contact} onChangeText={setContact} editable={!sending} maxLength={160} autoCapitalize="none" />
+        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
+        <ActionButton label={sending ? '提交中…' : '提交反馈'} disabled={sending} onPress={() => void submit()} />
+      </AccountSection>
     </AccountScreen>
   );
 }

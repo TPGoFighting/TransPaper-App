@@ -4,8 +4,12 @@ export const KATEX_STYLESHEET = 'https://tpaper.tpgofighting.top/katex/katex.min
 
 const KATEX_MACROS = { '\\oiint': '\\bigcirc\\!\\!\\!\\!\\!\\!\\!\\!\\iint' };
 const closingDelimiter: Record<string, string> = { '$$': '$$', '\\[': '\\]', '\\(': '\\)' };
-const currency = /^\d+(?:[.,]\d+)?(?:[ \t]+(?:[a-zA-Z]|\|)|[|,;:!?])/;
-const php = /(?:\$_(?:POST|GET)\b|\b(?:echo|mysqli\w*)\b|\b(?:array|print)\s*\(|^\s*\$?[a-zA-Z_]\w*\s*(?:->|\[|,|\)|;)|^\s*\$?[a-zA-Z_]\w+\s*(?:=|\+|-|\*|\/))/i;
+const currency = /^\d+(?:[.,]\d+)*(?:[ \t]+[a-zA-Z](?!$)|[ \t]*\||[,:!?]$)|^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2})$/;
+const php = /^\$|^_(?:POST|GET|SESSION)\b|\$_|->|;|\b(?:echo|mysqli\w*)\b|\b(?:array|print)\s*\(/i;
+const mathSyntax = /\\.|[=^_+\-<>()]/;
+const mathIdentifier = /^(?:[a-zA-Z]_[0-9a-zA-Z]|d[xyzuvtrstVFWSAQ])$/;
+const cjkProse = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const texText = /\\(?:text|mathrm)\s*\{(?:[^{}\\]|\\.|(?:\{[^{}]*\}))*\}/g;
 
 type Mode = 'formula' | 'rich';
 type MathDocumentOptions = {
@@ -35,9 +39,20 @@ function* mathSegments(text: string) {
     if (delimiter === '$') {
       inlineDollar.lastIndex = start;
       const inline = inlineDollar.exec(text);
-      if (!inline || /^\s|[\s\\]$/.test(inline[1]) || currency.test(inline[1]) || php.test(inline[1]) || /^_?[^\W\d]\w+$/.test(inline[1])) continue;
+      if (!inline) continue;
+      const tex = inline[1].trim();
+      const syntax = tex.replace(texText, '');
+      const hasMath = mathSyntax.test(tex);
+      if (!tex || cjkProse.test(syntax) || php.test(syntax)) continue;
+      if (tex !== inline[1] && !hasMath) continue;
+      if (!hasMath && !/[*/]/.test(tex) && currency.test(tex)) continue;
+      if (/^_?[a-zA-Z]\w+$/.test(tex) && !mathIdentifier.test(tex)) continue;
+
+      // The apparent closing dollar can be the start of another price or PHP variable.
+      if (/^\d[\d,.]*\s*[+-]$/.test(tex) && /^\d/.test(text.slice(inlineDollar.lastIndex))) continue;
+      if (/[=+*/.-]$/.test(tex) && /^[a-zA-Z_]\w*\s*(?:[;=[\]]|->)/.test(text.slice(inlineDollar.lastIndex))) continue;
       opener.lastIndex = inlineDollar.lastIndex;
-      yield { start, end: opener.lastIndex, tex: inline[1], displayMode: false };
+      yield { start, end: opener.lastIndex, tex, displayMode: false };
     } else {
       const closing = closingDelimiter[delimiter];
       const closingIndex = text.indexOf(closing, contentStart);

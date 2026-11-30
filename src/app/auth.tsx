@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Text, View } from 'react-native';
 
-import { AccountScreen, ActionButton, Field, useAccountStyles } from '@/components/me/AccountUI';
+import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
+import { Card } from '@/components/ui/Card';
+import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { authClient } from '@/lib/auth-client';
 
@@ -12,7 +13,6 @@ const modes = [{ key: 'login', label: '登录' }, { key: 'register', label: '注
 type Mode = typeof modes[number]['key'];
 
 export default function AuthScreen() {
-  const styles = useAccountStyles();
   const { showToast } = useToast();
   const { providers, updateProfile } = useAuth();
   const [mode, setMode] = useState<Mode>('login');
@@ -22,6 +22,7 @@ export default function AuthScreen() {
   const [school, setSchool] = useState('');
   const [grade, setGrade] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const pendingProfile = useRef<(ProfileDetails & { email: string }) | null>(null);
@@ -29,9 +30,16 @@ export default function AuthScreen() {
 
   async function authenticate(provider?: 'github' | 'google') {
     if (submitting.current) return;
-    if (!provider && (!email.trim() || !password || (registering && !name.trim()))) {
-      setError(registering ? '请填写姓名、邮箱和密码' : '请填写邮箱和密码');
-      return;
+    setNotice('');
+    if (!provider) {
+      const validation = registering && !name.trim() ? '请填写姓名。'
+        : !email.trim() ? '请填写邮箱。'
+          : !/^[^\s@]+@[^\s@]+$/.test(email.trim()) ? '请输入有效的邮箱地址。'
+            : !password ? '请填写密码。' : '';
+      if (validation) {
+        setError(validation);
+        return;
+      }
     }
     submitting.current = true;
     setBusy(true);
@@ -58,8 +66,11 @@ export default function AuthScreen() {
         if (registering) {
           pendingProfile.current = { ...details, email: credentials.email.toLowerCase() };
           setMode('login');
+          setPassword('');
+          setNotice('请查收验证邮件，然后登录。');
+        } else {
+          setError('登录会话尚未建立，请重试。');
         }
-        setError(registering ? '请查收验证邮件，然后登录。' : '登录会话尚未建立，请重试。');
         return;
       }
       const deferred = pendingProfile.current;
@@ -82,26 +93,29 @@ export default function AuthScreen() {
   }
 
   return (
-    <AccountScreen title={registering ? '注册' : '登录'}>
-      <View style={styles.card}>
+    <AccountScreen title="账号">
+      <Card className="rounded-3xl px-4 py-5 shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
-          if (!busy) { setMode(next); setError(''); }
+          if (!busy) { setMode(next); setError(''); setNotice(''); }
         }} />
-        {registering && <Field label="姓名" value={name} onChangeText={setName} autoComplete="name" />}
-        <Field label="邮箱" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" />
-        <Field label="密码" value={password} onChangeText={setPassword} secureTextEntry autoComplete={registering ? 'new-password' : 'current-password'} />
+        {registering && <Field label="姓名" value={name} onChangeText={setName} autoComplete="name" editable={!busy} />}
+        <Field label="邮箱" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none"
+          autoComplete="email" autoCorrect={false} editable={!busy} />
+        <Field label="密码" value={password} onChangeText={setPassword} secureTextEntry
+          autoComplete={registering ? 'new-password' : 'current-password'} editable={!busy} />
         {registering && <>
-          <Field label="学校" value={school} onChangeText={setSchool} />
-          <Field label="年级" value={grade} onChangeText={setGrade} />
+          <Field label="学校（选填）" value={school} onChangeText={setSchool} editable={!busy} />
+          <Field label="年级（选填）" value={grade} onChangeText={setGrade} editable={!busy} />
         </>}
-        {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-accent">{notice}</Text> : null}
+        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
         <ActionButton label={busy ? '处理中…' : registering ? '创建账号' : '登录'} onPress={() => void authenticate()} disabled={busy} />
-      </View>
+      </Card>
       {(providers.github || providers.google) && (
-        <View style={styles.card}>
+        <AccountSection title="其他登录方式">
           {providers.github && <ActionButton label="使用 GitHub 继续" secondary disabled={busy} onPress={() => void authenticate('github')} />}
           {providers.google && <ActionButton label="使用 Google 继续" secondary disabled={busy} onPress={() => void authenticate('google')} />}
-        </View>
+        </AccountSection>
       )}
     </AccountScreen>
   );

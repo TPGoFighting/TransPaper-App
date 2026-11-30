@@ -1,12 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { ChevronRight, Download, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useCallback, useContext, useRef, useState } from 'react';
-import { AppState, Linking, Platform, Switch, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Switch, View } from 'react-native';
 
-import { AccountScreen, ActionButton, useAccountStyles } from '@/components/me/AccountUI';
-import { PressableScale } from '@/components/motion/PressableScale';
+import { AccountScreen, AccountSection, ActionButton } from '@/components/me/AccountUI';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { useToast } from '@/components/motion/ToastHost';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Separator } from '@/components/ui/Separator';
+import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
 import { OtaCheckContext } from '@/hooks/useOtaUpdate';
 import {
@@ -16,21 +21,24 @@ import {
 import { clearPaperCache, languagePreferenceKey, type PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
+const version = Constants.expoConfig?.version ?? '1.3.0';
 const appearances = [
   { key: 'light', label: '日间' }, { key: 'dark', label: '夜间' }, { key: 'system', label: '跟随系统' },
 ] as const;
-const languages = [{ key: 'bi', label: '双语' }, { key: 'en', label: 'EN' }, { key: 'zh', label: '中' }] as const;
+const languages = [{ key: 'bi', label: '双语' }, { key: 'en', label: '英文' }, { key: 'zh', label: '中文' }] as const;
 const times = [{ hour: 8, minute: 0 }, { hour: 12, minute: 0 }, { hour: 20, minute: 0 }, { hour: 21, minute: 30 }, { hour: 22, minute: 0 }];
 type Permission = Awaited<ReturnType<typeof getNotificationPermissionStatus>>;
+const permissionLabels: Record<Permission, string> = {
+  granted: '已允许', denied: '已拒绝', undetermined: '尚未请求', unavailable: '不可用',
+};
 
 function SettingSwitch({ label, value, onChange, disabled }: {
   label: string; value: boolean; onChange: (next: boolean) => void; disabled?: boolean;
 }) {
-  const styles = useAccountStyles();
   const { colors } = useTheme();
   return (
-    <View style={styles.row}>
-      <Text style={[styles.label, { flex: 1 }]}>{label}</Text>
+    <View className="min-h-12 flex-row items-center gap-3">
+      <Text className="flex-1 text-sm font-semibold">{label}</Text>
       <Switch accessibilityLabel={label} disabled={disabled} value={value} onValueChange={onChange}
         trackColor={{ false: colors.border, true: colors.blueAccent }} />
     </View>
@@ -39,8 +47,7 @@ function SettingSwitch({ label, value, onChange, disabled }: {
 
 export default function SettingsScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
-  const styles = useAccountStyles();
-  const { mode, setMode } = useTheme();
+  const { colors, mode, setMode } = useTheme();
   const { showToast } = useToast();
   const updates = useContext(OtaCheckContext);
   const { generating, restoring } = useActiveGeneration();
@@ -137,67 +144,95 @@ export default function SettingsScreen() {
 
   const disabled = !loaded || saving || permission === 'unavailable';
   const notificationSettings = (
-    <View style={styles.card}>
-      <Text style={styles.heading}>通知</Text>
-      <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
+    <AccountSection title="通知">
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-        <View style={[styles.row, { flexWrap: 'wrap' }]}>
-          <Text style={[styles.body, { flex: 1 }]}>
-            系统通知权限 · {permission === 'granted' ? '已开启' : permission === 'denied' ? '已拒绝' : permission === 'undetermined' ? '尚未请求' : '未获取'}
-          </Text>
+        <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2.5">
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <Text className="text-sm text-text-secondary">系统通知权限</Text>
+            <Badge variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
+              <Text>{permission ? permissionLabels[permission] : '未获取'}</Text>
+            </Badge>
+          </View>
           {permission === 'denied' && (
-            <ActionButton label="去系统开启" secondary onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))} />
+            <Button variant="outline" size="sm" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
+              <Text>打开系统设置</Text>
+            </Button>
           )}
         </View>
       )}
-      <SettingSwitch label="每日续火花提醒" value={prefs.dailyReminderEnabled} disabled={disabled || !prefs.enabled}
-        onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
-      {prefs.dailyReminderEnabled && (
-        <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" style={styles.wrap}>
-          {times.map(({ hour, minute }) => {
-            const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-            const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
-            return (
-              <PressableScale key={label} disabled={disabled || !prefs.enabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-                style={[styles.pill, selected && styles.pillActive]} onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
-                <Text style={selected ? styles.actionText : styles.body}>{label}</Text>
-              </PressableScale>
-            );
-          })}
-        </View>
-      )}
-      <SettingSwitch label="试卷生成完成提醒" value={prefs.paperReadyEnabled} disabled={disabled || !prefs.enabled}
-        onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
+      <View>
+        <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
+        <Separator />
+        <SettingSwitch label="每日续火花提醒" value={prefs.dailyReminderEnabled} disabled={disabled || !prefs.enabled}
+          onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
+        {prefs.dailyReminderEnabled && (
+          <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-2 pb-3">
+            {times.map(({ hour, minute }) => {
+              const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+              const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
+              return (
+                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="sm" className="rounded-full"
+                  disabled={disabled || !prefs.enabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                  onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
+                  <Text className="tabular-nums">{label}</Text>
+                </Button>
+              );
+            })}
+          </View>
+        )}
+        <Separator />
+        <SettingSwitch label="试卷生成完成提醒" value={prefs.paperReadyEnabled} disabled={disabled || !prefs.enabled}
+          onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
+      </View>
       <ActionButton label="发送测试通知" secondary disabled={disabled || !prefs.enabled || permission !== 'granted'}
         onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))} />
-    </View>
+    </AccountSection>
   );
+
   const appearanceSettings = (
-    <View style={styles.card}>
-      <Text style={styles.heading}>外观</Text>
+    <AccountSection title="外观">
       <SegmentedControl options={appearances} value={mode}
         onChange={(next) => void setMode(next).catch(() => showToast('无法保存外观偏好', 'error'))} />
-    </View>
+    </AccountSection>
   );
 
   return (
     <AccountScreen title={section === 'notifications' ? '通知管理' : '应用设置'}>
       {section === 'notifications' ? <>{notificationSettings}{appearanceSettings}</> : <>{appearanceSettings}{notificationSettings}</>}
-      <View style={styles.card}>
-        <Text style={styles.heading}>通用</Text>
-        <Text style={styles.label}>默认题目语言</Text>
-        <SegmentedControl options={languages} value={language} onChange={(next) => {
-          if (!loaded) return;
-          setLanguage(next);
-          void AsyncStorage.setItem(languagePreferenceKey, next).catch(() => showToast('无法保存语言偏好', 'error'));
-        }} />
-        <ActionButton label={clearing ? '清理中…' : '清理离线缓存'} secondary disabled={clearing} onPress={() => void clearCache()} />
-        <ActionButton label={checking ? '检查中…' : '检查更新'} secondary disabled={checking} onPress={() => void checkUpdate()} />
-        {updates?.apkRelease && (
-          <ActionButton label={`下载 v${updates.apkRelease.latestVersion} 安装包`} secondary onPress={updates.reopenApk} />
-        )}
-        <Text style={styles.body}>v1.2.0</Text>
-      </View>
+      <AccountSection title="通用">
+        <View className="gap-2">
+          <Text className="text-sm font-semibold">默认题目语言</Text>
+          <SegmentedControl options={languages} value={language} onChange={(next) => {
+            if (!loaded) return;
+            setLanguage(next);
+            void AsyncStorage.setItem(languagePreferenceKey, next).catch(() => showToast('无法保存语言偏好', 'error'));
+          }} />
+        </View>
+        <View>
+          <Separator />
+          <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" disabled={clearing} onPress={() => void clearCache()}>
+            <Trash2 size={18} color={colors.textSecondary} />
+            <Text className="flex-1 text-sm">{clearing ? '清理中…' : '清理离线缓存'}</Text>
+            <ChevronRight size={16} color={colors.textMuted} />
+          </Button>
+          <Separator />
+          <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" disabled={!updates || checking} onPress={() => void checkUpdate()}>
+            <RefreshCw size={18} color={colors.blueAccent} />
+            <Text className="flex-1 text-sm">{checking ? '检查中…' : '检查更新'}</Text>
+            <Badge variant="outline"><Text>v{version}</Text></Badge>
+          </Button>
+          {updates?.apkRelease && (
+            <>
+              <Separator />
+              <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" onPress={updates.reopenApk}>
+                <Download size={18} color={colors.blueAccent} />
+                <Text className="flex-1 text-sm">下载 v{updates.apkRelease.latestVersion} 安装包</Text>
+                <ChevronRight size={16} color={colors.textMuted} />
+              </Button>
+            </>
+          )}
+        </View>
+      </AccountSection>
     </AccountScreen>
   );
 }
