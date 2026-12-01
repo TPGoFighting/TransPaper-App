@@ -22,16 +22,16 @@ const badgeVariants = cva('flex-row items-center gap-1 self-start rounded-md bor
   defaultVariants: { variant: 'default' },
 });
 
-const badgeTextVariants = cva('text-[11px] leading-4 font-semibold', {
+const badgeTextVariants = cva('text-[11px] leading-[14px] font-semibold', {
   variants: {
     variant: {
       default: 'text-on-primary',
       secondary: 'text-text-secondary',
-      blue: 'text-blue-accent',
-      green: 'text-green',
-      orange: 'text-orange',
-      red: 'text-red',
-      yellow: 'text-yellow',
+      blue: 'text-blue-text',
+      green: 'text-green-text',
+      orange: 'text-orange-text',
+      red: 'text-red-text',
+      yellow: 'text-yellow-text',
       outline: 'text-ink',
     },
   },

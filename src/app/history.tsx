@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { Clock } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { Alert, Platform, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
@@ -10,6 +10,7 @@ import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { clearRecentPapers, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -17,27 +18,36 @@ import { useTheme } from '@/theme/ThemeProvider';
 export default function HistoryScreen() {
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const [papers, setPapers] = useState<PaperSummary[]>([]);
+  const [papers, setPapers] = useState<PaperSummary[] | null>(null);
   const [progress, setProgress] = useState<Awaited<ReturnType<typeof loadPaperProgressSummary>>>({});
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const requestId = useRef(0);
 
-  useFocusEffect(useCallback(() => {
-    let active = true;
+  const refresh = useCallback(async () => {
+    const id = ++requestId.current;
     setLoading(true);
     setFailed(false);
-    void loadRecentPapers().then(async (records) => {
+    try {
+      const records = await loadRecentPapers();
       const summary = await loadPaperProgressSummary(records.map(({ id }) => id)).catch(() => ({}));
-      if (active) {
+      if (id === requestId.current) {
         setPapers(records);
         setProgress(summary);
-        setLoading(false);
       }
-    }).catch(() => {
-      if (active) { setFailed(true); setLoading(false); }
-    });
-    return () => { active = false; };
-  }, []));
+    } catch {
+      if (id === requestId.current) setFailed(true);
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    void refresh();
+    return () => { requestId.current += 1; };
+  }, [refresh]));
+
+  const hasPapers = !!papers?.length;
 
   function confirmClear() {
     function clear() {
@@ -53,35 +63,54 @@ export default function HistoryScreen() {
   }
 
   return (
-    <AccountScreen title="浏览记录" action={papers.length > 0 && !loading && !failed
+    <AccountScreen title="浏览记录" action={hasPapers && !loading && !failed
       ? <Button variant="secondary" size="sm" className="h-auto min-h-9 shrink py-1.5" onPress={confirmClear}><Text>清空记录</Text></Button> : undefined}>
-      {loading && <ActivityIndicator color={colors.blueAccent} accessibilityLabel="加载浏览记录" />}
-      {!loading && (failed ? (
-        <Text accessibilityRole="alert" className="rounded-xl border border-red-border bg-red-soft p-4 text-sm text-red">无法读取浏览记录</Text>
-      ) : papers.length === 0 ? (
-        <Card className="items-center rounded-3xl py-6">
-          <EmptyLibraryArt size={144} />
+      {loading && papers === null && (
+        <View accessible accessibilityLabel="正在加载浏览记录" accessibilityState={{ busy: true }} className="gap-2">
+          {[0, 1, 2].map((index) => (
+            <Card key={index}>
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-3 w-5/6" />
+              <Skeleton className="h-3 w-3/5" />
+            </Card>
+          ))}
+        </View>
+      )}
+      {failed && (
+        <Card className="border-red-border bg-red-soft">
+          <Text accessibilityRole="alert" className="text-sm text-red-text">无法读取浏览记录</Text>
+          <ActionButton label="重试" secondary onPress={() => void refresh()} />
+        </Card>
+      )}
+      {!failed && papers?.length === 0 && (
+        <Card className="items-center rounded-3xl p-3.5">
+          <EmptyLibraryArt size={112} />
           <View className="gap-1">
             <CardTitle className="text-center">暂无浏览记录</CardTitle>
             <CardDescription className="text-center">看过的试卷会出现在这里。</CardDescription>
           </View>
           <ActionButton label="前往试卷库" onPress={() => router.push('/library')} />
         </Card>
-      ) : papers.map((paper) => {
-        const viewedAt = paper.viewedAt ? new Date(paper.viewedAt) : undefined;
-        return (
-          <View key={paper.id} className="gap-1.5">
-            <PaperCard paper={paper} progress={progress[paper.id]}
-              onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
-            {viewedAt && Number.isFinite(viewedAt.getTime()) && (
-              <View className="flex-row items-center gap-1.5 px-2">
-                <Clock size={13} color={colors.textSecondary} />
-                <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
+      )}
+      {hasPapers && (
+        <View className="gap-2">
+          {papers?.map((paper) => {
+            const viewedAt = paper.viewedAt ? new Date(paper.viewedAt) : undefined;
+            return (
+              <View key={paper.id} className="gap-1.5">
+                <PaperCard paper={paper} progress={progress[paper.id]}
+                  onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
+                {viewedAt && Number.isFinite(viewedAt.getTime()) && (
+                  <View className="flex-row items-center gap-1.5 px-2">
+                    <Clock size={13} color={colors.textSecondary} />
+                    <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
+                  </View>
+                )}
               </View>
-            )}
-          </View>
-        );
-      }))}
+            );
+          })}
+        </View>
+      )}
     </AccountScreen>
   );
 }

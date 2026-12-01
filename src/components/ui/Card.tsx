@@ -9,7 +9,7 @@ type ViewProps = ComponentPropsWithRef<typeof View>;
 type TextProps = ComponentPropsWithRef<typeof Text>;
 
 export function Card({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn('gap-3 rounded-2xl border border-border bg-surface p-4', className)} />;
+  return <View {...props} className={cn('gap-2 rounded-2xl border border-border bg-surface p-3', className)} />;
 }
 
 export function CardHeader({ className, ...props }: ViewProps) {
@@ -17,7 +17,7 @@ export function CardHeader({ className, ...props }: ViewProps) {
 }
 
 export function CardTitle({ className, ...props }: TextProps) {
-  return <Text accessibilityRole="header" {...props} className={cn('text-lg font-semibold', className)} />;
+  return <Text accessibilityRole="header" {...props} className={cn('text-[15px] leading-5 font-semibold', className)} />;
 }
 
 export function CardDescription({ className, ...props }: TextProps) {

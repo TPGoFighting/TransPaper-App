@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 import { Uniwind } from 'uniwind';
 
@@ -16,30 +16,28 @@ const ThemeContext = createContext<{
 } | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>('system');
-  const changed = useRef(false);
+  const [mode, setModeState] = useState<ThemeMode | null>(null);
   const system = useColorScheme();
-  const isDark = mode === 'dark' || (mode === 'system' && system === 'dark');
-
-  useLayoutEffect(() => {
-    Uniwind.setTheme(mode);
-  }, [mode]);
 
   useEffect(() => {
     let active = true;
-    void AsyncStorage.getItem(key).then((saved) => {
-      if (active && !changed.current && (saved === 'light' || saved === 'dark' || saved === 'system')) {
-        setModeState(saved);
-      }
-    }).catch(() => {});
+    void AsyncStorage.getItem(key).catch(() => null).then((saved) => {
+      if (!active) return;
+      const initialMode = saved === 'light' || saved === 'dark' ? saved : 'system';
+      Uniwind.setTheme(initialMode);
+      setModeState(initialMode);
+    });
     return () => { active = false; };
   }, []);
 
   async function setMode(next: ThemeMode) {
-    changed.current = true;
+    Uniwind.setTheme(next);
     setModeState(next);
     await AsyncStorage.setItem(key, next);
   }
+
+  if (mode === null) return null;
+  const isDark = mode === 'dark' || (mode === 'system' && system === 'dark');
 
   return (
     <ThemeContext.Provider value={{ mode, isDark, colors: isDark ? darkColors : lightColors, setMode }}>

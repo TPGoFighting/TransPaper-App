@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import type { PaperPassage, Question, SubjectiveGrade } from '@/api/tpaper';
 import { DragSheet } from '@/components/motion/DragSheet';
@@ -9,8 +9,8 @@ import type { PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { MathRichText } from './MathContent';
-import { isLikelyCodeBlock } from './math-html';
-import { PassageCard } from './PassageCard';
+import { isLikelyCodeBlock, parseNativeInline } from './math-html';
+import { keepSlashTermsTogether, PassageCard } from './PassageCard';
 import { CodeCard, VisualBlock } from './VisualBlock';
 
 type Props = {
@@ -23,8 +23,11 @@ type Props = {
   score?: number;
 };
 
+function formatProse(text: string) {
+  return parseNativeInline(text) === null ? text : keepSlashTermsTogether(text);
+}
+
 export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score }: Props) {
-  const { height: screenHeight } = useWindowDimensions();
   const { colors } = useTheme();
   if (!visible) return null;
 
@@ -38,11 +41,39 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
   const analysis = language === 'en' ? english || original || chinese
     : language === 'zh' ? chinese || original || english
     : [...new Set([english || original, chinese || original].filter(Boolean))].join('\n\n');
+  const paragraphs = analysis && parseNativeInline(analysis) !== null && !isLikelyCodeBlock(analysis)
+    ? analysis.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/)
+    : [analysis];
   const proseStyle = [styles.prose, { color: colors.ink }];
+  const referenceIsCode = isLikelyCodeBlock(reference);
+  const compactReference = answerUnconfirmed || (!referenceIsCode && reference.length <= 32 && !reference.includes('\n') && parseNativeInline(reference) !== null);
 
   return (
-    <DragSheet visible={visible} onClose={onClose} title="答案解析" height={Math.round(screenHeight * 0.67)}>
+    <DragSheet visible={visible} onClose={onClose} title="答案解析" allowExpand={true} showCloseButton={true}>
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled contentContainerStyle={styles.content}>
+        {(answerUnconfirmed || !!reference) && (
+          <Card className={compactReference
+            ? 'flex-row items-center justify-between gap-2 border-orange-border bg-orange-soft px-3 py-2.5'
+            : 'gap-2 border-orange-border bg-orange-soft px-3 py-2.5'}>
+            <CardTitle className="shrink-0 text-sm">参考答案</CardTitle>
+            {answerUnconfirmed ? <Text className="shrink text-right text-sm text-text-secondary">待核对（原卷缺少作答依据）</Text>
+              : referenceIsCode ? <CodeCard code={reference} />
+              : <MathRichText interactive
+                style={[proseStyle, compactReference && styles.reference, { color: colors.orangeText }]}
+                text={formatProse(reference)} />}
+          </Card>
+        )}
+        {!!analysis && (
+          <Card className="gap-2 p-3">
+            <CardHeader><CardTitle className="text-sm">题目解析</CardTitle></CardHeader>
+            <CardContent className="gap-2">
+              {paragraphs.map((paragraph, index) => paragraph && (
+                <MathRichText key={index} interactive style={proseStyle} text={formatProse(paragraph)} />
+              ))}
+            </CardContent>
+          </Card>
+        )}
+        {!answerUnconfirmed && answerVisualHtml?.map((html, index) => <VisualBlock key={index} html={html} />)}
         {(grade || score !== undefined) && (
           <Card>
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
@@ -53,12 +84,12 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
             </CardHeader>
             {grade && (
               <CardContent className="gap-3">
-                {!!grade.feedback && <MathRichText interactive style={proseStyle} text={grade.feedback} />}
+                {!!grade.feedback && <MathRichText interactive style={proseStyle} text={formatProse(grade.feedback)} />}
                 {!!grade.missingPoints.length && (
                   <View className="gap-1">
                     <Text className="font-semibold">遗漏知识点</Text>
                     {grade.missingPoints.map((point, index) => (
-                      <MathRichText key={index} interactive style={proseStyle} text={point} />
+                      <MathRichText key={index} interactive style={proseStyle} text={formatProse(point)} />
                     ))}
                   </View>
                 )}
@@ -66,25 +97,8 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
             )}
           </Card>
         )}
-        {(answerUnconfirmed || !!reference) && (
-          <Card className="gap-2 border-orange-border bg-orange-soft">
-            <CardHeader><CardTitle>参考答案</CardTitle></CardHeader>
-            <CardContent>
-              {answerUnconfirmed ? <Text className="text-text-secondary">待核对（原卷缺少作答依据）</Text>
-                : isLikelyCodeBlock(reference) ? <CodeCard code={reference} />
-                : <MathRichText interactive style={proseStyle} text={reference} />}
-            </CardContent>
-          </Card>
-        )}
-        {!answerUnconfirmed && answerVisualHtml?.map((html, index) => <VisualBlock key={index} html={html} />)}
         {passage !== undefined && !!passageHighlights?.length && (
           <PassageCard passage={passage} highlights={passageHighlights} mode="annotated" language={language} />
-        )}
-        {!!analysis && (
-          <Card className="gap-2">
-            <CardHeader><CardTitle>题目解析</CardTitle></CardHeader>
-            <CardContent><MathRichText interactive style={proseStyle} text={analysis} /></CardContent>
-          </Card>
         )}
       </ScrollView>
     </DragSheet>
@@ -92,6 +106,7 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 16, paddingBottom: 16, gap: 12 },
-  prose: { fontSize: 15, lineHeight: 23 },
+  content: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
+  prose: { fontSize: 14, lineHeight: 21 },
+  reference: { flexShrink: 1, textAlign: 'right', fontWeight: '800' },
 });

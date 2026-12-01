@@ -1,15 +1,15 @@
-import { useLocalSearchParams } from 'expo-router';
 import { ChevronRight, ClipboardList, Clock, History, Play, RotateCcw } from 'lucide-react-native';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResolveClassNames } from 'uniwind';
 
 import type { SamplePaper } from '@/api/tpaper';
-import { Button } from '@/components/ui/Button';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
-import { loadExamProgress, type ExamProgress } from '@/storage/exam-store';
+import type { ExamProgress } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type Props = {
@@ -19,20 +19,25 @@ type Props = {
   choiceMax: number;
   wrongCount: number;
   history: ExamProgress['history'];
+  resumeNumber?: number;
   onStart: () => void;
+  onResumeExam?: () => void;
   onReview: () => void;
   onOverview: () => void;
   onSection: (index: number) => void;
 };
 
 export function ExamPortal({
-  paper, answered, choiceScore, choiceMax, wrongCount, history,
-  onStart, onReview, onOverview, onSection,
+  paper, answered, choiceScore, choiceMax, wrongCount, history, resumeNumber,
+  onStart, onResumeExam, onReview, onOverview, onSection,
 }: Props) {
   const { colors } = useTheme();
-  const { slug } = useLocalSearchParams<{ slug: string }>();
-  const [resumeNumber, setResumeNumber] = useState<number>();
   const { bottom } = useSafeAreaInsets();
+  const button = useResolveClassNames('flex-row items-center justify-center gap-2 rounded-xl px-3');
+  const primary = useResolveClassNames('min-h-[44px] bg-primary');
+  const secondary = useResolveClassNames('min-h-[38px] min-w-0 flex-1 border border-border bg-surface');
+  const review = useResolveClassNames('border-red-border bg-red-soft');
+  const section = useResolveClassNames('min-h-[44px] w-full flex-row items-center gap-2 px-3 py-1');
   const sections = new Map<string, { index: number; count: number }>();
   paper.questions.forEach((question, index) => {
     const name = question.section || '试题';
@@ -41,7 +46,6 @@ export function ExamPortal({
     else sections.set(name, { index, count: 1 });
   });
   const total = paper.questions.length;
-  const canResume = answered > 0 && answered < total;
   const stats = [
     { label: '总题', value: total },
     { label: '已答', value: answered },
@@ -49,26 +53,15 @@ export function ExamPortal({
     { label: '错题', value: wrongCount },
   ];
 
-  useEffect(() => {
-    if (!canResume) return;
-    let active = true;
-    void loadExamProgress(slug ?? paper.id).then(({ answers }) => {
-      if (!active) return;
-      const firstUnanswered = paper.questions.findIndex(({ id }) => !answers[id]?.trim());
-      setResumeNumber(firstUnanswered >= 0 ? firstUnanswered + 1 : undefined);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [canResume, paper, slug]);
-
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: bottom + 20 }}>
-      <View className="mx-auto w-full max-w-2xl gap-4 px-4 pt-3">
-        <Card className="gap-4">
-          <CardHeader className="gap-2">
-            <CardTitle className="text-[22px] leading-[30px] font-bold">{paper.title}</CardTitle>
-            {!!paper.titleEn && paper.titleEn.trim() !== paper.title.trim() && <CardDescription>{paper.titleEn}</CardDescription>}
+    <ScrollView contentContainerStyle={{ paddingBottom: bottom + 12 }}>
+      <View className="mx-auto w-full max-w-2xl gap-3 px-3 pt-2.5">
+        <Card className="gap-2.5 p-3">
+          <CardHeader className="gap-1">
+            <CardTitle className="text-[17px] leading-[22px] font-bold">{paper.title}</CardTitle>
+            {!!paper.titleEn && paper.titleEn.trim() !== paper.title.trim() && <CardDescription className="text-xs leading-4">{paper.titleEn}</CardDescription>}
             {!![paper.subject, paper.school, paper.grade].some((value) => value?.trim()) && (
-              <Text className="text-xs leading-[18px] text-text-secondary">
+              <Text className="text-xs leading-4 text-text-secondary">
                 {[paper.subject, paper.school, paper.grade].map((value) => value?.trim()).filter(Boolean).join(' · ')}
               </Text>
             )}
@@ -80,57 +73,65 @@ export function ExamPortal({
               </View>
             </View>
           </CardHeader>
-          <CardContent className="gap-2.5">
+          <CardContent className="gap-2">
             <View className="flex-row overflow-hidden rounded-xl border border-border bg-surface-subtle">
               {stats.map(({ label, accessibilityLabel, value }, index) => (
                 <View key={label} accessible accessibilityLabel={`${accessibilityLabel ?? label} ${value}`}
                   className={index === 0
-                    ? 'min-w-0 flex-1 items-center gap-0.5 px-1 py-2.5'
-                    : 'min-w-0 flex-1 items-center gap-0.5 border-l border-border px-1 py-2.5'}>
-                  <Text className="text-lg leading-6 font-bold tabular-nums" numberOfLines={1}>{value}</Text>
-                  <Text className="text-xs text-text-secondary" numberOfLines={1}>{label}</Text>
+                    ? 'min-w-0 flex-1 items-center px-1 py-2'
+                    : 'min-w-0 flex-1 items-center border-l border-border px-1 py-2'}>
+                  <Text className="text-[16px] leading-5 font-bold tabular-nums" numberOfLines={1}>{value}</Text>
+                  <Text className="text-[11px] leading-4 text-text-secondary" numberOfLines={1}>{label}</Text>
                 </View>
               ))}
             </View>
-            <View className="h-1 overflow-hidden rounded-full bg-blue-surface"
-              accessibilityRole="progressbar" accessibilityLabel="答题进度"
-              accessibilityValue={{ min: 0, max: Math.max(1, total), now: answered }}>
-              <View className="h-full bg-blue-accent" style={{ width: total ? `${answered / total * 100}%` : '0%' }} />
-            </View>
+            {answered > 0 && (
+              <View className="h-1 overflow-hidden rounded-full bg-blue-surface"
+                accessibilityRole="progressbar" accessibilityLabel="答题进度"
+                accessibilityValue={{ min: 0, max: total, now: answered }}>
+                <View className="h-full bg-blue-accent" style={{ width: `${answered / total * 100}%` }} />
+              </View>
+            )}
           </CardContent>
         </Card>
 
         <View className="gap-2">
-          <Button size="lg" disabled={!total} onPress={onStart}>
-            <Play size={18} color={colors.onPrimary} />
-            <Text className="shrink">{canResume ? (resumeNumber ? `继续刷题 · 第 ${resumeNumber} 题` : '继续刷题') : '开始刷题'}</Text>
-          </Button>
+          <PressableScale style={[button, primary, !total && { opacity: 0.5 }]} disabled={!total} onPress={onStart}>
+            <Play size={16} color={colors.onPrimary} />
+            <Text className="shrink text-sm font-semibold text-on-primary">{resumeNumber ? `继续刷题 · 第 ${resumeNumber} 题` : '开始刷题'}</Text>
+          </PressableScale>
+          {onResumeExam && (
+            <PressableScale style={[button, secondary]} onPress={onResumeExam}>
+              <Clock size={16} color={colors.ink} />
+              <Text className="shrink text-sm font-semibold">继续模拟考</Text>
+            </PressableScale>
+          )}
           <View className="flex-row gap-2">
-            <Button className={wrongCount ? 'min-w-0 flex-1 px-2' : 'min-w-0 flex-1 bg-surface-subtle px-2'}
-              size="sm" variant={wrongCount ? 'destructive' : 'outline'} disabled={!wrongCount} onPress={onReview}>
+            <PressableScale style={[button, secondary, wrongCount ? review : { backgroundColor: colors.surfaceSubtle, opacity: 0.5 }]}
+              disabled={!wrongCount} onPress={onReview}>
               <RotateCcw size={16} color={wrongCount ? colors.red : colors.textSecondary} />
-              <Text className="shrink">错题回顾</Text>
-            </Button>
-            <Button className="min-w-0 flex-1 px-2" size="sm" variant="outline" disabled={!total} onPress={onOverview}>
+              <Text className={wrongCount ? 'shrink text-sm font-semibold text-red-text' : 'shrink text-sm font-semibold'}>错题回顾</Text>
+            </PressableScale>
+            <PressableScale style={[button, secondary, !total && { opacity: 0.5 }]} disabled={!total} onPress={onOverview}>
               <ClipboardList size={16} color={colors.ink} />
-              <Text className="shrink">试题总览</Text>
-            </Button>
+              <Text className="shrink text-sm font-semibold">试题总览</Text>
+            </PressableScale>
           </View>
         </View>
 
         {sections.size > 0 && (
-          <View className="gap-2">
-            <Text accessibilityRole="header" className="text-lg font-bold">章节</Text>
+          <View className="gap-1.5">
+            <Text accessibilityRole="header" className="text-sm font-bold">章节</Text>
             <Card className="gap-0 overflow-hidden p-0">
               {[...sections].map(([name, { index, count }], order) => (
                 <Fragment key={name}>
                   {order > 0 && <Separator />}
-                  <Button variant="ghost" className="h-auto min-h-12 w-full justify-start gap-2 rounded-none px-4 py-2" onPress={() => onSection(index)}>
+                  <PressableScale style={section} onPress={() => onSection(index)}>
                     <Text className="w-6 shrink-0 text-xs text-text-secondary tabular-nums">{String(order + 1).padStart(2, '0')}</Text>
                     <Text className="min-w-0 flex-1 text-sm leading-5">{name}</Text>
                     <Text className="shrink-0 text-xs font-medium text-text-secondary tabular-nums">{count} 题</Text>
                     <ChevronRight size={15} color={colors.textSecondary} />
-                  </Button>
+                  </PressableScale>
                 </Fragment>
               ))}
             </Card>

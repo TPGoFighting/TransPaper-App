@@ -98,26 +98,26 @@ export function SegmentedControl<T extends string>({ options, value, onChange }:
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   track: {
     flexDirection: 'row',
-    padding: spacing.xs,
+    padding: 3,
     borderRadius: radii.pill,
     backgroundColor: colors.surfaceSubtle,
   },
   slider: {
     position: 'absolute',
     left: 0,
-    top: spacing.xs,
-    bottom: spacing.xs,
+    top: 3,
+    bottom: 3,
     borderRadius: radii.pill,
     backgroundColor: colors.blueSurface,
   },
   segment: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 32,
     paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
+    paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { color: colors.textSecondary, textAlign: 'center', fontWeight: '600' },
+  label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13, fontWeight: '600' },
   selected: { color: colors.ink },
 });

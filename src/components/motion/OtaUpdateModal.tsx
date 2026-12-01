@@ -117,48 +117,29 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
   const [lastStatus, setLastStatus] = useState<Exclude<OtaStatus, 'idle'>>('available');
   if (status !== 'idle' && status !== lastStatus) setLastStatus(status);
   const downloading = status === 'downloading';
-  const ready = status === 'ready';
   const content = copy[lastStatus];
   const Icon = lastStatus === 'error' ? CircleAlert : lastStatus === 'ready' ? CircleCheck : ArrowDownToLine;
   const reduced = useReducedMotion();
   const fill = useSharedValue(0);
   const trackWidth = useSharedValue(0);
-  const shimmer = useSharedValue(-1);
-  const [estimatedPercent, setEstimatedPercent] = useState(1);
-  const displayPercent = ready ? 100 : progress > 0 ? Math.min(100, Math.round(progress * 100)) : estimatedPercent;
+  const segment = useSharedValue(-0.32);
+  const percent = Number.isFinite(progress) && progress > 0 ? Math.min(100, Math.round(progress * 100)) : null;
 
   useEffect(() => {
-    if (!downloading || progress > 0) return;
-    const startedAt = Date.now();
-    const reset = setTimeout(() => setEstimatedPercent(1), 0);
-    const timer = setInterval(() => {
-      const elapsedSec = (Date.now() - startedAt) / 1000;
-      const simulated = Math.min(99, Math.max(1, Math.floor(99 * (1 - Math.exp(-elapsedSec / 22)))));
-      setEstimatedPercent(simulated);
-    }, 250);
-    return () => {
-      clearTimeout(reset);
-      clearInterval(timer);
-    };
-  }, [downloading, progress]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const target = downloading ? displayPercent : ready ? 100 : 0;
-    fill.set(downloading && !reduced ? withTiming(target, { duration: 300, easing: EASE_OUT, reduceMotion: ReduceMotion.System }) : target);
-    return () => cancelAnimation(fill);
-  }, [displayPercent, downloading, fill, ready, reduced, visible]);
-
-  useEffect(() => {
-    if (!downloading || reduced) {
-      cancelAnimation(shimmer);
-      shimmer.set(-1);
+    if (!downloading || percent === null) {
+      fill.set(0);
       return;
     }
-    shimmer.set(-1);
-    shimmer.set(withRepeat(withTiming(1, { duration: 1350, easing: Easing.linear, reduceMotion: ReduceMotion.System }), -1, false));
-    return () => cancelAnimation(shimmer);
-  }, [downloading, reduced, shimmer]);
+    fill.set(withTiming(percent, { duration: 200, easing: EASE_OUT, reduceMotion: ReduceMotion.System }));
+    return () => cancelAnimation(fill);
+  }, [downloading, fill, percent]);
+
+  useEffect(() => {
+    if (!downloading || percent !== null || reduced) return;
+    segment.set(-0.32);
+    segment.set(withRepeat(withTiming(1, { duration: 1200, easing: Easing.linear }), -1, false, undefined, ReduceMotion.System));
+    return () => cancelAnimation(segment);
+  }, [downloading, percent, reduced, segment]);
 
   const progressFill = useAnimatedStyle(() => {
     const measured = trackWidth.get();
@@ -167,9 +148,9 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
       transform: [{ translateX: measured * (fill.get() / 100 - 1) }],
     };
   });
-  const shimmerStyle = useAnimatedStyle(() => {
+  const segmentStyle = useAnimatedStyle(() => {
     const measured = trackWidth.get();
-    return { transform: [{ translateX: shimmer.get() * measured }] };
+    return { transform: [{ translateX: (reduced ? 0.34 : segment.get()) * measured }] };
   });
 
   return (
@@ -186,19 +167,21 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
       </View>
       {lastStatus === 'downloading' && (
         <View className="gap-2 rounded-xl bg-surface-subtle p-3">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text className="text-sm text-text-secondary">{progress > 0 ? '下载进度' : '预计进度'}</Text>
-            <Text className="text-sm font-semibold text-blue-accent tabular-nums">{displayPercent}%</Text>
-          </View>
+          {percent !== null && (
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="text-sm text-text-secondary">下载进度</Text>
+              <Text className="text-sm font-semibold text-blue-text tabular-nums">{percent}%</Text>
+            </View>
+          )}
           <View
             className="h-2 overflow-hidden rounded-full bg-blue-surface"
             onLayout={(event) => trackWidth.set(event.nativeEvent.layout.width)}
             accessibilityRole="progressbar"
             accessibilityLabel="更新下载进度"
-            accessibilityValue={{ min: 0, max: 100, now: displayPercent }}>
-            <Animated.View style={[styles.fill, { backgroundColor: colors.blueAccent }, progressFill]}>
-              {!reduced && <Animated.View style={[styles.shimmer, shimmerStyle]} />}
-            </Animated.View>
+            accessibilityValue={percent === null ? { text: '正在下载' } : { min: 0, max: 100, now: percent }}>
+            {percent === null
+              ? <Animated.View style={[styles.segment, { backgroundColor: colors.blueText }, segmentStyle]} />
+              : <Animated.View style={[styles.fill, { backgroundColor: colors.blueText }, progressFill]} />}
           </View>
         </View>
       )}
@@ -218,5 +201,5 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   frame: { width: '100%', maxWidth: 400 },
   fill: { ...StyleSheet.absoluteFill, borderRadius: 4, overflow: 'hidden' },
-  shimmer: { width: '36%', height: '100%', backgroundColor: 'rgba(255, 255, 255, 0.38)', borderRadius: 4 },
+  segment: { width: '32%', height: '100%', borderRadius: 4 },
 });

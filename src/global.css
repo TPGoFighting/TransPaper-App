@@ -5,6 +5,14 @@
 @layer theme {
   :root {
     @variant light {
+      --color-placeholder: #64748B;
+      --color-input-border: #59697E;
+      --color-input-fill: #F8FAFC;
+      --color-blue-text: #1D4ED8;
+      --color-red-text: #B91C1C;
+      --color-orange-text: #9A3412;
+      --color-yellow-text: #854D0E;
+      --color-green-text: #047857;
       --color-canvas: #FFFFFF;
       --color-surface: #FFFFFF;
       --color-surface-subtle: #F8FAFC;
@@ -35,6 +43,14 @@
     }
 
     @variant dark {
+      --color-placeholder: #A8B6CA;
+      --color-input-border: #8A9BB2;
+      --color-input-fill: #1E293B;
+      --color-blue-text: #93C5FD;
+      --color-red-text: #FCA5A5;
+      --color-orange-text: #FDBA74;
+      --color-yellow-text: #FDE047;
+      --color-green-text: #6EE7B7;
       --color-canvas: #0B1120;
       --color-surface: #131C31;
       --color-surface-subtle: #1E293B;

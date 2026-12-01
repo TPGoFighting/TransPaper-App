@@ -80,8 +80,20 @@ function renderTex(tex: string, displayMode: boolean) {
 
 const sectionHeading = /^(【[^】\n]+】|\[(?:Topic|Key Concept|Step-by-Step(?: Analysis)?|Trace|Design Points|Common Pitfalls?|Conclusion)\])/i;
 const tableRow = /^\s*\|.*\|\s*$/;
-const fencedCode = /^ {0,3}```([^\n`]*)\n([\s\S]*?)^ {0,3}```[ \t]*(?=\n|$)/gm;
-const inlineCode = /(?<!`)(`+)(?!`)([^\n]*?)\1(?!`)/g;
+const tagAttributes = String.raw`(?:"[^"]*"|'[^']*'|[^'"<>])*`;
+const htmlPre = String.raw`<pre\b(${tagAttributes})>([\s\S]*?)<\/pre\s*>`;
+const htmlCode = new RegExp(String.raw`^\s*<code\b(${tagAttributes})>([\s\S]*?)<\/code\s*>\s*$`, 'i');
+const visualBlockCode = new RegExp(
+  String.raw`${htmlPre}|<!--[\s\S]*?-->|<(?:script|style)\b${tagAttributes}>[\s\S]*?<\/(?:script|style)\s*>|<\/?[a-z][\w:-]*\b${tagAttributes}>`, 'gi',
+);
+// Keep the two HTML captures first in both patterns. The fence captures the
+// full opening delimiter and its marker so a longer closing fence also works.
+const richBlockCode = new RegExp(
+  String.raw`${htmlPre}|^ {0,3}((\x60|~)\4{2,})([^\n\x60]*)\n([\s\S]*?)^ {0,3}\3\4*[ \t]*(?=\n|$)`, 'gim',
+);
+const inlineCode = new RegExp(
+  String.raw`(?<!\x60)(\x60+)(?!\x60)([^\n]*?)\1(?!\x60)|<code\b${tagAttributes}>([^\n]*?)<\/code\s*>`, 'gi',
+);
 
 type InlinePart =
   | { type: 'text'; body: string }
@@ -89,27 +101,72 @@ type InlinePart =
 
 type NativeInlinePart = InlinePart | { type: 'bold' | 'italic'; children: NativeInlinePart[] };
 
-type RichPart = InlinePart
-  | { type: 'fenced'; body: string; lang: string };
+type CodeBlock = { type: 'block'; body: string; lang?: string };
 
-function* inlineParts(text: string): Generator<InlinePart> {
+function decodeCodeHtml(html: string) {
+  const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', Tab: '\t', NewLine: '\n', sol: '/', grave: '`', dollar: '$' };
+  return html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?span\b[^<>]*>/gi, '')
+    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+      if (!entity.startsWith('#')) return Object.hasOwn(entities, entity) ? entities[entity] : match;
+      const point = /^#x/i.test(entity) ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+      return point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff) ? String.fromCodePoint(point) : '\uFFFD';
+    });
+}
+
+function htmlCodeLanguage(attributes: string) {
+  const lang = /\s(?:data-lang(?:uage)?|lang)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
+  const className = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attributes);
+  return (lang?.[1] ?? lang?.[2] ?? lang?.[3])?.trim() ||
+    /(?:^|\s)(?:language|lang)-([^\s]+)/i.exec(className?.[1] ?? className?.[2] ?? className?.[3] ?? '')?.[1];
+}
+
+function* splitCodeBlocks(text: string, pattern: RegExp): Generator<CodeBlock | Extract<InlinePart, { type: 'text' }>> {
   let end = 0;
-  for (const match of text.matchAll(inlineCode)) {
+  for (const match of text.matchAll(pattern)) {
+    const [, preAttrs, preBody, , , info, fencedBody] = match;
+    if (fencedBody === undefined && preBody === undefined) continue;
     if (match.index > end) yield { type: 'text', body: text.slice(end, match.index) };
-    yield { type: 'inline', body: match[2] };
+    if (fencedBody !== undefined) {
+      yield { type: 'block', body: fencedBody.replace(/\n$/, ''), lang: info.trim().split(/\s+/, 1)[0] || undefined };
+    } else {
+      const code = htmlCode.exec(preBody);
+      yield {
+        type: 'block',
+        body: decodeCodeHtml(code?.[2] ?? preBody.replace(/^\n/, '')).replace(/\r\n?/g, '\n'),
+        lang: htmlCodeLanguage(code?.[1] ?? '') ?? htmlCodeLanguage(preAttrs),
+      };
+    }
     end = match.index + match[0].length;
   }
   if (end < text.length) yield { type: 'text', body: text.slice(end) };
 }
 
-function* richParts(text: string): Generator<RichPart> {
+export function splitVisualCode(text: string) {
+  return [...splitCodeBlocks(text, visualBlockCode)];
+}
+
+export function splitRichCode(text: string) {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const parts = [...splitCodeBlocks(normalized, richBlockCode)];
+  if (parts.some((part) => part.type === 'block') || !isLikelyCodeBlock(normalized)) return parts;
+  return [{ type: 'block', body: normalized.replace(/\n$/, ''), lang: codeLanguage(normalized) }] satisfies CodeBlock[];
+}
+
+function* inlineParts(text: string): Generator<InlinePart> {
   let end = 0;
-  for (const match of text.matchAll(fencedCode)) {
-    yield* inlineParts(text.slice(end, match.index));
-    yield { type: 'fenced', body: match[2], lang: match[1] };
+  for (const match of text.matchAll(inlineCode)) {
+    if (match.index > end) yield { type: 'text', body: text.slice(end, match.index) };
+    yield { type: 'inline', body: match[3] === undefined ? match[2] : decodeCodeHtml(match[3]) };
     end = match.index + match[0].length;
   }
-  yield* inlineParts(text.slice(end));
+  if (end < text.length) yield { type: 'text', body: text.slice(end) };
+}
+
+function* richParts(text: string): Generator<InlinePart | CodeBlock> {
+  for (const part of splitRichCode(text)) {
+    if (part.type === 'text') yield* inlineParts(part.body);
+    else yield part;
+  }
 }
 
 export function hasMathSyntax(text: string): boolean {
@@ -142,7 +199,8 @@ function parseInlineEmphasis(text: string): NativeInlinePart[] {
 
 export function parseNativeInline(text: string): NativeInlinePart[] | null {
   const normalized = text.replace(/\r\n?/g, '\n');
-  if (normalized.includes('```') || normalized.split('\n').some((line) => tableRow.test(line)) || hasMathSyntax(normalized)) {
+  if (/<pre\b|^ {0,3}(?:`{3,}|~{3,})/im.test(normalized) || isLikelyCodeBlock(normalized)
+    || normalized.split('\n').some((line) => tableRow.test(line)) || hasMathSyntax(normalized)) {
     return null;
   }
   return parseInlineEmphasis(normalized);
@@ -165,15 +223,134 @@ export function codeLanguage(text: string): string | undefined {
 }
 
 export function hasRichSyntax(text: string): boolean {
-  return isLikelyCodeBlock(text) || /\*\*|`|(?:^|\s)\*[^*\n]+\*/.test(text)
+  return isLikelyCodeBlock(text) || /\*\*|`|<(?:pre|code)\b|^ {0,3}~{3,}|(?:^|\s)\*[^*\n]+\*/im.test(text)
     || text.split(/\r?\n/).some((line) => sectionHeading.test(line.trimStart()) || tableRow.test(line))
     || hasMathSyntax(text);
 }
 
+const wordSet = (words: string) => new Set(words.split(' '));
+const codeKeywords = wordSet(
+  'abstract alignas alignof and as assert async auto await begin bool boolean break byte case catch char class const constexpr continue declare def default delete do done double elif else end enum except export extends extern false fi final finally float for foreach from function goto if implements import in instanceof int interface is lambda let long match namespace new none not null nullptr of or package pass private protected public raise readonly return short signed sizeof static struct super switch synchronized template then this throw throws true try type typedef typeof undefined union unsigned using var virtual void volatile when while with yield',
+);
+const sqlKeywords = wordSet(
+  'alter between by commit create distinct drop exists group having inner insert into join left like limit offset on order outer primary references right rollback select set table truncate update values where xor',
+);
+const typeWords = wordSet('any bigint decimal number numeric object string symbol unknown varchar');
+const syntaxColors = {
+  keyword: ['#CF222E', '#FF7B72'],
+  string: ['#0A3069', '#A5D6FF'],
+  comment: ['#57606A', '#9BA7B4'],
+  number: ['#0550AE', '#79C0FF'],
+  tag: ['#116329', '#7EE787'],
+  attribute: ['#8250DF', '#D2A8FF'],
+  function: ['#6639BA', '#D2A8FF'],
+  type: ['#953800', '#FFA657'],
+  operator: ['#CF222E', '#FF7B72'],
+} as const;
+type SyntaxKind = keyof typeof syntaxColors;
+type CodeToken = { text: string; kind?: SyntaxKind };
+
+export function codePalette(isDark: boolean) {
+  return {
+    ink: isDark ? '#E6EDF3' : '#24292F',
+    surface: isDark ? '#161B22' : '#F6F8FA',
+    border: isDark ? '#30363D' : '#D0D7DE',
+    secondary: isDark ? '#ADB9C6' : '#57606A',
+  };
+}
+
+export function syntaxColor(kind: SyntaxKind, isDark: boolean) {
+  return syntaxColors[kind][isDark ? 1 : 0];
+}
+
+function appendToken(tokens: CodeToken[], text: string, kind?: SyntaxKind) {
+  if (!text) return;
+  const previous = tokens[tokens.length - 1];
+  if (previous && previous.kind === kind) previous.text += text;
+  else tokens.push({ text, kind });
+}
+
+function highlightTag(tokens: CodeToken[], tag: string) {
+  const name = /^<[!?/]?[\w:.-]+/.exec(tag)![0];
+  appendToken(tokens, name, 'tag');
+  let end = name.length;
+  for (const match of tag.slice(end).matchAll(/"[^"]*"|'[^']*'|=|[^\s=/?>]+|\/?>|\?>/g)) {
+    const start = name.length + match.index;
+    const value = match[0];
+    appendToken(tokens, tag.slice(end, start));
+    appendToken(tokens, value, /^["']/.test(value) ? 'string' : value === '=' ? 'operator' : value.endsWith('>') ? 'tag' : 'attribute');
+    end = start + value.length;
+  }
+  appendToken(tokens, tag.slice(end));
+}
+
+export function highlightCode(code: string, language?: string): CodeToken[] {
+  const lang = language?.trim().toLowerCase() ?? '';
+  const markup = /^(?:html|xml|svg|xhtml|vue)$/.test(lang);
+  const css = /^(?:css|scss|less)$/.test(lang);
+  const python = /^(?:py|python|python3)$/.test(lang);
+  const shell = /^(?:sh|shell|bash|zsh|shellscript)$/.test(lang);
+  const sql = /^(?:sql|mysql|postgresql|sqlite|tsql)$/.test(lang);
+  const json = /^(?:json|jsonc)$/.test(lang);
+  const c = /^(?:c|c\+\+|cpp|cxx|h|hpp)$/.test(lang);
+  const generic = !lang || /^(?:text|plain|plaintext)$/.test(lang);
+  const rules: [SyntaxKind | 'word', string, boolean?][] = [
+    ['tag', '<[!?/]?[a-zA-Z][\\w:.-]*(?:\\s' + tagAttributes + ')?[/?]?>', markup || generic],
+    ['comment', /<!--[\s\S]*?(?:-->|$)/.source, markup || generic],
+    ['comment', /\/\*[\s\S]*?(?:\*\/|$)/.source, !markup && !python && !shell && lang !== 'json'],
+    ['comment', /\/\/[^\n]*/.source, !markup && !python && !shell && !css && !sql && lang !== 'json'],
+    ['keyword', /^[ \t]*#[ \t]*(?:include|define|ifn?def|if|else|elif|endif|pragma|undef|error)\b/.source, c || generic],
+    ['comment', /--[^\n]*/.source, sql || generic],
+    ['comment', /#[^\n]*/.source, python || shell || sql || generic || lang === 'php'],
+    ['string', /"""[\s\S]*?"""|'''[\s\S]*?'''/.source, python || generic],
+    ['string', /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60/.source],
+    ['number', /#[\da-fA-F]{3,8}\b/.source, css],
+    ['number', /\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)|\.\d+/.source],
+    ['word', '[$A-Za-z_][\\w$]*' + (css ? '(?:-[\\w-]+)*' : '')],
+    ['operator', /[+\-*/%&|^~!=<>?:]+/.source],
+  ];
+  const enabledRules = rules.filter(([, , enabled]) => enabled !== false);
+  const pattern = new RegExp(enabledRules.map(([, source]) => '(' + source + ')').join('|'), 'gm');
+
+  const tokens: CodeToken[] = [];
+  const nextCharacter = /\s*(.)/y;
+  let end = 0;
+  for (const match of code.matchAll(pattern)) {
+    const value = match[0];
+    const [rule] = enabledRules[match.findIndex((group, index) => index > 0 && group !== undefined) - 1];
+    appendToken(tokens, code.slice(end, match.index));
+    end = match.index + value.length;
+    if (rule === 'tag') {
+      highlightTag(tokens, value);
+      continue;
+    }
+    const followedBy = (character: string) => {
+      nextCharacter.lastIndex = end;
+      return nextCharacter.exec(code)?.[1] === character;
+    };
+    let kind: SyntaxKind | undefined = rule === 'word' ? undefined : rule;
+    if (rule === 'string' && json && followedBy(':')) kind = 'attribute';
+    if (rule === 'word' && !markup) {
+      const keyword = sql || generic || python ? value.toLowerCase() : value;
+      if (!css && (codeKeywords.has(keyword) || ((sql || generic) && sqlKeywords.has(keyword)))) kind = 'keyword';
+      else if (css && followedBy(':')) kind = 'attribute';
+      else if (followedBy('(')) kind = 'function';
+      else if (!css && (typeWords.has(keyword) || /^[A-Z][a-z]/.test(value))) kind = 'type';
+    }
+    appendToken(tokens, value, kind);
+  }
+  appendToken(tokens, code.slice(end));
+  return tokens;
+}
+
 function codeMarkup(body: string, lang?: string) {
+  const code = highlightCode(body, lang).map(({ text, kind }) => {
+    const escaped = escapeHtml(text);
+    return kind ? '<span class="tp-syntax-' + kind + '">' + escaped + '</span>' : escaped;
+  }).join('');
   return '<div class="tp-code-block">' +
     (lang ? '<div class="tp-code-lang">' + escapeHtml(lang.trim()) + '</div>' : '') +
-    '<pre><code>' + escapeHtml(body.replace(/\n$/, '')) + '</code></pre></div>';
+    '<pre><code>' + code + '</code></pre></div>';
 }
 
 function renderMarkdown(text: string) {
@@ -222,8 +399,6 @@ export function renderMathMarkup(content: string, mode: Mode): string {
   }
 
   const text = content.replace(/\r\n?/g, '\n');
-  if (isLikelyCodeBlock(text)) return codeMarkup(text, codeLanguage(text));
-
   // Preserve trusted markup while Markdown escapes and formats the surrounding text.
   let prefix = '\u0001';
   while (text.includes(prefix)) prefix += '\u0001';
@@ -257,11 +432,12 @@ export const MATH_LAYOUT_CSS = `
   }
   :root:not([data-tpaper-katex="ready"]) .tpaper-math .katex-html { display: none; }
   .tpaper-math--rich { white-space: pre-wrap; }
-  .tpaper-math pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; font-weight: 400; }
-  .tpaper-math code { font: 0.9em ui-monospace, Menlo, Consolas, monospace; background: var(--tp-subtle, #F1F5F9); border-radius: 4px; padding: 1px 3px; }
-  .tpaper-math pre code { padding: 0; background: none; }
-  .tp-code-block { background: var(--tp-subtle, #F8FAFC); border: 1px solid var(--tp-border, #E2E8F0); border-radius: 8px; }
-  .tp-code-lang { padding: 3px 8px; border-bottom: 1px solid var(--tp-border, #E2E8F0); color: var(--tp-secondary, #475569); font: 600 12px/20px system-ui, sans-serif; }
+  .tpaper-math pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; tab-size: 4; word-break: normal; font: 400 12px/18px ui-monospace, Menlo, Consolas, monospace; }
+  .tpaper-math :not(pre) > code { font: 400 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tp-subtle, #F1F5F9); border-radius: 4px; padding: 1px 3px; }
+  .tpaper-math pre code { font: inherit; }
+  .tp-code-block { color: var(--tp-code-ink, #24292F); background: var(--tp-code-surface, #F6F8FA); border: 1px solid var(--tp-code-border, #D0D7DE); border-radius: 8px; }
+  .tp-code-lang { padding: 4px 10px; border-bottom: 1px solid var(--tp-code-border, #D0D7DE); color: var(--tp-code-secondary, #57606A); font: 600 11px/15px system-ui, sans-serif; }
+  ${Object.entries(syntaxColors).map(([name, [light]]) => `.tp-syntax-${name} { color: var(--tp-syntax-${name}, ${light}); }`).join('\n  ')}
   .tp-section-badge { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 4px; background: var(--tp-tint, #EFF6FF); color: var(--tp-accent, #1E3A5F); font-weight: 700; }
   .tp-table { overflow-x: auto; }
   .tp-table table { border-collapse: collapse; white-space: normal; }
@@ -274,6 +450,13 @@ export const MATH_LAYOUT_CSS = `
   .tpaper-math .katex-display > .katex { display: inline-block; width: max-content; }
   .tpaper-math .katex-display[data-overflow] { text-align: left; overflow-x: auto; overflow-y: hidden; }
 `;
+
+export function codeCssVariables(isDark: boolean) {
+  return Object.fromEntries([
+    ...Object.entries(codePalette(isDark)).map(([name, color]) => ['--tp-code-' + name, color]),
+    ...Object.entries(syntaxColors).map(([name, colors]) => ['--tp-syntax-' + name, colors[isDark ? 1 : 0]]),
+  ]);
+}
 
 const resizeScript = `
   const root = document.getElementById('math-root');

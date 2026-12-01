@@ -23,6 +23,11 @@ const markerColors = {
   green: { fill: '#BBF7D0', lightLine: '#15803D', darkLine: '#86EFAC' },
 };
 
+export function keepSlashTermsTogether(text: string) {
+  return text.replace(/\b[A-Za-z0-9_.+-]+(?:\/[A-Za-z0-9_.+-]+)+\b/g, (word) =>
+    word.length <= 24 ? word.replaceAll('/', '\u2060/\u2060') : word);
+}
+
 export function PassageCard({ passage, highlights, mode, language = 'bi' }: Props) {
   const { colors, isDark } = useTheme();
   const [expanded, setExpanded] = useState(false);
@@ -45,12 +50,12 @@ export function PassageCard({ passage, highlights, mode, language = 'bi' }: Prop
             <Text style={headingStyle}>阅读原文</Text>
             {!!title && <Text style={[styles.title, { color: colors.textSecondary }]}>{title}</Text>}
           </View>
-          <Chevron size={18} color={colors.textSecondary} accessible={false} />
+          <Chevron size={16} color={colors.textSecondary} accessible={false} />
         </PressableScale>
         {expanded && (
           <View style={[styles.reading, { borderColor: colors.border }]}>
-            <Text style={textStyle}>{content}</Text>
-            {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{translation}</Text>}
+            <Text style={textStyle}>{keepSlashTermsTogether(content)}</Text>
+            {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{keepSlashTermsTogether(translation)}</Text>}
           </View>
         )}
       </View>
@@ -61,9 +66,9 @@ export function PassageCard({ passage, highlights, mode, language = 'bi' }: Prop
   const excerpts = matchPassageHighlights(content, highlights ?? []);
   return (
     <View style={[...cardStyle, styles.annotated]}>
-      <Text accessibilityRole="header" style={headingStyle}>原文荧光笔划线与手写批注</Text>
+      <Text accessibilityRole="header" style={headingStyle}>原文批注</Text>
       {language === 'zh' && !!chinese && !excerpts.some(({ text }) => text && chinese.includes(text)) && (
-        <Text style={textStyle}>{content}</Text>
+        <Text style={textStyle}>{keepSlashTermsTogether(content)}</Text>
       )}
       {excerpts.map(({ text, marks, notes }, index) => {
         let cursor = 0;
@@ -75,49 +80,49 @@ export function PassageCard({ passage, highlights, mode, language = 'bi' }: Prop
           const marker = markerColors[color ?? 'yellow'];
           return (
             <Fragment key={i}>
-              {before}
+              {keepSlashTermsTogether(before)}
               <Text style={{
                 backgroundColor: marker.fill + (isDark ? '45' : 'B3'),
                 textDecorationLine: 'underline',
                 textDecorationColor: isDark ? marker.darkLine : marker.lightLine,
-              }}>{marked}</Text>
+              }}>{keepSlashTermsTogether(marked)}</Text>
             </Fragment>
           );
         });
         return (
           <View key={index} style={styles.excerpt}>
-            {!!text && <Text style={textStyle}>{markedText}{text.slice(cursor)}</Text>}
+            {!!text && <Text style={textStyle}>{markedText}{keepSlashTermsTogether(text.slice(cursor))}</Text>}
             {notes.map(({ tag, note }, i) => (
               <View key={i} style={[styles.annotation, { borderColor: colors.blueBorder }]}>
                 {!!tag && (
                   <Text style={[styles.tag, { color: ink, backgroundColor: colors.blueSurface }]}>{tag}</Text>
                 )}
-                <Text style={[styles.note, { color: ink }]}>{note}</Text>
+                <Text style={[styles.note, { color: ink }]}>{keepSlashTermsTogether(note)}</Text>
               </View>
             ))}
           </View>
         );
       })}
-      {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{translation}</Text>}
+      {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{keepSlashTermsTogether(translation)}</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 12 },
-  toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  labels: { flex: 1, gap: 2 },
-  heading: { fontSize: 14, fontWeight: '700', lineHeight: 20 },
+  toggle: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  labels: { flex: 1 },
+  heading: { fontSize: 14, fontWeight: '700', lineHeight: 18 },
   title: { fontSize: 13, lineHeight: 18 },
-  reading: { borderTopWidth: 1, padding: 12, gap: 12 },
+  reading: { borderTopWidth: 1, padding: 10, gap: 8 },
   passage: {
     fontFamily: Platform.select({ ios: 'Georgia', default: 'serif' }),
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  annotated: { padding: 12, gap: 12 },
-  excerpt: { gap: 8 },
-  annotation: { borderLeftWidth: 2, paddingLeft: 10, gap: 4 },
+  annotated: { padding: 10, gap: 8 },
+  excerpt: { gap: 6 },
+  annotation: { borderLeftWidth: 2, paddingLeft: 8, gap: 4 },
   tag: {
     alignSelf: 'flex-start', borderRadius: 10, overflow: 'hidden',
     paddingHorizontal: 8, paddingVertical: 2, fontSize: 12, fontWeight: '600',
@@ -125,7 +130,7 @@ const styles = StyleSheet.create({
   note: {
     fontFamily: Platform.select({ ios: 'Georgia', android: 'cursive', web: 'cursive', default: 'serif' }),
     fontStyle: 'italic',
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 20,
   },
 });

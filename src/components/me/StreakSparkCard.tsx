@@ -12,7 +12,6 @@ import Animated, {
 import { SparkFlameArt } from '@/components/illustrations/AcademicArtwork';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT } from '@/components/motion/worklets';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardTitle } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
@@ -196,32 +195,26 @@ export function StreakSparkCard() {
   return (
     <Card className="rounded-3xl border-orange-border">
       <CardTitle>学习火花</CardTitle>
-      <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <View className="min-w-0 max-w-full shrink flex-row items-center gap-2">
-          <View className="size-14 shrink-0 items-center justify-center" accessible={false}>
-            <Animated.View style={flameMotion}>
-              <SparkFlameArt size={56} />
-            </Animated.View>
-            {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
-          </View>
-          <View accessibilityLiveRegion="polite" className="min-w-0 shrink flex-row flex-wrap items-baseline gap-x-1">
-            <Text className="text-sm font-semibold text-text-secondary">连续学习</Text>
-            <Text className="text-4xl font-extrabold tabular-nums">{loaded ? streak : '—'}</Text>
-            <Text className="text-sm font-semibold text-text-secondary">天</Text>
-          </View>
+      <View className="flex-row items-center gap-2">
+        <View className="size-9 shrink-0 items-center justify-center" accessible={false}>
+          <Animated.View style={flameMotion}>
+            <SparkFlameArt size={36} />
+          </Animated.View>
+          {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
         </View>
-        <Badge variant={lit ? 'orange' : 'secondary'} className="ml-auto self-center rounded-full">
-          {lit && <Check size={12} color={colors.orange} />}
-          <Text>{lit ? '今日已点亮' : loaded ? '今日待打卡' : '读取中'}</Text>
-        </Badge>
+        <View accessibilityLiveRegion="polite" className="min-w-0 shrink flex-row flex-wrap items-baseline gap-x-1">
+          <Text className="text-sm font-semibold text-text-secondary">连续学习</Text>
+          <Text className="text-2xl leading-7 font-extrabold tabular-nums">{loaded ? streak : '—'}</Text>
+          <Text className="text-sm font-semibold text-text-secondary">天</Text>
+        </View>
       </View>
-      <View className="gap-2">
+      <View className="gap-1">
         <Text className="text-sm font-semibold text-text-secondary">本周 · {week.filter(({ checked, future }) => checked && !future).length} 天</Text>
         <View className="flex-row gap-1">
           {week.map(({ date, label, checked, future }) => (
             <View accessible key={date} accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
-              className={`min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-0.5 rounded-lg border py-1 ${checked ? 'bg-orange-soft' : 'bg-surface-subtle'} ${date === dateKey ? 'border-orange-border' : 'border-transparent'}`}>
-              <Text className={`text-xs font-semibold ${checked ? 'text-orange' : 'text-text-secondary'}`}>{label}</Text>
+              className={`min-h-[42px] min-w-0 flex-1 basis-0 items-center justify-center gap-0.5 rounded-lg border py-1 ${checked ? 'bg-orange-soft' : 'bg-surface-subtle'} ${date === dateKey ? 'border-orange-border' : 'border-transparent'}`}>
+              <Text className={`text-xs font-semibold ${checked ? 'text-orange-text' : 'text-text-secondary'}`}>{label}</Text>
               <View className="size-3.5 items-center justify-center">
                 {checked ? <Check size={14} color={colors.orange} /> : <View className="size-1.5 rounded-full bg-border" />}
               </View>
@@ -229,10 +222,10 @@ export function StreakSparkCard() {
           ))}
         </View>
       </View>
-      <Button variant="outline" size="default" className={`h-auto min-h-11 py-2 ${lit ? 'border-green-border bg-green-soft opacity-100' : 'border-orange-border bg-orange-soft'}`}
+      <Button variant="outline" size="default" className={`min-h-10 py-1.5 ${lit ? 'border-green-border bg-green-soft opacity-100' : 'border-orange-border bg-orange-soft'}`}
         disabled={!loaded || lit || saving} onPress={checkIn}>
         {lit ? <Check size={18} color={colors.green} /> : <Flame size={18} color={colors.orange} />}
-        <Text className={lit ? 'text-green' : 'text-orange'}>{lit ? '今日火花已点亮' : saving ? '打卡中…' : '点亮今日火花'}</Text>
+        <Text accessibilityLiveRegion="polite" className={lit ? 'text-green-text' : 'text-orange-text'}>{lit ? '今日已点亮' : saving ? '打卡中…' : '点亮今日火花'}</Text>
       </Button>
     </Card>
   );

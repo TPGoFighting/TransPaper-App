@@ -8,7 +8,8 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { BASE_URL } from '@/api/tpaper';
 import { useTheme } from '@/theme/ThemeProvider';
 
-import { KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup } from './math-html';
+import { CodeCard } from './VisualBlock';
+import { codeCssVariables, KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup, splitRichCode } from './math-html';
 
 type MathRichTextProps = {
   text: string;
@@ -37,7 +38,26 @@ export function MathFormula({ latex }: { latex: string }) {
   );
 }
 
-export function MathRichText({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
+export function MathRichText(props: MathRichTextProps) {
+  const { text, style, accessibilityRole } = props;
+  const parts = useMemo(() => splitRichCode(text), [text]);
+  if (!parts.some((part) => part.type === 'block')) return <RichTextFragment {...props} />;
+
+  const { flex } = StyleSheet.flatten(style) ?? {};
+  return (
+    <View style={[styles.codeFlow, { flex }]} accessibilityRole={accessibilityRole}>
+      {parts.map((part, index) => {
+        if (part.type === 'block') {
+          return <CodeCard key={index} code={part.body} lang={part.lang} showAction={false} />;
+        }
+        const body = part.body.replace(/^\n|\n$/g, '');
+        return body.trim() ? <RichTextFragment key={index} {...props} text={body} accessibilityRole={undefined} /> : null;
+      })}
+    </View>
+  );
+}
+
+function RichTextFragment({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
   const { colors } = useTheme();
   const inline = useMemo(() => parseNativeInline(text), [text]);
   if (inline !== null) {
@@ -86,14 +106,15 @@ function renderInlineParts(parts: NonNullable<ReturnType<typeof parseNativeInlin
 }
 
 function MathSurface(props: SurfaceProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const cssVariables = useMemo(() => ({
+    ...codeCssVariables(isDark),
     '--tp-subtle': colors.surfaceSubtle,
     '--tp-border': colors.border,
     '--tp-secondary': colors.textSecondary,
     '--tp-tint': colors.blueSoft,
     '--tp-accent': colors.blueAccent,
-  }), [colors]);
+  }), [colors, isDark]);
   const options = { ...props.document, cssVariables };
   return Platform.OS === 'web'
     ? <WebMath {...props} document={options} />
@@ -263,8 +284,9 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
 }
 
 const styles = StyleSheet.create({
-  inlineCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) },
-  standaloneCode: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 4, paddingHorizontal: 4 },
+  inlineCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 13, fontWeight: '400' },
+  standaloneCode: { alignSelf: 'flex-start', maxWidth: '100%', borderWidth: 1, borderRadius: 4, paddingHorizontal: 4 },
+  codeFlow: { minWidth: 0, gap: 6 },
   bold: { fontWeight: 'bold' },
   italic: { fontStyle: 'italic' },
   container: { minWidth: 0, overflow: 'hidden' },

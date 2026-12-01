@@ -7,7 +7,6 @@ import { Platform, View } from 'react-native';
 
 import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Separator } from '@/components/ui/Separator';
@@ -32,19 +31,20 @@ export default function FeedbackScreen() {
   const [category, setCategory] = useState<typeof categories[number]>('题目渲染');
   const [description, setDescription] = useState('');
   const [contact, setContact] = useState('');
+  const [descriptionError, setDescriptionError] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const submitting = useRef(false);
 
   async function submit() {
     if (submitting.current) return;
+    setError('');
     if (!description.trim()) {
-      setError('请填写问题描述。');
+      setDescriptionError('请填写问题描述。');
       return;
     }
     submitting.current = true;
     setSending(true);
-    setError('');
     try {
       const response = await authedFetch('/api/feedback', {
         method: 'POST',
@@ -68,13 +68,12 @@ export default function FeedbackScreen() {
   }
 
   return (
-    <AccountScreen title="帮助与反馈">
+    <AccountScreen title="帮助与反馈" keyboardAvoiding>
       <Card className="flex-row flex-wrap items-center rounded-3xl">
-        <View className="size-12 items-center justify-center rounded-xl bg-surface-subtle">
-          <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 36, height: 36 }} contentFit="contain" />
+        <View className="size-9 items-center justify-center rounded-xl bg-surface-subtle">
+          <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 26, height: 26 }} contentFit="contain" />
         </View>
-        <Text className="min-w-0 flex-1 text-lg font-bold">TransPaper</Text>
-        <Badge variant="outline" className="self-center"><Text>v{version}</Text></Badge>
+        <Text className="min-w-0 flex-1 text-[15px] leading-5 font-bold">TransPaper</Text>
       </Card>
       <AccountSection title="常见问题">
         <View>
@@ -84,21 +83,21 @@ export default function FeedbackScreen() {
             return (
               <View key={question}>
                 {index > 0 && <Separator />}
-                <Button variant="ghost" accessibilityState={{ expanded: open }} className="h-auto justify-start px-0 py-3"
+                <Button variant="ghost" accessibilityState={{ expanded: open }} className="min-h-10 justify-start px-0 py-1.5"
                   onPress={() => setExpanded(open ? undefined : index)}>
                   <Text className="flex-1 text-sm">{question}</Text>
                   <Icon size={18} color={colors.textSecondary} />
                 </Button>
-                {open && <Text className="pb-3 text-sm leading-5 text-text-secondary">{answer}</Text>}
+                {open && <Text className="pb-2 text-sm leading-5 text-text-secondary">{answer}</Text>}
               </View>
             );
           })}
         </View>
       </AccountSection>
-      <AccountSection title="提交反馈">
+      <AccountSection title="提交反馈" className="p-3.5">
         <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
           {categories.map((item) => (
-            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="h-auto min-h-9 rounded-full py-1.5"
+            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="rounded-full"
               disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
               onPress={() => setCategory(item)}>
               <Text>{item}</Text>
@@ -106,9 +105,11 @@ export default function FeedbackScreen() {
           ))}
         </View>
         <Field label="问题描述" placeholder="例如，哪一道题显示异常？" multiline value={description}
-          onChangeText={(next) => { setDescription(next); setError(''); }} editable={!sending} maxLength={3000} />
-        <Field label="联系方式（选填）" value={contact} onChangeText={setContact} editable={!sending} maxLength={160} autoCapitalize="none" />
-        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
+          errorMessage={descriptionError} onChangeText={(next) => { setDescription(next); setDescriptionError(''); }}
+          editable={!sending} maxLength={3000} />
+        <Field label="联系方式（选填）" placeholder="邮箱或其他联系方式" value={contact}
+          onChangeText={setContact} editable={!sending} maxLength={160} autoCapitalize="none" />
+        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
         <ActionButton label={sending ? '提交中…' : '提交反馈'} disabled={sending} onPress={() => void submit()} />
       </AccountSection>
     </AccountScreen>

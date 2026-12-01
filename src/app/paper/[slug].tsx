@@ -2,30 +2,31 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Share2 } from 'lucide-react-native';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Keyboard, Platform, Share, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Keyboard, Platform, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BASE_URL, fetchPaperDetail, type PaperSummary, type SamplePaper } from '@/api/tpaper';
 import { ExamPortal } from '@/components/exam/ExamPortal';
-import { isCorrectChoice, NativeExamRunner, type NativeSession } from '@/components/exam/NativeExamRunner';
+import { isCorrectChoice, NativeExamRunner, type ExamMode, type NativeSession } from '@/components/exam/NativeExamRunner';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
-import { loadExamProgress, recordRecentPaper, saveExamProgress, saveLastStudiedPaper, type ExamProgress } from '@/storage/exam-store';
+import { getResumeQuestionIndex, loadExamProgress, recordRecentPaper, saveExamProgress, saveLastStudiedPaper, type ExamProgress } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
-type RunnerEntry = { index: number; reviewIds?: number[]; overview?: boolean };
+type RunnerEntry = { index: number; mode?: ExamMode; reviewIds?: number[]; overview?: boolean };
 const sampleIds = new Set(['calculus-midterm', 'njupt-physics-exam', 'os-exam-b', 'physics-mechanics']);
 const pendingWrites = new Map<string, Promise<void>>();
 const enrichmentTimeoutMs = 120_000;
 
 export default function PaperRoute() {
-  const { slug } = useLocalSearchParams<{ slug: string }>();
-  return <PaperScreen key={slug} slug={slug} />;
+  const { slug, mode, start, resume } = useLocalSearchParams<{ slug: string; mode?: string; start?: string; resume?: string }>();
+  const directMode = start === '1' || resume === '1' ? (mode === 'exam' ? 'exam' : 'practice') : undefined;
+  return <PaperScreen key={`${slug}:${directMode ?? ''}`} slug={slug} directMode={directMode} />;
 }
 
-function PaperScreen({ slug }: { slug?: string }) {
+function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMode }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
@@ -40,6 +41,13 @@ function PaperScreen({ slug }: { slug?: string }) {
   const latestProgress = useRef<ExamProgress | undefined>(undefined);
   const latestSession = useRef<NativeSession>({});
   const sessionKey = `@tpaper/native-session/${slug}`;
+
+  const openRunner = useCallback((loaded: SamplePaper, entry: RunnerEntry) => {
+    if (!slug || !loaded.questions.length) return;
+    setRunner(entry);
+    void saveLastStudiedPaper({ ...summarizePaper(loaded), id: slug })
+      .catch(() => showToast('无法保存最近学习记录', 'error'));
+  }, [showToast, slug]);
 
   useEffect(() => {
     if (!slug) return;
@@ -59,12 +67,18 @@ function PaperScreen({ slug }: { slug?: string }) {
       setProgress(saved);
       setSession(savedSession);
       setPaper(loaded);
+      if (directMode) {
+        const index = directMode === 'exam'
+          ? getResumeQuestionIndex(loaded.questions, savedSession.exam?.lastQuestionId, savedSession.exam?.answers ?? {})
+          : getResumeQuestionIndex(loaded.questions, saved.lastPracticeQuestionId, saved.answers);
+        openRunner(loaded, { index, mode: directMode });
+      }
       void recordRecentPaper(summarizePaper(loaded)).catch(() => showToast('无法保存最近打开记录', 'error'));
     }, (failure: unknown) => {
       if (active) setError(failure instanceof Error ? failure.message : '加载试卷失败，请重试');
     });
     return () => { active = false; };
-  }, [attempt, sessionKey, showToast, slug]);
+  }, [attempt, directMode, openRunner, sessionKey, showToast, slug]);
 
   const enriching = paper?.enriching;
   useEffect(() => {
@@ -113,36 +127,31 @@ function PaperScreen({ slug }: { slug?: string }) {
     return () => subscription.remove();
   }, [exitRunner]));
 
-  function persist(write: () => Promise<void>) {
+  const persist = useCallback((write: () => Promise<void>) => {
     if (!slug) return;
     const pending = (pendingWrites.get(slug) ?? Promise.resolve())
       .then(write)
       .catch(() => showToast('答题进度保存失败', 'error'));
     pendingWrites.set(slug, pending);
     void pending.then(() => { if (pendingWrites.get(slug) === pending) pendingWrites.delete(slug); });
-  }
+  }, [showToast, slug]);
 
-  function updateProgress(update: (previous: ExamProgress) => ExamProgress) {
+  const updateProgress = useCallback((update: (previous: ExamProgress) => ExamProgress) => {
     if (!slug || !latestProgress.current) return;
     const next = update(latestProgress.current);
+    if (next === latestProgress.current) return;
     latestProgress.current = next;
     setProgress(next);
     persist(() => saveExamProgress(slug, next));
-  }
+  }, [persist, slug]);
 
-  function updateSession(update: (previous: NativeSession) => NativeSession) {
+  const updateSession = useCallback((update: (previous: NativeSession) => NativeSession) => {
     const next = update(latestSession.current);
+    if (next === latestSession.current) return;
     latestSession.current = next;
     setSession(next);
     persist(() => AsyncStorage.setItem(sessionKey, JSON.stringify(next)));
-  }
-
-  function openRunner(entry: RunnerEntry) {
-    if (!paper || !slug) return;
-    setRunner(entry);
-    void saveLastStudiedPaper({ ...summarizePaper(paper), id: slug })
-      .catch(() => showToast('无法保存最近学习记录', 'error'));
-  }
+  }, [persist, sessionKey]);
 
   async function shareLink() {
     if (!paper || !slug || shareInFlight.current) return;
@@ -179,10 +188,14 @@ function PaperScreen({ slug }: { slug?: string }) {
     if (question.answerUnconfirmed) wrongIds.delete(question.id);
   });
   const reviewIndex = paper?.questions.findIndex((question) => wrongIds.has(question.id)) ?? -1;
+  const practiceIndex = paper && progress
+    ? getResumeQuestionIndex(paper.questions, progress.lastPracticeQuestionId, progress.answers)
+    : 0;
+  const activeExam = session.exam && !session.exam.result ? session.exam : undefined;
 
   return (
     <View style={styles.screen}>
-      {!runner && <WhiteGridBackground />}
+      {!runner && (!directMode || paper) && <WhiteGridBackground />}
       <SafeAreaView style={styles.fill} edges={['top', 'left', 'right']}>
         <View style={styles.toolbar}>
           <PressableScale accessibilityLabel="返回" style={styles.icon} onPress={() => {
@@ -192,30 +205,34 @@ function PaperScreen({ slug }: { slug?: string }) {
           }}>
             <ArrowLeft size={21} color={colors.ink} />
           </PressableScale>
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{paper?.title ?? ''}</Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{runner || (!paper && directMode) ? '作答' : '试卷详情'}</Text>
           <PressableScale accessibilityLabel="分享试卷链接" style={styles.icon} onPress={() => void shareLink()} disabled={!paper || sharing}>
             <Share2 size={20} color={!paper || sharing ? colors.textMuted : colors.ink} />
           </PressableScale>
         </View>
-        {!paper || !progress ? (
+        {!slug || error ? (
           <View style={styles.center}>
-            {!slug || error ? (
-              <>
-                <Text accessibilityRole="alert" style={styles.copy}>{error || '缺少试卷编号'}</Text>
-                {slug && <PressableScale style={styles.icon} onPress={() => {
-                  setError('');
-                  setAttempt((value) => value + 1);
-                }}><Text style={styles.retry}>重试</Text></PressableScale>}
-              </>
-            ) : <ActivityIndicator color={colors.blueAccent} accessibilityLabel="加载试卷" />}
+            <Text accessibilityRole="alert" style={styles.copy}>{error || '缺少试卷编号'}</Text>
+            {slug && <PressableScale style={styles.icon} onPress={() => {
+              setError('');
+              setAttempt((value) => value + 1);
+            }}><Text style={styles.retry}>重试</Text></PressableScale>}
+          </View>
+        ) : !paper || !progress ? (
+          <View accessible accessibilityLabel="加载试卷中" accessibilityState={{ busy: true }} style={styles.skeleton}>
+            <View style={styles.skeletonBadge} />
+            <View style={styles.skeletonTitle} />
+            <View style={styles.skeletonLine} />
+            {[0, 1, 2, 3].map((row) => <View key={row} style={styles.skeletonOption} />)}
           </View>
         ) : (
-          runner ? (
+          runner && paper.questions.length > 0 ? (
             <NativeExamRunner
               paper={paper}
               progress={progress}
               session={session}
               initialIndex={runner.index}
+              initialMode={runner.mode ?? 'practice'}
               reviewIds={runner.reviewIds}
               openOverview={Boolean(runner.overview)}
               onExit={exitRunner}
@@ -233,13 +250,15 @@ function PaperScreen({ slug }: { slug?: string }) {
                 question.type === 'single-choice' && !question.answerUnconfirmed ? sum + question.points : sum, 0)}
               wrongCount={paper.questions.filter((question) => wrongIds.has(question.id)).length}
               history={progress.history}
-              onStart={() => {
-                const firstUnanswered = paper.questions.findIndex((question) => !progress.answers[question.id]?.trim());
-                openRunner({ index: Math.max(0, firstUnanswered) });
-              }}
-              onReview={() => { if (reviewIndex >= 0) openRunner({ index: reviewIndex, reviewIds: [...wrongIds] }); }}
-              onOverview={() => openRunner({ index: 0, overview: true })}
-              onSection={(index) => openRunner({ index })}
+              resumeNumber={progress.lastPracticeQuestionId !== undefined || Object.values(progress.answers).some((answer) => answer.trim())
+                ? practiceIndex + 1 : undefined}
+              onStart={() => openRunner(paper, { index: practiceIndex })}
+              onResumeExam={activeExam && paper.questions.length ? () => openRunner(paper, {
+                index: getResumeQuestionIndex(paper.questions, activeExam.lastQuestionId, activeExam.answers), mode: 'exam',
+              }) : undefined}
+              onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: [...wrongIds] }); }}
+              onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
+              onSection={(index) => openRunner(paper, { index })}
             />
           )
         )}
@@ -255,10 +274,15 @@ function summarizePaper({ id, title, subject, grade, durationMinutes, totalPoint
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   fill: { flex: 1 },
-  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.canvas },
+  toolbar: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 4, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.canvas },
   title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '700' },
-  icon: { minWidth: 48, alignItems: 'center', justifyContent: 'center' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, padding: 18 },
+  icon: { minWidth: 46, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, padding: 16 },
+  skeleton: { flex: 1, padding: 16, gap: 10 },
+  skeletonBadge: { width: 72, height: 24, borderRadius: 6, backgroundColor: colors.blueSoft },
+  skeletonTitle: { width: '88%', height: 22, borderRadius: 6, backgroundColor: colors.blueSurface },
+  skeletonLine: { width: '62%', height: 14, marginBottom: 8, borderRadius: 5, backgroundColor: colors.surfaceSubtle },
+  skeletonOption: { height: 49, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSubtle },
   copy: { color: colors.textSecondary, textAlign: 'center' },
   retry: { color: colors.blueAccent, fontWeight: '700' },
 });

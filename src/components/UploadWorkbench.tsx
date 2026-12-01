@@ -3,13 +3,12 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { Camera, ClipboardPaste, FileUp, Images, type LucideIcon } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { AppState, Keyboard, type ScrollView, View } from 'react-native';
 
 import { fetchJobStatus, uploadPaperFile, uploadPaperText, type JobState } from '@/api/tpaper';
 import { PipelineProgressCard } from '@/components/PipelineProgressCard';
 import { useToast } from '@/components/motion/ToastHost';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -28,11 +27,19 @@ const documentTypes = [
 const pollInterval = 2500;
 const maxPolls = 720;
 
-export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) {
+type UploadFile = Parameters<typeof uploadPaperFile>[0];
+
+export function UploadWorkbench({ onPaperReady, scrollRef }: {
+  onPaperReady: () => void;
+  scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
+}) {
   const { showToast } = useToast();
   const [showText, setShowText] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [importStatus, setImportStatus] = useState<'selecting' | 'uploading' | 'submittingText'>();
+  const [pendingFile, setPendingFile] = useState<UploadFile>();
+  const [textSubmitFailed, setTextSubmitFailed] = useState(false);
   const { activeJob, setActiveJob, setGenerating, restoring, restoreFailed } = useActiveGeneration();
   const [job, setJob] = useState<JobState | null>(null);
   const [readyId, setReadyId] = useState<string>();
@@ -41,6 +48,25 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
   const [error, setError] = useState<string>();
   const visibleError = error ?? (restoreFailed ? '无法读取上次的生成任务' : '');
   const submitting = useRef(false);
+  const textForm = useRef<ComponentRef<typeof View>>(null);
+  const textFocused = useRef(false);
+
+  const revealTextForm = useCallback(() => {
+    requestAnimationFrame(() => {
+      if (!textFocused.current) return;
+      const scroll = scrollRef.current;
+      const content = scroll?.getInnerViewRef();
+      if (!scroll || !content) return;
+      textForm.current?.measureLayout(content, (_x, y) => {
+        if (textFocused.current) scroll.scrollTo({ y: Math.max(0, y - 12), animated: true });
+      });
+    });
+  }, [scrollRef]);
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidShow', revealTextForm);
+    return () => subscription.remove();
+  }, [revealTextForm]);
 
   useEffect(() => {
     if (!activeJob || paused || readyId) return;
@@ -111,6 +137,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
           }
 
           if (stopped) return;
+          setError('');
           setJob(latest);
           setReadyId(paperId);
           setGenerating(false);
@@ -139,7 +166,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
       if (!foreground) return;
       const expired = Date.now() - lastAdvanceAt >= pollInterval * maxPolls;
       if (attempts >= maxPolls || (expired && (latest || consecutiveFailures >= 3))) {
-        pause(consecutiveFailures > 0 ? '网络连接持续不稳定，请重新查询' : '查询进度已超时');
+        pause(consecutiveFailures > 0 ? '网络连接持续不稳定' : '查询进度已超时');
         return;
       }
       timer = setTimeout(poll, pollInterval);
@@ -161,13 +188,14 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
     };
   }, [activeJob, onPaperReady, paused, readyId, setActiveJob, setGenerating, showToast]);
 
-  async function submit(select: () => Promise<ActiveJob | null>) {
+  async function submit(status: typeof importStatus, select: () => Promise<ActiveJob | null>) {
     if (restoring || busy || activeJob || submitting.current) return;
     submitting.current = true;
     setBusy(true);
-    setGenerating(true);
+    setImportStatus(status);
+    setPendingFile(undefined);
+    setTextSubmitFailed(false);
     setError('');
-    let started = false;
     try {
       const next = await select();
       if (next) {
@@ -176,33 +204,41 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
         } catch {
           setError('无法保存任务，关闭应用后可能无法恢复');
         }
+        setPendingFile(undefined);
         setActiveJob(next);
-        started = true;
+        setGenerating(true);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '提交失败，请重试');
+      setTextSubmitFailed(status === 'submittingText');
     } finally {
       submitting.current = false;
       setBusy(false);
-      if (!started) setGenerating(false);
+      setImportStatus(undefined);
     }
   }
 
+  async function uploadFile(file: UploadFile) {
+    setPendingFile(file);
+    setImportStatus('uploading');
+    const receipt = await uploadPaperFile(file);
+    return { jobId: receipt.jobId, fileName: receipt.fileName || file.name };
+  }
+
   function chooseFile() {
-    void submit(async () => {
+    void submit('selecting', async () => {
       const result = await DocumentPicker.getDocumentAsync({
         type: documentTypes,
         copyToCacheDirectory: true,
       });
       if (result.canceled) return null;
       const { uri, name, mimeType } = result.assets[0];
-      const receipt = await uploadPaperFile({ uri, name, mimeType });
-      return { jobId: receipt.jobId, fileName: receipt.fileName || name };
+      return uploadFile({ uri, name, mimeType });
     });
   }
 
   function chooseImage(camera: boolean) {
-    void submit(async () => {
+    void submit('selecting', async () => {
       if (camera) {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) throw new Error('请在系统设置中允许相机权限');
@@ -213,8 +249,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
 
       const { uri, fileName, mimeType } = result.assets[0];
       const name = fileName || uri.split('/').pop() || '试卷.jpg';
-      const receipt = await uploadPaperFile({ uri, name, mimeType });
-      return { jobId: receipt.jobId, fileName: receipt.fileName || name };
+      return uploadFile({ uri, name, mimeType });
     });
   }
 
@@ -222,7 +257,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
     const text = draft.trim();
     if (!text) return;
     Keyboard.dismiss();
-    void submit(async () => {
+    void submit('submittingText', async () => {
       const receipt = await uploadPaperText(text);
       return { jobId: receipt.jobId, fileName: receipt.fileName || '文本试卷' };
     });
@@ -236,7 +271,6 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
     setPaused(false);
     setReconnecting(false);
     setError('');
-    setDraft('');
   }
 
   async function clearPausedJob() {
@@ -247,7 +281,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
       await saveActiveJob(null);
       reset();
     } catch {
-      showToast('无法清除上次的生成任务', 'error');
+      showToast('无法从本机移除任务', 'error');
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -255,64 +289,90 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
   }
 
   const disabled = restoring || busy;
+  const importMessage = importStatus === 'selecting' ? '正在选择文件…'
+    : importStatus === 'uploading' ? `正在上传 ${pendingFile?.name ?? ''}`
+      : importStatus === 'submittingText' ? '正在提交文本…' : '';
 
   return (
-    <View className="gap-2.5">
+    <View className="gap-2">
       {activeJob ? (
         <PipelineProgressCard
           job={job}
           paused={paused}
-          onStart={readyId ? () => router.push({ pathname: '/paper/[slug]', params: { slug: readyId } }) : undefined}
-          onReset={reset}
+          onStart={readyId ? () => {
+            router.push({ pathname: '/paper/[slug]', params: { slug: readyId, start: '1' } });
+            reset();
+          } : undefined}
         />
       ) : (
         <>
-          <Text accessibilityRole="header" className="text-xl font-bold">导入试卷</Text>
-          <View className="gap-2.5">
-            <View className="flex-row gap-2.5">
+          <Text accessibilityRole="header" className="text-[15px] leading-5 font-bold">导入试卷</Text>
+          <View className="gap-2">
+            <View className="flex-row gap-2">
               <ImportButton Icon={FileUp} title="导入文件" formats="PDF / Word / TXT"
                 disabled={disabled} onPress={chooseFile} />
-              <ImportButton Icon={ClipboardPaste} title="粘贴文本" formats="快速识别粘贴文本" expanded={showText}
+              <ImportButton Icon={ClipboardPaste} title="粘贴文本" expanded={showText}
                 disabled={disabled} onPress={() => {
                   if (showText) Keyboard.dismiss();
                   setShowText(!showText);
                 }} />
             </View>
-            <View className="flex-row gap-2.5">
-              <ImportButton Icon={Camera} title="拍照识题" formats="拍摄纸质试卷" disabled={disabled} onPress={() => chooseImage(true)} />
-              <ImportButton Icon={Images} title="相册选图" formats="导入试卷图片" disabled={disabled} onPress={() => chooseImage(false)} />
+            <View className="flex-row gap-2">
+              <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImage(true)} />
+              <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImage(false)} />
             </View>
-            {busy && <Text accessibilityLiveRegion="polite" className="text-center text-xs text-text-secondary">正在处理导入…</Text>}
+            {!!importMessage && (
+              <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
+            )}
+            {!!error && pendingFile && !busy && (
+              <View className="flex-row items-center gap-2">
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text className="text-sm font-semibold" numberOfLines={2}>{pendingFile.name}</Text>
+                  <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>
+                </View>
+                <Button variant="outline" size="sm" disabled={disabled}
+                  onPress={() => void submit('uploading', () => uploadFile(pendingFile))}>
+                  <Text>重试</Text>
+                </Button>
+              </View>
+            )}
           </View>
           {showText && (
-            <Card className="gap-2 px-3 py-3">
+            <Card ref={textForm} collapsable={false} className="gap-2 px-3 py-3">
               <Input
                 accessibilityLabel="试卷文本"
                 placeholder="在此粘贴试卷文本"
                 value={draft}
                 onChangeText={setDraft}
+                onFocus={() => {
+                  textFocused.current = true;
+                  if (Keyboard.isVisible()) revealTextForm();
+                }}
+                onBlur={() => { textFocused.current = false; }}
                 editable={!disabled}
                 multiline
                 textAlignVertical="top"
-                className="min-h-28 max-h-52 bg-surface-subtle text-[15px]"
+                className="min-h-28 max-h-40 bg-surface-subtle"
               />
-              <View className="flex-row items-center justify-between gap-2">
-                <Badge variant="secondary"><Text>{Array.from(draft).length} 字</Text></Badge>
+              {textSubmitFailed && <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>}
+              <View className="flex-row items-center gap-2">
                 <Button variant="ghost" size="sm" disabled={disabled || !draft} onPress={() => setDraft('')}>
                   <Text className="text-xs text-text-secondary">清空文本</Text>
                 </Button>
+                <Button className="flex-1" disabled={disabled || !draft.trim()} onPress={sendText}>
+                  <Text>{textSubmitFailed ? '重试' : '生成交互试卷'}</Text>
+                </Button>
               </View>
-              <Button disabled={disabled || !draft.trim()} onPress={sendText}>
-                <Text>生成交互试卷</Text>
-              </Button>
             </Card>
           )}
         </>
       )}
       {reconnecting && (
-        <Text accessibilityLiveRegion="polite" className="text-sm text-orange">网络波动，正在自动重连…</Text>
+        <Text accessibilityLiveRegion="polite" className="text-sm text-orange-text">网络波动，正在自动重连…</Text>
       )}
-      {!!visibleError && <Text accessibilityRole="alert" className="text-sm text-red">{visibleError}</Text>}
+      {!!visibleError && !(error && (pendingFile || (textSubmitFailed && showText))) && (
+        <Text accessibilityRole="alert" className="text-sm text-red-text">{visibleError}</Text>
+      )}
       {paused && (
         <View className="flex-row flex-wrap gap-2">
           <Button disabled={disabled} variant="secondary" onPress={() => {
@@ -323,7 +383,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
             <Text>重新查询</Text>
           </Button>
           <Button disabled={disabled} variant="destructive" onPress={clearPausedJob}>
-            <Text>取消任务</Text>
+            <Text>从本机移除</Text>
           </Button>
         </View>
       )}
@@ -334,7 +394,7 @@ export function UploadWorkbench({ onPaperReady }: { onPaperReady: () => void }) 
 function ImportButton({ Icon, title, formats, onPress, expanded, disabled }: {
   Icon: LucideIcon;
   title: string;
-  formats: string;
+  formats?: string;
   onPress: () => void;
   expanded?: boolean;
   disabled: boolean;
@@ -346,12 +406,14 @@ function ImportButton({ Icon, title, formats, onPress, expanded, disabled }: {
       disabled={disabled}
       aria-expanded={expanded}
       onPress={onPress}
-      className="h-[104px] min-w-0 flex-1 flex-col items-stretch justify-start gap-1 rounded-2xl px-3 pt-3">
-      <View className="mb-0.5 size-[34px] items-center justify-center rounded-lg bg-blue-soft">
+      className="min-h-16 min-w-0 flex-1 justify-start gap-2 rounded-2xl px-2.5 py-2.5">
+      <View className="size-8 shrink-0 items-center justify-center rounded-lg bg-blue-soft">
         <Icon color={colors.blueAccent} size={18} />
       </View>
-      <Text className="text-sm leading-5 font-bold text-ink" numberOfLines={1}>{title}</Text>
-      <Text className="text-xs leading-4 font-normal text-text-secondary" numberOfLines={1}>{formats}</Text>
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm leading-5 font-bold text-ink">{title}</Text>
+        {!!formats && <Text className="text-xs leading-4 font-normal text-text-secondary">{formats}</Text>}
+      </View>
     </Button>
   );
 }

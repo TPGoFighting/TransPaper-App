@@ -6,12 +6,32 @@ import { PressableScale } from '@/components/motion/PressableScale';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
 
-import { codeLanguage } from './math-html';
+import { codeLanguage, codePalette, highlightCode, splitVisualCode, syntaxColor } from './math-html';
 import { sanitizeVisualHtml, VISUAL_CSS } from './visual-html';
 
 export function VisualBlock({ html }: { html: string }) {
-  const { colors, isDark } = useTheme();
+  const parts = useMemo(() => splitVisualCode(html), [html]);
+  if (parts.some((part) => part.type === 'block')) {
+    return (
+      <View style={visualStyles.flow}>
+        {parts.map((part, index) => part.type === 'block'
+          ? <CodeCard key={index} code={part.body} lang={part.lang} showAction={false} />
+          : <VisualFragment key={index} html={part.body} />)}
+      </View>
+    );
+  }
+  return <VisualFragment html={html} />;
+}
+
+function VisualFragment({ html }: { html: string }) {
   const markup = useMemo(() => sanitizeVisualHtml(html), [html]);
+  // Standalone code often arrives wrapped in an otherwise empty figure container.
+  if (!markup.replace(/<\/?(?:div|span|p)\b[^<>]*>/gi, '').trim()) return null;
+  return <VisualSurface markup={markup} />;
+}
+
+function VisualSurface({ markup }: { markup: string }) {
+  const { colors, isDark } = useTheme();
   const cssVariables = {
     '--tp-visual-ink': colors.ink,
     '--tp-visual-secondary': colors.textSecondary,
@@ -113,12 +133,14 @@ report();
   );
 }
 
-export function CodeCard({ code, lang }: { code: string; lang?: string }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+export function CodeCard({ code, lang, showAction = true }: { code: string; lang?: string; showAction?: boolean }) {
+  const { colors, isDark } = useTheme();
+  const palette = useMemo(() => codePalette(isDark), [isDark]);
+  const styles = useMemo(() => createStyles(palette, colors.blueAccent), [palette, colors.blueAccent]);
   const isWeb = Platform.OS === 'web';
   const [feedback, setFeedback] = useState('');
-  const language = lang?.trim() || codeLanguage(code) || '代码';
+  const language = lang?.trim() || (showAction ? codeLanguage(code) : undefined);
+  const tokens = useMemo(() => highlightCode(code, language), [code, language]);
 
   async function copyOrShare() {
     try {
@@ -135,27 +157,43 @@ export function CodeCard({ code, lang }: { code: string; lang?: string }) {
 
   return (
     <View style={styles.card}>
-      <View style={styles.codeHeader}>
-        <Text style={styles.language}>{language}</Text>
-        <PressableScale onPress={() => void copyOrShare()} style={styles.codeAction}>
-          <Text style={styles.actionLabel}>{isWeb ? '复制' : '分享'}</Text>
-        </PressableScale>
-      </View>
-      <ScrollView horizontal nestedScrollEnabled style={styles.codeScroll}>
-        <Text selectable style={styles.code}>{code}</Text>
-      </ScrollView>
+      {(language || showAction) && (
+        <View style={styles.codeHeader}>
+          <Text numberOfLines={1} style={styles.language}>{language || '代码'}</Text>
+          {showAction && (
+            <PressableScale onPress={() => void copyOrShare()} style={styles.codeAction}>
+              <Text style={styles.actionLabel}>{isWeb ? '复制' : '分享'}</Text>
+            </PressableScale>
+          )}
+        </View>
+      )}
+      {isWeb ? (
+        <pre dir="ltr" style={{ fontFamily: 'monospace', color: palette.ink, fontSize: 12, lineHeight: '18px', padding: '10px 12px', margin: 0, maxWidth: '100%', overflowX: 'auto', whiteSpace: 'pre', tabSize: 4 }}>
+          <code style={{ font: 'inherit' }}>{tokens.map(({ text, kind }, index) => kind
+            ? <span key={index} style={{ color: syntaxColor(kind, isDark) }}>{text}</span> : text)}</code>
+        </pre>
+      ) : (
+        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator directionalLockEnabled style={styles.codeScroll}>
+          <Text selectable style={styles.code}>
+            {tokens.map(({ text, kind }, index) => kind
+              ? <Text key={index} style={{ color: syntaxColor(kind, isDark) }}>{text}</Text> : text)}
+          </Text>
+        </ScrollView>
+      )}
       {!!feedback && <Text accessibilityLiveRegion="polite" style={styles.feedback}>{feedback}</Text>}
     </View>
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
-  card: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.surfaceSubtle },
+const visualStyles = StyleSheet.create({ flow: { minWidth: 0, gap: 6 } });
+const codeTypography = { fontSize: 12, lineHeight: 18, paddingVertical: 10, paddingHorizontal: 12 } as const;
+const createStyles = (colors: ReturnType<typeof codePalette>, accent: ThemeColors['blueAccent']) => StyleSheet.create({
+  card: { minWidth: 0, maxWidth: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.surface },
   codeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
-  language: { flexShrink: 1, color: colors.textSecondary, backgroundColor: colors.border, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, fontSize: 12, fontWeight: '700' },
+  language: { flexShrink: 1, color: colors.secondary, paddingVertical: 4, fontSize: 11, lineHeight: 15, fontWeight: '600' },
   codeAction: { minHeight: 36, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { color: colors.blueAccent, fontSize: 12, fontWeight: '700' },
+  actionLabel: { color: accent, fontSize: 12, fontWeight: '700' },
   codeScroll: { flexGrow: 0 },
-  code: { color: colors.ink, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }), fontSize: 13, lineHeight: 20, padding: 10 },
-  feedback: { paddingHorizontal: 10, paddingBottom: 6, fontSize: 12, color: colors.textSecondary },
+  code: { ...codeTypography, flexShrink: 0, color: colors.ink, fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), writingDirection: 'ltr', includeFontPadding: false },
+  feedback: { paddingHorizontal: 10, paddingBottom: 6, fontSize: 12, color: colors.secondary },
 });

@@ -1,7 +1,9 @@
 import '../global.css';
 
 import { Stack, usePathname } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import * as SplashScreen from 'expo-splash-screen';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -14,6 +16,8 @@ import { AuthProvider } from '@/context/AuthProvider';
 import { useNativeApkUpgrade } from '@/hooks/useNativeApkUpgrade';
 import { OtaCheckContext, useOtaUpdate } from '@/hooks/useOtaUpdate';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
+
+if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function OtaWatcher({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -62,6 +66,10 @@ function OtaWatcher({ children }: { children: ReactNode }) {
 function Navigation() {
   const reduced = useReducedMotion();
   const { colors } = useTheme();
+  useEffect(() => {
+    if (Platform.OS !== 'web') void SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
   return (
     <Stack screenOptions={{ headerShown: false, animation: reduced ? 'fade' : 'default', contentStyle: { backgroundColor: colors.canvas } }}>
       <Stack.Screen name="(tabs)" />

@@ -1,8 +1,7 @@
 import { Package, Share2 } from 'lucide-react-native';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
-import { useToast } from '@/components/motion/ToastHost';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { CardDescription, CardTitle } from '@/components/ui/Card';
@@ -20,14 +19,32 @@ type Props = {
 };
 
 const emoji = /[0-9#*]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Emoji_Modifier}\u200D\uFE0F\u{E0020}-\u{E007F}]/gu;
+type Action = { kind: 'download' | 'share'; pending: boolean };
 
 export function ApkUpgradeModal({ visible, release, onDownload, onShare, onDismiss }: Props) {
   const { colors } = useTheme();
-  const { showToast } = useToast();
+  const [action, setAction] = useState<Action | null>(null);
+  const [dialog, setDialog] = useState({ visible, release });
+  if (dialog.visible !== visible || dialog.release.latestVersion !== release.latestVersion) {
+    setDialog({ visible, release });
+    setAction(null);
+  }
   const notes = useMemo(() => [...new Set(release.releaseNotes
     .map((note) => note.replace(emoji, '').trim().replace(/^[-*•]\s*/, ''))
     .filter(Boolean))], [release.releaseNotes]);
   const version = `v${release.latestVersion}`;
+
+  async function runAction(kind: Action['kind']) {
+    if (action?.pending) return;
+    const attempt = { kind, pending: true };
+    setAction(attempt);
+    try {
+      await (kind === 'download' ? onDownload() : onShare());
+      setAction((current) => current === attempt ? null : current);
+    } catch {
+      setAction((current) => current === attempt ? { kind, pending: false } : current);
+    }
+  }
 
   return (
     <UpdateDialog visible={visible} onDismiss={onDismiss}>
@@ -53,13 +70,19 @@ export function ApkUpgradeModal({ visible, release, onDownload, onShare, onDismi
         </View>
       )}
       <View className="gap-2">
-        <Button className="h-auto py-3" onPress={() => void onDownload().catch(() => showToast('无法打开下载链接', 'error'))}>
+        <Button className="h-auto py-3" disabled={action?.pending} onPress={() => void runAction('download')}>
           <Text className="text-center">下载安装包</Text>
         </Button>
-        <Button variant="outline" onPress={() => void onShare().catch(() => showToast('无法分享下载链接', 'error'))}>
+        {action?.kind === 'download' && !action.pending && (
+          <Text accessibilityLiveRegion="polite" className="text-sm text-red-text">无法打开下载链接，请重试。</Text>
+        )}
+        <Button variant="outline" disabled={action?.pending} onPress={() => void runAction('share')}>
           <Share2 size={17} color={colors.textSecondary} />
           <Text>分享下载链接</Text>
         </Button>
+        {action?.kind === 'share' && !action.pending && (
+          <Text accessibilityLiveRegion="polite" className="text-sm text-red-text">无法分享下载链接，请重试。</Text>
+        )}
         <Button variant="ghost" onPress={onDismiss}>
           <Text className="text-text-secondary">稍后再说</Text>
         </Button>

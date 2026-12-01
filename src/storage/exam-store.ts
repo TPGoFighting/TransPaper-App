@@ -10,6 +10,8 @@ export interface ActiveJob {
 
 export interface ExamProgress {
   answers: Record<number, string>;
+  lastPracticeQuestionId?: number;
+  pendingMultipleChoices?: Record<number, string>;
   drafts: Record<number, string>;
   starred: number[];
   wrongIds: number[];
@@ -57,11 +59,23 @@ export async function loadExamProgress(paperId: string): Promise<ExamProgress> {
   const stored = await readJson<Partial<ExamProgress>>(`@tpaper/progress/${paperId}`);
   return {
     answers: stored?.answers ?? {},
+    lastPracticeQuestionId: stored?.lastPracticeQuestionId,
+    pendingMultipleChoices: stored?.pendingMultipleChoices,
     drafts: stored?.drafts ?? {},
     starred: stored?.starred ?? [],
     wrongIds: stored?.wrongIds ?? [],
     history: stored?.history ?? [],
   };
+}
+
+export function getResumeQuestionIndex(
+  questions: readonly Pick<SamplePaper['questions'][number], 'id'>[],
+  lastQuestionId: number | undefined,
+  answers: ExamProgress['answers'],
+): number {
+  const savedIndex = questions.findIndex(({ id }) => id === lastQuestionId);
+  if (savedIndex >= 0) return savedIndex;
+  return Math.max(0, questions.findIndex(({ id }) => !answers[id]?.trim()));
 }
 
 export async function loadPaperProgressSummary(

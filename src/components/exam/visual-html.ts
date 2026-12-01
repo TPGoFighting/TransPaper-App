@@ -41,6 +41,7 @@ export const VISUAL_CSS = `
   .tp-visual--dark svg { color: #0F172A; filter: invert(1) hue-rotate(180deg); }
   .tp-visual svg { width: 100%; height: auto; display: block; }
   .tp-visual .figure-caption { margin-top: 5px; color: var(--tp-visual-secondary, #475569); text-align: center; font-size: 0.875em; }
+  .tp-visual code { font: 400 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tp-visual-subtle, #F8FAFC); border-radius: 4px; padding: 1px 3px; }
   .tp-visual .sql-tables-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
   .tp-visual .sql-table-box { min-width: 0; overflow-x: auto; border: 1px solid var(--tp-visual-border, #E2E8F0); border-radius: 8px; }
   .tp-visual .sql-table-title { padding: 7px 9px; font-weight: 700; }

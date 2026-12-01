@@ -1,6 +1,7 @@
+import { usePathname } from 'expo-router';
 import { CircleAlert, CircleCheck, Info } from 'lucide-react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,27 +11,40 @@ import { radii, spacing, type ThemeColors } from '@/theme/tokens';
 import { EASE_OUT } from './worklets';
 
 type ToastTone = 'info' | 'success' | 'error';
-type Toast = { message: string; tone: ToastTone };
-type ShowToast = (message: string, tone?: ToastTone) => void;
+type ToastOptions = { placement?: 'top' | 'bottom'; bottomOffset?: number };
+type Toast = { message: string; tone: ToastTone; options?: ToastOptions };
+type ShowToast = (message: string, tone?: ToastTone, options?: ToastOptions) => void;
 
-const ToastContext = createContext<{ showToast: ShowToast } | null>(null);
+const ToastContext = createContext<{ showToast: ShowToast; reportTabBarHeight: (height: number) => void } | null>(null);
 const entering = FadeInDown.duration(300).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
 const exiting = FadeOutDown.duration(240).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
 
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const tones = {
-    info: { Icon: Info, ink: colors.blueAccent, surface: colors.blueSoft, border: colors.blueBorder },
-    success: { Icon: CircleCheck, ink: colors.green, surface: colors.greenSoft, border: colors.greenBorder },
-    error: { Icon: CircleAlert, ink: colors.red, surface: colors.redSoft, border: colors.redBorder },
+    info: { Icon: Info, ink: colors.blueText, surface: colors.blueSoft, border: colors.blueBorder },
+    success: { Icon: CircleCheck, ink: colors.greenText, surface: colors.greenSoft, border: colors.greenBorder },
+    error: { Icon: CircleAlert, ink: colors.redText, surface: colors.redSoft, border: colors.redBorder },
   };
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [toast, setToast] = useState<Toast | null>(null);
-  const showToast = useCallback<ShowToast>((message, tone = 'info') => setToast({ message, tone }), []);
-  const context = useMemo(() => ({ showToast }), [showToast]);
+  const [tabBarHeight, reportTabBarHeight] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  const showToast = useCallback<ShowToast>((message, tone = 'info', options) => setToast({ message, tone, options }), []);
+  const context = useMemo(() => ({ showToast, reportTabBarHeight }), [showToast]);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -39,11 +53,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   const tone = toast ? tones[toast.tone] : null;
+  const onTab = pathname === '/' || pathname === '/library' || pathname === '/me';
+  const aboveContent = keyboardVisible || pathname === '/auth' || pathname === '/feedback' || pathname.startsWith('/paper/');
+  const placement = toast?.options?.placement ?? (aboveContent ? 'top' : 'bottom');
+  const bottomOffset = toast?.options?.bottomOffset ?? (onTab ? tabBarHeight : 0);
 
   return (
     <ToastContext.Provider value={context}>
       {children}
-      <View pointerEvents="none" style={[styles.host, { bottom: insets.bottom + 76 }]}>
+      <View pointerEvents="none" style={[styles.host, {
+        left: insets.left + spacing.lg,
+        right: insets.right + spacing.lg,
+      }, placement === 'top'
+        ? { top: insets.top + spacing.md }
+        : { bottom: insets.bottom + bottomOffset + spacing.md }]}>
         {toast && tone && (
           <Animated.View entering={reduced ? undefined : entering} exiting={reduced ? undefined : exiting} accessibilityLiveRegion="polite"
             style={[styles.toast, { backgroundColor: tone.surface, borderColor: tone.border }]}
@@ -66,8 +89,6 @@ export function useToast() {
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   host: {
     position: 'absolute',
-    left: spacing.lg,
-    right: spacing.lg,
     alignItems: 'center',
     zIndex: 100,
   },

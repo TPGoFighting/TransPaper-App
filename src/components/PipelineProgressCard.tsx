@@ -1,5 +1,5 @@
-import { ArrowRight, Check, FileCheck2, ScanLine } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, FileCheck2, ScanLine } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -31,14 +31,14 @@ const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
 };
 
 type PipelineProgressCardProps = {
-  job: Pick<JobState, 'status' | 'progressPercent' | 'liveActivity'> | null;
+  job: Pick<JobState, 'status' | 'progressPercent'> | null;
   paused?: boolean;
   onStart?: () => void;
-  onReset: () => void;
 };
 
-export function PipelineProgressCard({ job, paused = false, onStart, onReset }: PipelineProgressCardProps) {
+export function PipelineProgressCard({ job, paused = false, onStart }: PipelineProgressCardProps) {
   const { colors } = useTheme();
+  const [expanded, setExpanded] = useState(false);
   const status = job?.status ?? 'uploaded';
   const ready = status === 'ready';
   const failed = status === 'failed';
@@ -60,66 +60,72 @@ export function PipelineProgressCard({ job, paused = false, onStart, onReset }: 
     'worklet';
     return { width: `${progress.get()}%` };
   });
-  const title = ready ? '试卷已就绪' : failed ? '试卷生成失败' : paused ? '进度查询已暂停' : '正在生成试卷';
+  const stageLabel = stages[stage];
+  const title = ready ? '试卷已就绪' : failed ? '试卷生成失败' : paused ? '进度查询已暂停' : stageLabel;
   const StatusIcon = ready ? FileCheck2 : ScanLine;
+  const DetailsIcon = expanded ? ChevronUp : ChevronDown;
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
   return (
-    <Card className="gap-3">
+    <Card>
       <View className="flex-row items-center gap-2.5">
-        <View className="size-[34px] items-center justify-center rounded-lg bg-blue-soft">
+        <View className="size-8 items-center justify-center rounded-lg bg-blue-soft">
           <StatusIcon color={statusColor} size={19} />
         </View>
-        <Text accessibilityRole="header" className="min-w-0 flex-1 text-base leading-6 font-bold">{title}</Text>
-        <Badge variant={ready ? 'green' : failed ? 'red' : paused ? 'orange' : 'blue'} className="self-center">
-          <Text style={{ fontVariant: ['tabular-nums'] }}>{Math.round(percent)}%</Text>
-        </Badge>
+        <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-bold">{title}</Text>
+        {!ready && !failed && (
+          <Text className="text-xs font-semibold text-text-secondary tabular-nums">{Math.round(percent)}%</Text>
+        )}
       </View>
-      <View
-        className="relative h-1 overflow-hidden rounded-full bg-blue-surface"
-        accessibilityRole="progressbar"
-        accessibilityLabel="试卷生成进度"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}>
-        <Animated.View style={[{
-          position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: statusColor,
-        }, fill]} />
-      </View>
-      {!!job?.liveActivity && !ready && (
-        <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-text-secondary">{job.liveActivity}</Text>
-      )}
-      <View className="gap-0.5 rounded-xl bg-surface-subtle p-1.5">
-        {stages.map((label, index) => {
-          const done = ready || index < stage;
-          const current = !ready && !failed && index === stage;
-          return (
-            <View
-              key={label}
-              accessible
-              accessibilityLabel={`${label}，${done ? '已完成' : current ? (paused ? '已暂停' : '进行中') : '待开始'}`}
-              className={current
-                ? `min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-0.5 ${paused ? 'bg-orange-soft' : 'bg-blue-soft'}`
-                : 'min-h-8 flex-row items-center gap-2 px-2 py-0.5'}>
-              <View className={done ? 'size-5 items-center justify-center rounded-full bg-green-soft' : 'size-5 items-center justify-center rounded-full border border-border bg-surface'}>
-                {done ? <Check color={colors.green} size={12} /> : (
-                  <Text className="text-[11px] font-semibold text-text-secondary tabular-nums">{index + 1}</Text>
-                )}
-              </View>
-              <Text className={current ? 'min-w-0 flex-1 text-sm font-semibold' : 'min-w-0 flex-1 text-sm text-text-secondary'}>{label}</Text>
-              {current && <Badge variant={paused ? 'orange' : 'blue'} className="self-center"><Text>{paused ? '已暂停' : '进行中'}</Text></Badge>}
-            </View>
-          );
-        })}
-      </View>
-      {ready && onStart && (
-        <View className="flex-row flex-wrap gap-2">
-          <Button className="grow" onPress={onStart}>
-            <Text>开始答题</Text>
-            <ArrowRight color={colors.onPrimary} size={16} />
+      {!ready && !failed && (
+        <>
+          <View
+            className="relative h-1 overflow-hidden rounded-full bg-blue-surface"
+            accessibilityRole="progressbar"
+            accessibilityLabel="试卷生成进度"
+            accessibilityValue={{ min: 0, max: 100, now: Math.round(percent) }}>
+            <Animated.View style={[{
+              position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: statusColor,
+            }, fill]} />
+          </View>
+          {paused && <Text className="text-sm leading-5 text-text-secondary">{stageLabel}</Text>}
+          <Button variant="ghost" size="sm" className="self-start px-0"
+            aria-expanded={expanded} onPress={() => setExpanded(!expanded)}>
+            <Text>{expanded ? '收起生成步骤' : '查看生成步骤'}</Text>
+            <DetailsIcon color={colors.textSecondary} size={16} />
           </Button>
-          <Button variant="outline" onPress={onReset}><Text>再转一份</Text></Button>
-        </View>
+          {expanded && (
+            <View className="gap-0.5 rounded-xl bg-surface-subtle p-1.5">
+              {stages.map((label, index) => {
+                const done = index < stage;
+                const current = index === stage;
+                return (
+                  <View
+                    key={label}
+                    accessible
+                    accessibilityLabel={`${label}，${done ? '已完成' : current ? (paused ? '已暂停' : '进行中') : '待开始'}`}
+                    className={current
+                      ? `min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-0.5 ${paused ? 'bg-orange-soft' : 'bg-blue-soft'}`
+                      : 'min-h-8 flex-row items-center gap-2 px-2 py-0.5'}>
+                    <View className={done ? 'size-5 items-center justify-center rounded-full bg-green-soft' : 'size-5 items-center justify-center rounded-full border border-border bg-surface'}>
+                      {done ? <Check color={colors.green} size={12} /> : (
+                        <Text className="text-[11px] font-semibold text-text-secondary tabular-nums">{index + 1}</Text>
+                      )}
+                    </View>
+                    <Text className={current ? 'min-w-0 flex-1 text-sm font-semibold' : 'min-w-0 flex-1 text-sm text-text-secondary'}>{label}</Text>
+                    {current && <Badge variant={paused ? 'orange' : 'blue'} className="self-center"><Text>{paused ? '已暂停' : '进行中'}</Text></Badge>}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </>
+      )}
+      {ready && onStart && (
+        <Button onPress={onStart}>
+          <Text>开始答题</Text>
+          <ArrowRight color={colors.onPrimary} size={16} />
+        </Button>
       )}
     </Card>
   );

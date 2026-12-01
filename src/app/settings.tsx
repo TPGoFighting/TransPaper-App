@@ -37,8 +37,8 @@ function SettingSwitch({ label, value, onChange, disabled }: {
 }) {
   const { colors } = useTheme();
   return (
-    <View className="min-h-12 flex-row items-center gap-3">
-      <Text className="flex-1 text-sm font-semibold">{label}</Text>
+    <View className="min-h-11 flex-row items-center gap-2">
+      <Text className={disabled ? 'flex-1 text-sm font-semibold text-text-muted' : 'flex-1 text-sm font-semibold'}>{label}</Text>
       <Switch accessibilityLabel={label} disabled={disabled} value={value} onValueChange={onChange}
         trackColor={{ false: colors.border, true: colors.blueAccent }} />
     </View>
@@ -72,8 +72,12 @@ export default function SettingsScreen() {
         if (lastPermission.current !== next) {
           const stored = await loadNotificationPrefs();
           if (!active || savingRef.current) return;
-          await syncDailyStreakReminder(stored);
-          lastPermission.current = next;
+          try {
+            await syncDailyStreakReminder(stored);
+            lastPermission.current = next;
+          } catch {
+            if (active) showToast('无法同步每日提醒，请重试', 'error');
+          }
         }
       } catch {
         if (active) setPermission(undefined);
@@ -98,16 +102,16 @@ export default function SettingsScreen() {
     savingRef.current = true;
     setSaving(true);
     const next = { ...prefs, ...changes };
+    let status = permission;
     try {
-      if (changes.enabled) {
-        const status = await requestNotificationPermission();
+      if (changes.enabled && permission !== 'granted') {
+        status = await requestNotificationPermission();
         setPermission(status);
-        lastPermission.current = status;
-        if (status !== 'granted') showToast('请在系统设置中允许 TransPaper 发送通知');
       }
       await saveNotificationPrefs(next);
       setPrefs(next);
       await syncDailyStreakReminder(next);
+      lastPermission.current = status;
     } catch {
       showToast('无法更新通知设置，请重试', 'error');
     } finally {
@@ -143,10 +147,13 @@ export default function SettingsScreen() {
   }
 
   const disabled = !loaded || saving || permission === 'unavailable';
+  const notificationsActive = loaded && prefs.enabled && permission === 'granted';
+  const remindersDisabled = disabled || !notificationsActive;
+  const dailyReminderActive = notificationsActive && prefs.dailyReminderEnabled;
   const notificationSettings = (
     <AccountSection title="通知">
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-        <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2.5">
+        <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2">
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <Text className="text-sm text-text-secondary">系统通知权限</Text>
             <Badge className="self-center" variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
@@ -154,25 +161,28 @@ export default function SettingsScreen() {
             </Badge>
           </View>
           {permission === 'denied' && (
-            <Button variant="outline" size="sm" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
-              <Text>打开系统设置</Text>
-            </Button>
+            <>
+              <Text className="text-sm text-text-secondary">系统权限关闭，提醒已暂停</Text>
+              <Button variant="outline" className="min-h-10 py-1.5" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
+                <Text>打开系统设置</Text>
+              </Button>
+            </>
           )}
         </View>
       )}
       <View>
         <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
         <Separator />
-        <SettingSwitch label="每日续火花提醒" value={prefs.dailyReminderEnabled} disabled={disabled || !prefs.enabled}
+        <SettingSwitch label="每日续火花提醒" value={dailyReminderActive} disabled={remindersDisabled}
           onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
-        {prefs.dailyReminderEnabled && (
+        {dailyReminderActive && (
           <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-1.5 pb-3">
             {times.map(({ hour, minute }) => {
               const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
               const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
               return (
-                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="h-auto min-h-8 rounded-full py-1"
-                  disabled={disabled || !prefs.enabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="min-h-10 rounded-full py-1"
+                  disabled={remindersDisabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
                   onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
                   <Text className="tabular-nums">{label}</Text>
                 </Button>
@@ -181,10 +191,10 @@ export default function SettingsScreen() {
           </View>
         )}
         <Separator />
-        <SettingSwitch label="试卷生成完成提醒" value={prefs.paperReadyEnabled} disabled={disabled || !prefs.enabled}
+        <SettingSwitch label="试卷生成完成提醒" value={notificationsActive && prefs.paperReadyEnabled} disabled={remindersDisabled}
           onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
       </View>
-      <ActionButton label="发送测试通知" secondary disabled={disabled || !prefs.enabled || permission !== 'granted'}
+      <ActionButton label="发送测试通知" secondary disabled={remindersDisabled}
         onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))} />
     </AccountSection>
   );
@@ -210,13 +220,13 @@ export default function SettingsScreen() {
         </View>
         <View>
           <Separator />
-          <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" disabled={clearing} onPress={() => void clearCache()}>
+          <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" disabled={clearing} onPress={() => void clearCache()}>
             <Trash2 size={18} color={colors.textSecondary} />
             <Text className="flex-1 text-sm">{clearing ? '清理中…' : '清理离线缓存'}</Text>
             <ChevronRight size={16} color={colors.textMuted} />
           </Button>
           <Separator />
-          <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" disabled={!updates || checking} onPress={() => void checkUpdate()}>
+          <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" disabled={!updates || checking} onPress={() => void checkUpdate()}>
             <RefreshCw size={18} color={colors.blueAccent} />
             <Text className="flex-1 text-sm">{checking ? '检查中…' : '检查更新'}</Text>
             <Badge variant="outline" className="self-center"><Text>v{version}</Text></Badge>
@@ -224,7 +234,7 @@ export default function SettingsScreen() {
           {updates?.apkRelease && (
             <>
               <Separator />
-              <Button variant="ghost" className="h-auto justify-start px-0 py-2.5" onPress={updates.reopenApk}>
+              <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" onPress={updates.reopenApk}>
                 <Download size={18} color={colors.blueAccent} />
                 <Text className="flex-1 text-sm">下载 v{updates.apkRelease.latestVersion} 安装包</Text>
                 <ChevronRight size={16} color={colors.textMuted} />

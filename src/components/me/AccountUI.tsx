@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
-import { useMemo, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, View, type TextInputProps } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useMemo, type ComponentProps, type ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
 import { Button } from '@/components/ui/Button';
@@ -19,72 +19,92 @@ export function useAccountStyles() {
   return useMemo(() => createStyles(colors), [colors]);
 }
 
-export function AccountScreen({ title, children, action, tab = false }: {
-  title: string; children: ReactNode; action?: ReactNode; tab?: boolean;
+export function AccountScreen({ title, children, action, tab = false, keyboardAvoiding = false }: {
+  title: string; children: ReactNode; action?: ReactNode; tab?: boolean; keyboardAvoiding?: boolean;
 }) {
   const { colors } = useTheme();
-  const { bottom } = useSafeAreaInsets();
   return (
     <View className="flex-1 bg-canvas">
       <WhiteGridBackground />
       <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
-        <View className="min-h-14 w-full max-w-[640px] flex-row items-center gap-2 self-center px-5 py-2">
+        <View className="min-h-12 w-full max-w-[640px] flex-row items-center gap-2 self-center px-4 py-1">
           {!tab && (
             <Button variant="ghost" size="icon" className="-ml-2" accessibilityLabel="返回" onPress={() => {
               if (router.canGoBack()) router.back();
               else router.replace('/me');
             }}>
-              <ArrowLeft size={22} color={colors.ink} />
+              <ArrowLeft size={20} color={colors.ink} />
             </Button>
           )}
-          <Text accessibilityRole="header" className={cn('min-w-0 flex-1 font-extrabold', tab ? 'text-3xl' : 'text-2xl')}>{title}</Text>
+          <Text accessibilityRole="header" className="min-w-0 flex-1 text-[21px] leading-7 font-extrabold">{title}</Text>
           {action}
         </View>
-        {!tab && <View className="w-full max-w-[640px] self-center px-5"><Separator /></View>}
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentContainerClassName="w-full max-w-[640px] gap-3.5 self-center px-5 pt-3"
-          contentContainerStyle={{ paddingBottom: tab ? 96 + bottom : 24 }}>
+        {!tab && <View className="w-full max-w-[640px] self-center px-4"><Separator /></View>}
+        <AccountScrollView keyboardAvoiding={keyboardAvoiding}
+          contentContainerClassName="w-full max-w-[640px] gap-3.5 self-center px-4 pb-4 pt-2">
           {children}
-        </ScrollView>
+        </AccountScrollView>
       </SafeAreaView>
     </View>
   );
 }
 
-export function AccountSection({ title, children }: { title: string; children: ReactNode }) {
+export function AccountScrollView({ children, contentContainerClassName, keyboardAvoiding = true }: {
+  children: ReactNode; contentContainerClassName: string; keyboardAvoiding?: boolean;
+}) {
+  const scrollView = (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      contentContainerClassName={contentContainerClassName}>
+      {children}
+    </ScrollView>
+  );
+  if (!keyboardAvoiding) return scrollView;
   return (
-    <Card>
-      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
-      <CardContent className="gap-3">{children}</CardContent>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
+      {scrollView}
+    </KeyboardAvoidingView>
+  );
+}
+
+export function AccountSection({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return (
+    <Card className={className}>
+      <CardHeader><CardTitle className="font-bold">{title}</CardTitle></CardHeader>
+      <CardContent className="gap-2">{children}</CardContent>
     </Card>
   );
 }
 
-export function ActionButton({ label, onPress, disabled, secondary = false }: {
-  label: string; onPress: () => void; disabled?: boolean; secondary?: boolean;
+export function ActionButton({ label, onPress, disabled, secondary = false, className }: {
+  label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; className?: string;
 }) {
   return (
-    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className="h-auto min-h-11 py-2">
+    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className={cn(secondary ? 'min-h-10' : 'min-h-11', 'py-1.5', className)}>
       <Text className="text-center">{label}</Text>
     </Button>
   );
 }
 
-export function Field({ label, className, multiline, style, ...props }: TextInputProps & { label: string }) {
+export function Field({ label, errorMessage, className, multiline, style, ...props }:
+  Omit<ComponentProps<typeof Input>, 'error'> & { label: string; errorMessage?: string }) {
   const { isDark } = useTheme();
   return (
     <View className="gap-1.5">
-      <Text className="text-sm font-semibold">{label}</Text>
+      <Text className="text-[13px] leading-[18px] font-semibold">{label}</Text>
       <Input
         accessibilityLabel={label}
         keyboardAppearance={isDark ? 'dark' : 'light'}
         {...props}
+        error={!!errorMessage}
         multiline={multiline}
-        className={cn('bg-surface-subtle', multiline ? 'min-h-28' : 'h-auto min-h-11 py-2', className)}
+        className={cn('bg-surface-subtle', multiline ? 'min-h-24' : 'min-h-[42px]', className)}
         style={[multiline && { textAlignVertical: 'top' }, style]}
       />
+      {errorMessage ? <Text accessibilityRole="alert" className="text-sm text-red-text">{errorMessage}</Text> : null}
     </View>
   );
 }

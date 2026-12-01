@@ -10,7 +10,7 @@ type TextProps = ComponentPropsWithRef<typeof NativeText> & { asChild?: boolean 
 
 export function Text({ asChild, className, ...props }: TextProps) {
   const inheritedClassName = useContext(TextClassContext);
-  const classes = cn('text-base text-ink', inheritedClassName, className);
+  const classes = cn('text-sm text-ink', inheritedClassName, className);
 
   if (asChild) {
     return <Slot<typeof NativeText> {...props} className={classes} />;

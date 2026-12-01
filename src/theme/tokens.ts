@@ -1,4 +1,12 @@
 export const lightColors = {
+  placeholder: '#64748B',
+  inputBorder: '#59697E',
+  inputFill: '#F8FAFC',
+  blueText: '#1D4ED8',
+  redText: '#B91C1C',
+  orangeText: '#9A3412',
+  yellowText: '#854D0E',
+  greenText: '#047857',
   canvas: '#FFFFFF',
   surface: '#FFFFFF',
   primary: '#0F172A',
@@ -34,6 +42,14 @@ export const lightColors = {
 export type ThemeColors = typeof lightColors;
 
 export const darkColors: ThemeColors = {
+  placeholder: '#A8B6CA',
+  inputBorder: '#8A9BB2',
+  inputFill: '#1E293B',
+  blueText: '#93C5FD',
+  redText: '#FCA5A5',
+  orangeText: '#FDBA74',
+  yellowText: '#FDE047',
+  greenText: '#6EE7B7',
   canvas: '#0B1120',
   surface: '#131C31',
   surfaceSubtle: '#1E293B',

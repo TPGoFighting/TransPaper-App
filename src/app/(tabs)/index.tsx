@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowRight, ChevronRight } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useResolveClassNames } from 'uniwind';
 
@@ -37,7 +37,8 @@ function openPaper(id: string) {
 
 export default function WorkbenchScreen() {
   const { colors } = useTheme();
-  const sampleButton = useResolveClassNames('h-[94px] min-w-0 flex-1');
+  const sampleButton = useResolveClassNames('min-h-[58px] min-w-0 flex-1');
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [recent, setRecent] = useState<PaperSummary[]>([]);
   const [lastStudied, setLastStudied] = useState<PaperSummary | null>(null);
   const [samples, setSamples] = useState<Record<string, PaperSummary>>({});
@@ -73,19 +74,23 @@ export default function WorkbenchScreen() {
   const latest = lastStudied ?? recent.find(({ id }) => (progressMap[id]?.answered ?? 0) > 0);
   const total = latest ? latest.questionCount || samples[latest.id]?.questionCount || 0 : 0;
   const answered = latest ? Math.min(progressMap[latest.id]?.answered ?? 0, total) : 0;
+  const studyTitle = latest?.title.toLowerCase().replace(/\s+/g, '');
+  const studyDetails = latest
+    ? [...new Set([latest.subject?.trim(), getPaperSchool(samples[latest.id] ?? latest)])]
+      .filter((label) => label && label !== '通用' && !studyTitle?.includes(label.toLowerCase().replace(/\s+/g, '')))
+      .join(' · ')
+    : '';
   const generated = recent.filter(({ isSample }) => !isSample);
   const prioritizeStudy = !!latest && !generating && !restoring;
   const continueCard = latest && (
-    <Card className="gap-2.5 border-blue-border bg-blue-soft">
+    <Card className="gap-2 border-blue-border bg-blue-soft">
       <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <Text accessibilityRole="header" className="text-sm font-semibold text-blue-accent">继续学习</Text>
-        {total > 0 && <Text className="text-xs font-semibold text-blue-accent tabular-nums">已答 {answered}/{total} 题</Text>}
+        <Text accessibilityRole="header" className="text-sm font-bold text-blue-text">继续学习</Text>
+        {answered > 0 && <Text className="text-xs font-semibold text-blue-text tabular-nums">已答 {answered}/{total} 题</Text>}
       </View>
-      <Text className="text-lg leading-6 font-bold">{latest.title}</Text>
-      <Text className="text-xs leading-4 text-text-secondary">
-        {[latest.subject?.trim(), getPaperSchool(samples[latest.id] ?? latest)].filter(Boolean).join(' · ')}
-      </Text>
-      {total > 0 && (
+      <Text className="text-[15px] leading-5 font-bold" numberOfLines={2}>{latest.title}</Text>
+      {!!studyDetails && <Text className="text-xs leading-4 text-text-secondary">{studyDetails}</Text>}
+      {answered > 0 && (
         <View
           className="h-[3px] overflow-hidden rounded-full bg-blue-surface"
           accessibilityRole="progressbar"
@@ -96,7 +101,7 @@ export default function WorkbenchScreen() {
           <View className="h-full rounded-full bg-blue-accent" style={{ width: `${answered / total * 100}%` }} />
         </View>
       )}
-      <Button className="w-full" onPress={() => openPaper(latest.id)}>
+      <Button className="min-h-10 w-full py-1.5" onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: latest.id, start: '1' } })}>
         <Text>继续刷题</Text>
         <ArrowRight color={colors.onPrimary} size={16} />
       </Button>
@@ -104,47 +109,47 @@ export default function WorkbenchScreen() {
   );
 
   return (
-    <View className="flex-1">
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <WhiteGridBackground />
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
         <ScrollView
-          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: 19, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 24 }}
+          ref={scrollRef}
+          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: 14, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16 }}
           keyboardShouldPersistTaps="handled">
-          <View className="min-h-14 flex-row items-center justify-between gap-3">
-            <View className="shrink flex-row items-center gap-2.5">
-              <Image source={logo} style={{ width: 32, height: 32 }} contentFit="contain" />
-              <Text accessibilityRole="header" className="shrink text-[27px] font-extrabold tracking-tight">TransPaper</Text>
+          <View className="min-h-[38px] flex-row items-center justify-between gap-3">
+            <View className="shrink flex-row items-center gap-2">
+              <Image source={logo} style={{ width: 24, height: 24 }} contentFit="contain" />
+              <Text accessibilityRole="header" className="shrink text-[19px] leading-6 font-extrabold tracking-tight">TransPaper</Text>
             </View>
-            <WorkbenchHeroArt size={72} />
+            <WorkbenchHeroArt size={34} />
           </View>
 
           {prioritizeStudy && continueCard}
-          <UploadWorkbench key="upload" onPaperReady={refreshRecent} />
+          <UploadWorkbench key="upload" onPaperReady={refreshRecent} scrollRef={scrollRef} />
           {!prioritizeStudy && continueCard}
 
-          <View className="gap-2.5">
-            <Text accessibilityRole="header" className="text-xl font-bold">精选样例</Text>
+          <View className="gap-2">
+            <Text accessibilityRole="header" className="text-[15px] leading-5 font-bold">精选样例</Text>
             {sampleRows.map((row) => (
-              <View key={row[0].id} className="flex-row gap-2.5">
+              <View key={row[0].id} className="flex-row gap-2">
                 {row.map(({ id, title, subject }) => {
                   const paper = samples[id] ?? recent.find((item) => item.id === id);
                   return (
                     <PressableScale key={id} style={sampleButton} onPress={() => openPaper(id)}>
-                      <Card className="flex-1 justify-between gap-0 px-3 py-2.5">
+                      <Card className="grow justify-center px-2.5 py-1.5">
                         <View className="flex-row items-center gap-1.5">
-                          <SubjectEmblem subject={subject} size={34} />
+                          <SubjectEmblem subject={subject} size={30} />
                           <View className="min-w-0 flex-1">
-                            <Text className="text-sm leading-5 font-bold" numberOfLines={1}>{title}</Text>
-                            <Text className="text-xs leading-4 text-text-secondary" numberOfLines={1}>{getPaperSchool(paper ?? { id })}</Text>
+                            <Text className="text-[13px] leading-[18px] font-bold" numberOfLines={1}>{title}</Text>
+                            <Text className="text-[11px] leading-[14px] text-text-secondary" numberOfLines={1}>{getPaperSchool(paper ?? { id })}</Text>
+                            {!!paper && (paper.totalPoints > 0 || paper.questionCount > 0) && (
+                              <Text className="text-[11px] leading-[14px] text-text-secondary tabular-nums" numberOfLines={1}>
+                                {[paper.totalPoints > 0 && `${paper.totalPoints} 分`, paper.questionCount > 0 && `${paper.questionCount} 题`].filter(Boolean).join(' · ')}
+                              </Text>
+                            )}
                           </View>
                           <ChevronRight color={colors.textSecondary} size={14} />
                         </View>
-                        {!!paper && (paper.totalPoints > 0 || paper.questionCount > 0) && (
-                          <View className="flex-row items-center gap-2 border-t border-border pt-1.5">
-                            {paper.totalPoints > 0 && <Text className="text-xs text-text-secondary tabular-nums">{paper.totalPoints} 分</Text>}
-                            {paper.questionCount > 0 && <Text className="text-xs text-text-secondary tabular-nums">{paper.questionCount} 题</Text>}
-                          </View>
-                        )}
                       </Card>
                     </PressableScale>
                   );
@@ -154,15 +159,15 @@ export default function WorkbenchScreen() {
           </View>
 
           {generated.length > 0 && (
-            <View className="gap-2.5">
-              <Text accessibilityRole="header" className="text-xl font-bold">最近生成</Text>
+            <View className="gap-2">
+              <Text accessibilityRole="header" className="text-[15px] leading-5 font-bold">最近生成</Text>
               {generated.map((paper) => (
-                <PaperCard key={paper.id} paper={paper} progress={progressMap[paper.id]} onPress={() => openPaper(paper.id)} />
+                <PaperCard key={paper.id} paper={paper} progress={progressMap[paper.id]} showSource={false} onPress={() => openPaper(paper.id)} />
               ))}
             </View>
           )}
         </ScrollView>
       </SafeAreaView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }

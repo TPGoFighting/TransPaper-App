@@ -43,23 +43,22 @@ const skeletonPulse = {
   animationTimingFunction: 'ease-in-out',
 } as const;
 
-function LibrarySkeleton() {
+function LibrarySkeleton({ showSource }: { showSource: boolean }) {
   const reduced = useReducedMotion();
   return (
-    <Animated.View accessible accessibilityLabel="正在加载试卷" style={[{ gap: 10 }, !reduced && skeletonPulse]}>
+    <Animated.View accessible accessibilityLabel="正在加载试卷" style={[{ gap: 8 }, !reduced && skeletonPulse]}>
       {[0, 1, 2].map((row) => (
-        <Card key={row} className="gap-3 px-4">
-          <View className="flex-row justify-between gap-2">
-            <Skeleton className="h-6 w-24 rounded-full bg-blue-soft" />
-            <Skeleton className="h-6 w-16 rounded-full" />
+        <Card key={row} className="gap-1 p-3">
+          <View className="flex-row items-center gap-2">
+            <View className="min-h-5 flex-1 justify-center">
+              <Skeleton className={row === 1 ? 'h-4 w-4/5 rounded' : 'h-4 w-3/5 rounded'} />
+            </View>
+            {showSource && <Skeleton className="h-5 w-10 rounded-md" />}
+            <Skeleton className="h-3 w-4 rounded" />
           </View>
-          <Skeleton className="h-4 w-5/6 rounded" />
-          <Skeleton className="h-4 w-3/5 rounded" />
-          <View className="flex-row justify-between gap-2">
-            <Skeleton className="h-3 w-32 rounded" />
-            <Skeleton className="h-5 w-12 rounded-full bg-blue-soft" />
+          <View className="h-4 justify-center">
+            <Skeleton className="h-3 w-4/5 rounded" />
           </View>
-          <Skeleton className="h-1 rounded-full bg-blue-soft" />
         </Card>
       ))}
     </Animated.View>
@@ -198,7 +197,7 @@ export default function LibraryScreen() {
     return matches;
   }, [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source]);
 
-  const studyingCount = papers.filter(({ id, questionCount }) => {
+  const studyingCount = visiblePapers.filter(({ id, questionCount }) => {
     const answered = progressMap[id]?.answered ?? 0;
     return answered > 0 && (questionCount <= 0 || answered < questionCount);
   }).length;
@@ -215,19 +214,20 @@ export default function LibraryScreen() {
             <PaperCard
               paper={item}
               progress={progressMap[item.id]}
+              showSource={source === 'all'}
               onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: item.id } })}
             />
           )}
-          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, gap: 10, paddingHorizontal: 16, paddingBottom: 24 }}
+          contentContainerStyle={{ width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, gap: 8, paddingHorizontal: 16, paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={refresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
           ListHeaderComponent={(
-            <View className="gap-2.5 pt-3 pb-1">
+            <View className="gap-2 pt-2 pb-1">
               <View className="flex-row items-center justify-between gap-2">
-                <Text accessibilityRole="header" className="text-[28px] leading-9 font-extrabold tracking-tight">试卷库</Text>
+                <Text accessibilityRole="header" className="text-[21px] leading-7 font-extrabold tracking-tight">试卷库</Text>
                 {!initialLoading && (
                   <View className="flex-row items-center gap-1.5">
-                    <Badge variant="secondary" className="rounded-full"><Text>{papers.length} 份</Text></Badge>
+                    <Badge variant="secondary" className="rounded-full"><Text>{visiblePapers.length} 份</Text></Badge>
                     <Badge variant="blue" className="rounded-full"><Text>{studyingCount} 在练</Text></Badge>
                   </View>
                 )}
@@ -240,20 +240,20 @@ export default function LibraryScreen() {
                     value={query}
                     onChangeText={setQuery}
                     returnKeyType="search"
-                    className={query ? 'h-11 pr-11 pl-10 text-sm' : 'h-11 pl-10 text-sm'}
+                    className={query ? 'min-h-10 pr-11 pl-10' : 'min-h-10 pl-10'}
                   />
                   <View pointerEvents="none" className="absolute left-3">
                     <Search color={colors.textSecondary} size={17} />
                   </View>
                   {!!query && (
-                    <Button variant="ghost" size="icon" className="absolute top-0 right-0 h-11" accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
+                    <Button variant="ghost" size="icon" className="absolute top-0 right-0" accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
                       <X color={colors.textSecondary} size={16} />
                     </Button>
                   )}
                 </View>
                 <Button
                   variant={filterOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
-                  className="h-11 gap-1.5 px-3"
+                  className="min-h-10 gap-1.5 px-3 py-1"
                   accessibilityLabel={activeFilterCount ? `筛选，已启用 ${activeFilterCount} 项` : '筛选'}
                   aria-expanded={filterOpen}
                   onPress={() => {
@@ -264,7 +264,7 @@ export default function LibraryScreen() {
                   <Text className="text-sm" numberOfLines={1}>筛选</Text>
                   {activeFilterCount > 0 && (
                     <View className="min-w-[18px] items-center justify-center rounded-full bg-blue-surface px-1">
-                      <Text className="text-[11px] leading-[18px] text-blue-accent">{activeFilterCount}</Text>
+                      <Text className="text-[11px] leading-[18px] text-blue-text">{activeFilterCount}</Text>
                     </View>
                   )}
                 </Button>
@@ -277,24 +277,24 @@ export default function LibraryScreen() {
                     aria-selected={source === key}
                     size="xs"
                     variant={source === key ? 'secondary' : 'ghost'}
-                    className="flex-1 px-1"
+                    className="min-h-8 flex-1 px-1 py-0.5"
                     onPress={() => setSource(key)}>
-                    <Text numberOfLines={1}>{label}</Text>
+                    <Text className="text-[13px]" numberOfLines={1}>{label}</Text>
                   </Button>
                 ))}
               </View>
               {failed && visiblePapers.length > 0 && (
                 <View className="flex-row flex-wrap items-center justify-between gap-2">
-                  <Text accessibilityRole="alert" className="text-sm text-red">试卷加载失败</Text>
+                  <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
                   <Button variant="outline" size="sm" onPress={refresh}><Text>重新加载</Text></Button>
                 </View>
               )}
             </View>
           )}
-          ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
-            <Card className="items-center gap-3 px-4 py-6">
-              <EmptyLibraryArt size={148} />
-              <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red' : 'text-center font-semibold'}>
+          ListEmptyComponent={initialLoading ? <LibrarySkeleton showSource={source === 'all'} /> : (
+            <Card className="items-center p-3.5">
+              <EmptyLibraryArt size={112} />
+              <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
                 {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
               </Text>
               <Button size="sm" onPress={failed ? refresh : hasFilters ? resetFilters : () => router.navigate('/')}>
@@ -304,7 +304,7 @@ export default function LibraryScreen() {
           )}
         />
         <DragSheet visible={filterOpen} title="筛选试卷" height={368} onClose={closeFilters}>
-          <View className="flex-1 px-5">
+          <View className="flex-1 px-4">
             <ScrollView
               className="flex-1"
               keyboardShouldPersistTaps="handled"

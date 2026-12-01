@@ -11,6 +11,9 @@ import { authClient } from '@/lib/auth-client';
 
 const modes = [{ key: 'login', label: '登录' }, { key: 'register', label: '注册' }] as const;
 type Mode = typeof modes[number]['key'];
+type FieldErrors = Partial<Record<'name' | 'email' | 'password', string>>;
+const minPasswordLength = 8;
+const maxPasswordLength = 128;
 
 export default function AuthScreen() {
   const { showToast } = useToast();
@@ -21,6 +24,7 @@ export default function AuthScreen() {
   const [name, setName] = useState('');
   const [school, setSchool] = useState('');
   const [grade, setGrade] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,19 +35,20 @@ export default function AuthScreen() {
   async function authenticate(provider?: 'github' | 'google') {
     if (submitting.current) return;
     setNotice('');
+    setError('');
     if (!provider) {
-      const validation = registering && !name.trim() ? '请填写姓名。'
-        : !email.trim() ? '请填写邮箱。'
-          : !/^[^\s@]+@[^\s@]+$/.test(email.trim()) ? '请输入有效的邮箱地址。'
-            : !password ? '请填写密码。' : '';
-      if (validation) {
-        setError(validation);
-        return;
-      }
+      const validation: FieldErrors = {};
+      if (registering && !name.trim()) validation.name = '请填写姓名。';
+      if (!email.trim()) validation.email = '请填写邮箱。';
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) validation.email = '请输入有效的邮箱地址。';
+      if (!password) validation.password = '请填写密码。';
+      else if (registering && password.length < minPasswordLength) validation.password = `密码至少需要 ${minPasswordLength} 位。`;
+      else if (registering && password.length > maxPasswordLength) validation.password = `密码最多 ${maxPasswordLength} 位。`;
+      setFieldErrors(validation);
+      if (Object.keys(validation).length) return;
     }
     submitting.current = true;
     setBusy(true);
-    setError('');
     try {
       if (provider) {
         const result = await authClient.signIn.social({ provider, callbackURL: '/me' });
@@ -60,7 +65,21 @@ export default function AuthScreen() {
       const result = registering
         ? await authClient.signUp.email(signUpBody)
         : await authClient.signIn.email(credentials);
-      if (result.error) throw new Error(result.error.message || '登录失败');
+      if (result.error) {
+        switch (result.error.code) {
+          case 'INVALID_EMAIL':
+            setFieldErrors({ email: '请输入有效的邮箱地址。' });
+            return;
+          case 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL':
+            setFieldErrors({ email: '此邮箱已注册，请直接登录。' });
+            return;
+          case 'INVALID_EMAIL_OR_PASSWORD':
+            setFieldErrors({ password: '邮箱或密码有误，请核对后重试。' });
+            return;
+          default:
+            throw new Error(result.error.message || (registering ? '注册失败，请重试。' : '登录失败，请重试。'));
+        }
+      }
       const current = await authClient.getSession();
       if (!current.data) {
         if (registering) {
@@ -93,26 +112,32 @@ export default function AuthScreen() {
   }
 
   return (
-    <AccountScreen title="账号">
-      <Card className="rounded-3xl shadow-xs">
+    <AccountScreen title="账号" keyboardAvoiding>
+      <Card className="rounded-3xl p-3.5 shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
-          if (!busy) { setMode(next); setError(''); setNotice(''); }
+          if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
         }} />
-        {registering && <Field label="姓名" value={name} onChangeText={setName} autoComplete="name" editable={!busy} />}
-        <Field label="邮箱" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none"
+        {registering && <Field label="姓名" placeholder="例如，张同学" value={name} errorMessage={fieldErrors.name}
+          onChangeText={(value) => { setName(value); setFieldErrors((previous) => ({ ...previous, name: undefined })); }}
+          autoComplete="name" editable={!busy} />}
+        <Field label="邮箱" placeholder="name@example.com" value={email} errorMessage={fieldErrors.email}
+          onChangeText={(value) => { setEmail(value); setFieldErrors((previous) => ({ ...previous, email: undefined })); }}
+          keyboardType="email-address" autoCapitalize="none"
           autoComplete="email" autoCorrect={false} editable={!busy} />
-        <Field label="密码" value={password} onChangeText={setPassword} secureTextEntry
+        <Field key={mode} label="密码" placeholder={registering ? `至少 ${minPasswordLength} 位密码` : '请输入密码'}
+          value={password} errorMessage={fieldErrors.password} secureToggle autoCapitalize="none" autoCorrect={false}
+          onChangeText={(value) => { setPassword(value); setFieldErrors((previous) => ({ ...previous, password: undefined })); }}
           autoComplete={registering ? 'new-password' : 'current-password'} editable={!busy} />
         {registering && <>
-          <Field label="学校（选填）" value={school} onChangeText={setSchool} editable={!busy} />
-          <Field label="年级（选填）" value={grade} onChangeText={setGrade} editable={!busy} />
+          <Field label="学校（选填）" placeholder="输入学校名称" value={school} onChangeText={setSchool} editable={!busy} />
+          <Field label="年级（选填）" placeholder="例如，高二" value={grade} onChangeText={setGrade} editable={!busy} />
         </>}
-        {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-accent">{notice}</Text> : null}
-        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red">{error}</Text> : null}
+        {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
+        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
         <ActionButton label={busy ? '处理中…' : registering ? '创建账号' : '登录'} onPress={() => void authenticate()} disabled={busy} />
       </Card>
       {(providers.github || providers.google) && (
-        <AccountSection title="其他登录方式">
+        <AccountSection title="其他登录方式" className="p-3.5">
           {providers.github && <ActionButton label="使用 GitHub 继续" secondary disabled={busy} onPress={() => void authenticate('github')} />}
           {providers.google && <ActionButton label="使用 Google 继续" secondary disabled={busy} onPress={() => void authenticate('google')} />}
         </AccountSection>
