@@ -16,6 +16,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { BASE_URL, gradeSubjectiveAnswer, type Question, type QuestionOption, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
 import { AnswerSheetDrawer, type AnswerStatus } from '@/components/exam/AnswerSheetDrawer';
+import { isChoiceAnswer, isCorrectChoice, normalizeChoice, selectedChoices } from '@/components/exam/choice-answers';
 import { MathFormula, MathRichText } from '@/components/exam/MathContent';
 import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
 import { hasPaperTranslations } from '@/components/exam/paper-enricher';
@@ -24,21 +25,11 @@ import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT, project, rubberband } from '@/components/motion/worklets';
-import { getResumeQuestionIndex, languagePreferenceKey, type ExamProgress, type PaperLanguage } from '@/storage/exam-store';
+import { getResumeQuestionIndex, languagePreferenceKey, type ExamProgress, type ExamState, type NativeSession, type PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
 export type ExamMode = 'practice' | 'exam';
-
-export type NativeSession = {
-  practiceGrades?: Record<number, SubjectiveGrade>;
-  exam?: {
-    answers: ExamProgress['answers'];
-    startedAt: number;
-    lastQuestionId?: number;
-    result?: { score: number; total?: number; grades: Record<number, SubjectiveGrade> };
-  };
-};
 
 type Props = {
   paper: SamplePaper;
@@ -51,6 +42,17 @@ type Props = {
   onExit: () => void;
   updateProgress: (update: (previous: ExamProgress) => ExamProgress) => void;
   updateSession: (update: (previous: NativeSession) => NativeSession) => void;
+  updateExamState: (update: (previous: ExamState) => ExamState) => void;
+  commitExamState: (update: (previous: ExamState) => ExamState) => Promise<void>;
+};
+
+type ExamAttempt = NonNullable<NativeSession['exam']>;
+type PreparedSubmission = {
+  attempt: ExamAttempt;
+  submittedAt: number;
+  result: NonNullable<ExamAttempt['result']> & { total: number };
+  correct: Set<number>;
+  questions: SamplePaper['questions'];
 };
 
 const questionTypes = {
@@ -224,25 +226,6 @@ function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expecte
   );
 }
 
-function normalizeChoice(value: string) {
-  return value.trim().toUpperCase();
-}
-
-function isChoiceAnswer(question: Question) {
-  return question.type === 'single-choice' || question.type === 'multiple-choice';
-}
-
-function selectedChoices(question: Question, answer: string) {
-  return question.type === 'multiple-choice' ? answer.split(',').filter(Boolean) : [answer];
-}
-
-export function isCorrectChoice(question: Question, answer: string) {
-  if (question.answerUnconfirmed || !answer.trim()) return false;
-  const expected = [question.correctAnswer].flat().map(normalizeChoice);
-  const selected = selectedChoices(question, answer).map(normalizeChoice);
-  return selected.length === expected.length && expected.every((key) => selected.includes(key));
-}
-
 function requestGrade(question: Question, answer: string) {
   const blanks = question.blanks;
   const answers = blanks?.length ? blankValues(answer, blanks.length) : undefined;
@@ -265,6 +248,7 @@ function playSwipeHaptic() {
 
 export function NativeExamRunner({
   paper, progress, session, initialIndex, initialMode, reviewIds, openOverview, onExit, updateProgress, updateSession,
+  updateExamState, commitExamState,
 }: Props) {
   const { colors } = useTheme();
   const { showToast } = useToast();
@@ -287,6 +271,7 @@ export function NativeExamRunner({
   const [busy, setBusy] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const preparedSubmission = useRef<PreparedSubmission | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const scrollRef = useRef<ComponentRef<typeof RNGHScrollView>>(null);
   const [error, setError] = useState('');
@@ -384,6 +369,7 @@ export function NativeExamRunner({
   }, [isBilingual]);
 
   const revealFocusedInput = useCallback(() => {
+    if (Platform.OS === 'web') return;
     const input = TextInput.State.currentlyFocusedInput();
     const scroll = scrollRef.current;
     const keyboard = Keyboard.metrics();
@@ -565,42 +551,40 @@ export function NativeExamRunner({
   });
 
   function setAnswer(update: string | ((previous: string) => string)) {
+    if (operation.current) return;
     const resolve = (previous: ExamProgress['answers']) =>
       typeof update === 'string' ? update : update(previous[question.id] ?? '');
     if (examMode) {
-      updateSession((current) => current.exam ? ({
+      updateSession((current) => current.exam && !current.exam.result ? ({
         ...current, exam: { ...current.exam, answers: { ...current.exam.answers, [question.id]: resolve(current.exam.answers) } },
       }) : current);
     } else {
-      updateProgress((current) => {
-        const value = resolve(current.answers);
-        const wrong = new Set(current.wrongIds);
+      updateExamState(({ progress, session }) => {
+        const value = resolve(progress.answers);
+        const wrong = new Set(progress.wrongIds);
         if (question.answerUnconfirmed) {
           wrong.delete(question.id);
         } else if (isChoice && value) {
           if (isCorrectChoice(question, value)) wrong.delete(question.id);
           else wrong.add(question.id);
         }
-        const next = { ...current, answers: { ...current.answers, [question.id]: value }, wrongIds: [...wrong] };
+        const next = { ...progress, answers: { ...progress.answers, [question.id]: value }, wrongIds: [...wrong] };
         if (practiceMultiple) {
-          const pending = { ...current.pendingMultipleChoices };
+          const pending = { ...progress.pendingMultipleChoices };
           delete pending[question.id];
           next.pendingMultipleChoices = pending;
         }
-        return next;
+        if (!session.practiceGrades?.[question.id]) return { progress: next, session };
+        const practiceGrades = { ...session.practiceGrades };
+        delete practiceGrades[question.id];
+        return { progress: next, session: { ...session, practiceGrades } };
       });
-      if (grade) {
-        updateSession((current) => {
-          const practiceGrades = { ...current.practiceGrades };
-          delete practiceGrades[question.id];
-          return { ...current, practiceGrades };
-        });
-      }
     }
     setError('');
   }
 
   function selectOption(key: string) {
+    if (operation.current) return;
     const multiple = question.type === 'multiple-choice';
     if (multiple) {
       const toggle = (previous: string) => {
@@ -668,7 +652,9 @@ export function NativeExamRunner({
   }
 
   function closeSubmit() {
-    if (!operation.current) setSubmitOpen(false);
+    if (operation.current) return;
+    preparedSubmission.current = null;
+    setSubmitOpen(false);
   }
 
   async function gradeAnswer() {
@@ -680,14 +666,16 @@ export function NativeExamRunner({
     try {
       const graded = await requestGrade(question, answer);
       if (!mounted.current) return;
-      updateSession((current) => ({
-        ...current, practiceGrades: { ...current.practiceGrades, [question.id]: graded },
-      }));
-      updateProgress((current) => {
-        const wrong = new Set(current.wrongIds);
+      updateExamState((current) => {
+        if (current.progress.answers[question.id] !== answer) return current;
+        const { progress, session } = current;
+        const wrong = new Set(progress.wrongIds);
         if (graded.score >= question.points) wrong.delete(question.id);
         else wrong.add(question.id);
-        return { ...current, wrongIds: [...wrong] };
+        return {
+          progress: { ...progress, wrongIds: [...wrong] },
+          session: { ...session, practiceGrades: { ...session.practiceGrades, [question.id]: graded } },
+        };
       });
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '批改失败，请重试');
@@ -703,50 +691,63 @@ export function NativeExamRunner({
     setBusy(true);
     setSubmitError('');
     Keyboard.dismiss();
-    const submittedAt = Date.now();
     try {
-      const graded: Record<number, SubjectiveGrade> = {};
-      const correct = new Set<number>();
-      let score = 0;
-      let total = paper.totalPoints;
-      for (const item of questions) {
-        if (item.answerUnconfirmed) {
-          total -= item.points;
-          continue;
-        }
-        const response = exam.answers[item.id]?.trim();
-        if (!response) continue;
-        if (isChoiceAnswer(item)) {
-          if (isCorrectChoice(item, response)) {
-            score += item.points;
-            correct.add(item.id);
+      let prepared = preparedSubmission.current;
+      if (!prepared || prepared.attempt.startedAt !== exam.startedAt || prepared.attempt.answers !== exam.answers) {
+        const submittedAt = Date.now();
+        const grades: Record<number, SubjectiveGrade> = {};
+        const correct = new Set<number>();
+        let score = 0;
+        let total = paper.totalPoints;
+        for (const item of questions) {
+          if (item.answerUnconfirmed) {
+            total -= item.points;
+            continue;
           }
-        } else {
-          const itemGrade = await requestGrade(item, response);
-          if (!mounted.current) return;
-          graded[item.id] = itemGrade;
-          score += itemGrade.score;
-          if (itemGrade.score >= item.points) correct.add(item.id);
+          const response = exam.answers[item.id]?.trim();
+          if (!response) continue;
+          if (isChoiceAnswer(item)) {
+            if (isCorrectChoice(item, response)) {
+              score += item.points;
+              correct.add(item.id);
+            }
+          } else {
+            const itemGrade = await requestGrade(item, response);
+            if (!mounted.current) return;
+            grades[item.id] = itemGrade;
+            score += itemGrade.score;
+            if (itemGrade.score >= item.points) correct.add(item.id);
+          }
         }
+        prepared = { attempt: exam, submittedAt, result: { score: Math.round(score * 100) / 100, total, grades }, correct, questions };
+        preparedSubmission.current = prepared;
       }
-      score = Math.round(score * 100) / 100;
-      updateProgress((current) => {
-        const wrong = new Set(current.wrongIds);
-        questions.forEach((item) => {
+      const { result, correct, submittedAt, questions: scoredQuestions } = prepared;
+      await commitExamState((current) => {
+        const { progress, session } = current;
+        if (!session.exam || session.exam.startedAt !== exam.startedAt || session.exam.answers !== exam.answers || session.exam.result) {
+          throw new Error('作答已更新，请重新确认交卷');
+        }
+        const wrong = new Set(progress.wrongIds);
+        scoredQuestions.forEach((item) => {
           if (item.answerUnconfirmed || correct.has(item.id)) wrong.delete(item.id);
           else wrong.add(item.id);
         });
         return {
-          ...current,
-          wrongIds: [...wrong],
-          history: [{
-            score, total, durationSec: Math.floor((submittedAt - exam.startedAt) / 1000),
-            date: new Date(submittedAt).toISOString(),
-          }, ...current.history],
+          progress: {
+            ...progress,
+            wrongIds: [...wrong],
+            history: [{
+              score: result.score, total: result.total,
+              durationSec: Math.floor((submittedAt - exam.startedAt) / 1000),
+              date: new Date(submittedAt).toISOString(),
+            }, ...progress.history],
+          },
+          session: { ...session, exam: { ...session.exam, result } },
         };
       });
-      updateSession((current) => ({ ...current, exam: { ...exam, result: { score, total, grades: graded } } }));
-      setSubmitOpen(false);
+      preparedSubmission.current = null;
+      if (mounted.current) setSubmitOpen(false);
     } catch (failure) {
       if (mounted.current) setSubmitError(failure instanceof Error ? failure.message : '交卷失败，请重试');
     } finally {
@@ -799,6 +800,7 @@ export function NativeExamRunner({
           accessibilityLabel={starred ? '取消收藏此题' : '收藏此题'}
           accessibilityState={{ selected: starred }}
           onPress={toggleFavorite}
+          disabled={busy}
           style={[styles.icon, styles.starButton, starred && styles.starred]}>
           <Animated.View style={starStyle}>
             <Star size={20} color={starred ? colors.yellow : colors.textSecondary} fill={starred ? colors.yellow : 'none'} />

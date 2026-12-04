@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
-import type { PaperSummary, SamplePaper } from '@/api/tpaper';
+import type { PaperSummary, SamplePaper, SubjectiveGrade } from '@/api/tpaper';
 
 export interface ActiveJob {
   jobId: string;
@@ -18,9 +19,31 @@ export interface ExamProgress {
   history: { score: number; total: number; durationSec: number; date: string }[];
 }
 
+export type NativeSession = {
+  practiceGrades?: Record<number, SubjectiveGrade>;
+  exam?: {
+    answers: ExamProgress['answers'];
+    startedAt: number;
+    lastQuestionId?: number;
+    result?: { score: number; total?: number; grades: Record<number, SubjectiveGrade> };
+  };
+};
+
+export type ExamState = { progress: ExamProgress; session: NativeSession };
+
+export class ExamStorageLimitError extends Error {
+  constructor() {
+    super('本机答题记录已达存储上限，请缩短本卷的草稿或长答案');
+  }
+}
+
 const ACTIVE_JOB_KEY = '@tpaper/active-job';
 const RECENT_PAPERS_KEY = '@tpaper/recent-papers';
 const LAST_STUDIED_PAPER_KEY = '@tpaper/last-studied-paper';
+const EXAM_PROGRESS_PREFIX = '@tpaper/progress/';
+const LEGACY_SESSION_PREFIX = '@tpaper/native-session/';
+// Leave room in Android's SQLite CursorWindow for the key and row metadata.
+const ANDROID_EXAM_RECORD_LIMIT = 2 * 1024 * 1024 - 8 * 1024;
 const PAPER_CACHE_PREFIX = '@tpaper/paper-cache/';
 const PAPER_CACHE_INDEX = '@tpaper/paper-cache-index';
 const PAPER_CACHE_LIMIT = 10;
@@ -55,16 +78,19 @@ export function loadActiveJob(): Promise<ActiveJob | null> {
   return readJson<ActiveJob>(ACTIVE_JOB_KEY);
 }
 
-export async function loadExamProgress(paperId: string): Promise<ExamProgress> {
-  const stored = await readJson<Partial<ExamProgress>>(`@tpaper/progress/${paperId}`);
+export async function loadExamState(paperId: string): Promise<ExamState> {
+  const stored = await readJson<Partial<ExamProgress> & { session?: NativeSession }>(EXAM_PROGRESS_PREFIX + paperId);
   return {
-    answers: stored?.answers ?? {},
-    lastPracticeQuestionId: stored?.lastPracticeQuestionId,
-    pendingMultipleChoices: stored?.pendingMultipleChoices,
-    drafts: stored?.drafts ?? {},
-    starred: stored?.starred ?? [],
-    wrongIds: stored?.wrongIds ?? [],
-    history: stored?.history ?? [],
+    progress: {
+      answers: stored?.answers ?? {},
+      lastPracticeQuestionId: stored?.lastPracticeQuestionId,
+      pendingMultipleChoices: stored?.pendingMultipleChoices,
+      drafts: stored?.drafts ?? {},
+      starred: stored?.starred ?? [],
+      wrongIds: stored?.wrongIds ?? [],
+      history: stored?.history ?? [],
+    },
+    session: stored?.session ?? await readJson<NativeSession>(LEGACY_SESSION_PREFIX + paperId) ?? {},
   };
 }
 
@@ -83,19 +109,30 @@ export async function loadPaperProgressSummary(
 ): Promise<Record<string, { answered: number; wrong: number }>> {
   if (!paperIds.length) return {};
 
-  const prefix = '@tpaper/progress/';
-  const entries = await AsyncStorage.multiGet(paperIds.map((id) => prefix + id));
+  const entries = await AsyncStorage.multiGet(paperIds.map((id) => EXAM_PROGRESS_PREFIX + id));
   return Object.fromEntries(entries.map(([key, raw]) => {
     const progress = parseJson<Partial<ExamProgress>>(raw);
-    return [key.slice(prefix.length), {
+    return [key.slice(EXAM_PROGRESS_PREFIX.length), {
       answered: Object.values(progress?.answers ?? {}).filter((answer) => typeof answer === 'string' && answer.trim()).length,
       wrong: Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0,
     }];
   }));
 }
 
-export function saveExamProgress(paperId: string, state: ExamProgress): Promise<void> {
-  return AsyncStorage.setItem(`@tpaper/progress/${paperId}`, JSON.stringify(state));
+export async function saveExamState(paperId: string, { progress, session }: ExamState): Promise<void> {
+  const key = EXAM_PROGRESS_PREFIX + paperId;
+  const value = JSON.stringify({ ...progress, session });
+  if (Platform.OS === 'android' && (key.length + value.length) * 3 >= ANDROID_EXAM_RECORD_LIMIT) {
+    let bytes = 0;
+    for (const text of [key, value]) {
+      for (const character of text) {
+        const first = character.charCodeAt(0);
+        bytes += character.length === 2 ? 4 : first < 0x80 ? 1 : first < 0x800 ? 2 : 3;
+        if (bytes >= ANDROID_EXAM_RECORD_LIMIT) throw new ExamStorageLimitError();
+      }
+    }
+  }
+  await AsyncStorage.setItem(key, value);
 }
 
 export async function loadRecentPapers(): Promise<PaperSummary[]> {

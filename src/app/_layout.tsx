@@ -73,7 +73,7 @@ function Navigation() {
   return (
     <Stack screenOptions={{ headerShown: false, animation: reduced ? 'fade' : 'default', contentStyle: { backgroundColor: colors.canvas } }}>
       <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="paper/[slug]" options={{ animation: reduced ? 'fade' : 'slide_from_right' }} />
+      <Stack.Screen name="paper/[slug]" dangerouslySingular options={{ animation: reduced ? 'fade' : 'slide_from_right' }} />
     </Stack>
   );
 }

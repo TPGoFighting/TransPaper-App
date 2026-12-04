@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Share2 } from 'lucide-react-native';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
@@ -6,12 +5,13 @@ import { BackHandler, Keyboard, Platform, Share, StyleSheet, Text, View } from '
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BASE_URL, fetchPaperDetail, type PaperSummary, type SamplePaper } from '@/api/tpaper';
+import { getPracticeChoiceScore } from '@/components/exam/choice-answers';
 import { ExamPortal } from '@/components/exam/ExamPortal';
-import { isCorrectChoice, NativeExamRunner, type ExamMode, type NativeSession } from '@/components/exam/NativeExamRunner';
+import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRunner';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { WhiteGridBackground } from '@/components/WhiteGridBackground';
-import { getResumeQuestionIndex, loadExamProgress, recordRecentPaper, saveExamProgress, saveLastStudiedPaper, type ExamProgress } from '@/storage/exam-store';
+import { ExamStorageLimitError, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
@@ -32,15 +32,13 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
   const { showToast } = useToast();
   const [runner, setRunner] = useState<RunnerEntry>();
   const [paper, setPaper] = useState<SamplePaper>();
-  const [progress, setProgress] = useState<ExamProgress>();
-  const [session, setSession] = useState<NativeSession>({});
+  const [examState, setExamState] = useState<ExamState>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [sharing, setSharing] = useState(false);
   const shareInFlight = useRef(false);
-  const latestProgress = useRef<ExamProgress | undefined>(undefined);
-  const latestSession = useRef<NativeSession>({});
-  const sessionKey = `@tpaper/native-session/${slug}`;
+  const latestState = useRef<ExamState | undefined>(undefined);
+  const committingExam = useRef(false);
 
   const openRunner = useCallback((loaded: SamplePaper, entry: RunnerEntry) => {
     if (!slug || !loaded.questions.length) return;
@@ -54,23 +52,18 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
     let active = true;
     const restore = async () => {
       await pendingWrites.get(slug);
-      return Promise.all([loadExamProgress(slug), AsyncStorage.getItem(sessionKey)]);
+      return loadExamState(slug);
     };
-    void Promise.all([fetchPaperDetail(slug), restore()]).then(([{ paper: loaded }, [saved, rawSession]]) => {
+    void Promise.all([fetchPaperDetail(slug), restore()]).then(([{ paper: loaded }, saved]) => {
       if (!active) return;
-      let savedSession: NativeSession = {};
-      if (rawSession) {
-        try { savedSession = JSON.parse(rawSession) ?? {}; } catch { /* Restore an empty session. */ }
-      }
-      latestProgress.current = saved;
-      latestSession.current = savedSession;
-      setProgress(saved);
-      setSession(savedSession);
+      latestState.current = saved;
+      setExamState(saved);
       setPaper(loaded);
       if (directMode) {
+        const { progress, session } = saved;
         const index = directMode === 'exam'
-          ? getResumeQuestionIndex(loaded.questions, savedSession.exam?.lastQuestionId, savedSession.exam?.answers ?? {})
-          : getResumeQuestionIndex(loaded.questions, saved.lastPracticeQuestionId, saved.answers);
+          ? getResumeQuestionIndex(loaded.questions, session.exam?.lastQuestionId, session.exam?.answers ?? {})
+          : getResumeQuestionIndex(loaded.questions, progress.lastPracticeQuestionId, progress.answers);
         openRunner(loaded, { index, mode: directMode });
       }
       void recordRecentPaper(summarizePaper(loaded)).catch(() => showToast('无法保存最近打开记录', 'error'));
@@ -78,7 +71,7 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
       if (active) setError(failure instanceof Error ? failure.message : '加载试卷失败，请重试');
     });
     return () => { active = false; };
-  }, [attempt, directMode, openRunner, sessionKey, showToast, slug]);
+  }, [attempt, directMode, openRunner, showToast, slug]);
 
   const enriching = paper?.enriching;
   useEffect(() => {
@@ -113,6 +106,7 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
   }, [enriching, slug]);
 
   const exitRunner = useCallback(() => {
+    if (committingExam.current) return true;
     if (runner) {
       Keyboard.dismiss();
       setRunner(undefined);
@@ -127,31 +121,56 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
     return () => subscription.remove();
   }, [exitRunner]));
 
-  const persist = useCallback((write: () => Promise<void>) => {
-    if (!slug) return;
-    const pending = (pendingWrites.get(slug) ?? Promise.resolve())
-      .then(write)
-      .catch(() => showToast('答题进度保存失败', 'error'));
-    pendingWrites.set(slug, pending);
-    void pending.then(() => { if (pendingWrites.get(slug) === pending) pendingWrites.delete(slug); });
-  }, [showToast, slug]);
+  const queueSave = useCallback((paperId: string, state: ExamState) => {
+    const write = (pendingWrites.get(paperId) ?? Promise.resolve())
+      .then(() => saveExamState(paperId, state));
+    const pending = write.catch(() => undefined);
+    pendingWrites.set(paperId, pending);
+    void pending.then(() => { if (pendingWrites.get(paperId) === pending) pendingWrites.delete(paperId); });
+    return write;
+  }, []);
+
+  const updateExamState = useCallback((update: (previous: ExamState) => ExamState) => {
+    const current = latestState.current;
+    if (!slug || !current || committingExam.current) return;
+    const next = update(current);
+    if (next === current) return;
+    latestState.current = next;
+    setExamState(next);
+    void queueSave(slug, next).catch((failure: unknown) =>
+      showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
+  }, [queueSave, showToast, slug]);
 
   const updateProgress = useCallback((update: (previous: ExamProgress) => ExamProgress) => {
-    if (!slug || !latestProgress.current) return;
-    const next = update(latestProgress.current);
-    if (next === latestProgress.current) return;
-    latestProgress.current = next;
-    setProgress(next);
-    persist(() => saveExamProgress(slug, next));
-  }, [persist, slug]);
+    updateExamState((current) => {
+      const progress = update(current.progress);
+      return progress === current.progress ? current : { ...current, progress };
+    });
+  }, [updateExamState]);
 
   const updateSession = useCallback((update: (previous: NativeSession) => NativeSession) => {
-    const next = update(latestSession.current);
-    if (next === latestSession.current) return;
-    latestSession.current = next;
-    setSession(next);
-    persist(() => AsyncStorage.setItem(sessionKey, JSON.stringify(next)));
-  }, [persist, sessionKey]);
+    updateExamState((current) => {
+      const session = update(current.session);
+      return session === current.session ? current : { ...current, session };
+    });
+  }, [updateExamState]);
+
+  const commitExamState = useCallback(async (update: (previous: ExamState) => ExamState) => {
+    const current = latestState.current;
+    if (!slug || !current || committingExam.current) throw new Error('成绩暂时无法保存，请重试');
+    committingExam.current = true;
+    try {
+      const next = update(current);
+      await queueSave(slug, next).catch((failure: unknown) => {
+        if (failure instanceof ExamStorageLimitError) throw failure;
+        throw new Error('成绩保存失败，请重试');
+      });
+      latestState.current = next;
+      setExamState(next);
+    } finally {
+      committingExam.current = false;
+    }
+  }, [queueSave, slug]);
 
   async function shareLink() {
     if (!paper || !slug || shareInFlight.current) return;
@@ -183,6 +202,8 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
     }
   }
 
+  const progress = examState?.progress;
+  const session = examState?.session;
   const wrongIds = new Set(progress?.wrongIds);
   paper?.questions.forEach((question) => {
     if (question.answerUnconfirmed) wrongIds.delete(question.id);
@@ -191,7 +212,10 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
   const practiceIndex = paper && progress
     ? getResumeQuestionIndex(paper.questions, progress.lastPracticeQuestionId, progress.answers)
     : 0;
-  const activeExam = session.exam && !session.exam.result ? session.exam : undefined;
+  const exam = session?.exam;
+  const choice = useMemo(() => paper && progress
+    ? getPracticeChoiceScore(paper.questions, progress.answers)
+    : { score: 0, max: 0 }, [paper, progress]);
 
   return (
     <View style={styles.screen}>
@@ -218,7 +242,7 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
               setAttempt((value) => value + 1);
             }}><Text style={styles.retry}>重试</Text></PressableScale>}
           </View>
-        ) : !paper || !progress ? (
+        ) : !paper || !progress || !session ? (
           <View accessible accessibilityLabel="加载试卷中" accessibilityState={{ busy: true }} style={styles.skeleton}>
             <View style={styles.skeletonBadge} />
             <View style={styles.skeletonTitle} />
@@ -238,24 +262,24 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
               onExit={exitRunner}
               updateProgress={updateProgress}
               updateSession={updateSession}
+              updateExamState={updateExamState}
+              commitExamState={commitExamState}
             />
           ) : (
             <ExamPortal
               paper={paper}
               answered={paper.questions.filter((question) => progress.answers[question.id]?.trim()).length}
-              choiceScore={paper.questions.reduce((sum, question) =>
-                question.type === 'single-choice' && isCorrectChoice(question, progress.answers[question.id] ?? '')
-                  ? sum + question.points : sum, 0)}
-              choiceMax={paper.questions.reduce((sum, question) =>
-                question.type === 'single-choice' && !question.answerUnconfirmed ? sum + question.points : sum, 0)}
+              choiceScore={choice.score}
+              choiceMax={choice.max}
               wrongCount={paper.questions.filter((question) => wrongIds.has(question.id)).length}
               history={progress.history}
               resumeNumber={progress.lastPracticeQuestionId !== undefined || Object.values(progress.answers).some((answer) => answer.trim())
                 ? practiceIndex + 1 : undefined}
               onStart={() => openRunner(paper, { index: practiceIndex })}
-              onResumeExam={activeExam && paper.questions.length ? () => openRunner(paper, {
-                index: getResumeQuestionIndex(paper.questions, activeExam.lastQuestionId, activeExam.answers), mode: 'exam',
-              }) : undefined}
+              examLabel={exam?.result ? '查看模拟考结果' : exam ? '继续模拟考' : '开始模拟考'}
+              onExam={() => openRunner(paper, {
+                index: getResumeQuestionIndex(paper.questions, exam?.lastQuestionId, exam?.answers ?? {}), mode: 'exam',
+              })}
               onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: [...wrongIds] }); }}
               onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
               onSection={(index) => openRunner(paper, { index })}

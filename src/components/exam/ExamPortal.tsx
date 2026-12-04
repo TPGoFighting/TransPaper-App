@@ -21,7 +21,8 @@ type Props = {
   history: ExamProgress['history'];
   resumeNumber?: number;
   onStart: () => void;
-  onResumeExam?: () => void;
+  examLabel: string;
+  onExam: () => void;
   onReview: () => void;
   onOverview: () => void;
   onSection: (index: number) => void;
@@ -29,7 +30,7 @@ type Props = {
 
 export function ExamPortal({
   paper, answered, choiceScore, choiceMax, wrongCount, history, resumeNumber,
-  onStart, onResumeExam, onReview, onOverview, onSection,
+  onStart, examLabel, onExam, onReview, onOverview, onSection,
 }: Props) {
   const { colors } = useTheme();
   const { bottom } = useSafeAreaInsets();
@@ -49,7 +50,7 @@ export function ExamPortal({
   const stats = [
     { label: '总题', value: total },
     { label: '已答', value: answered },
-    { label: '得分率', accessibilityLabel: '单选得分率', value: choiceMax ? `${Math.round(choiceScore / choiceMax * 100)}%` : '—' },
+    { label: '选择题得分', accessibilityLabel: '选择题得分率', value: choiceMax ? `${Math.round(choiceScore / choiceMax * 100)}%` : '—' },
     { label: '错题', value: wrongCount },
   ];
 
@@ -100,10 +101,10 @@ export function ExamPortal({
             <Play size={16} color={colors.onPrimary} />
             <Text className="shrink text-sm font-semibold text-on-primary">{resumeNumber ? `继续刷题 · 第 ${resumeNumber} 题` : '开始刷题'}</Text>
           </PressableScale>
-          {onResumeExam && (
-            <PressableScale style={[button, secondary]} onPress={onResumeExam}>
+          {total > 0 && (
+            <PressableScale style={[button, secondary]} onPress={onExam}>
               <Clock size={16} color={colors.ink} />
-              <Text className="shrink text-sm font-semibold">继续模拟考</Text>
+              <Text className="shrink text-sm font-semibold">{examLabel}</Text>
             </PressableScale>
           )}
           <View className="flex-row gap-2">
