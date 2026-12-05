@@ -17,6 +17,7 @@ import { EASE_OUT } from '@/components/motion/worklets';
 import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
+import { loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const key = '@tpaper/local-checkin';
@@ -57,6 +58,7 @@ export function StreakSparkCard() {
   const [entries, setEntries] = useState<Checkin[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [studySummary, setStudySummary] = useState({ answered: 0, papers: 0, wrong: 0, weekExams: 0 });
   const work = useRef(Promise.resolve());
   const syncWork = useRef(Promise.resolve());
   const pressing = useRef(false);
@@ -198,13 +200,28 @@ export function StreakSparkCard() {
   const flameMotion = useAnimatedStyle(() => ({ transform: [{ scale: ignition.get() }] }));
   const selectedDay = week.find(({ date }) => date === selectedDate);
   const streakText = loaded ? `已连续 ${streak} 天${lit ? ' · 今日已点亮' : ''}` : '加载中';
+  const loadSummary = useCallback(() => {
+    void loadRecentPapers().then(async (recent) => {
+      const progress = await loadPaperProgressSummary(recent.map(({ id }) => id));
+      const values = Object.values(progress);
+      const now = new Date();
+      const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7).getTime();
+      setStudySummary({
+        answered: values.reduce((sum, item) => sum + item.answered, 0),
+        papers: recent.length,
+        wrong: values.reduce((sum, item) => sum + item.wrong, 0),
+        weekExams: values.filter(({ lastExamAt }) => lastExamAt && lastExamAt >= weekStart).length,
+      });
+    }).catch(() => {});
+  }, []);
   return (
     <>
       <DirectoryRow label="连续学习" detail={streakText} expanded={open} onPress={() => {
         setSelectedDate(undefined);
+        loadSummary();
         setOpen(true);
       }} />
-      <DragSheet visible={open} title="连续学习" height={332} onClose={close}>
+      <DragSheet visible={open} title="连续学习" height={378} onClose={close}>
         <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
           <View style={styles.flame} accessible={false}>
             <Animated.View style={flameMotion}>
@@ -242,6 +259,14 @@ export function StreakSparkCard() {
             <MetallicPillButton label={saving ? '打卡中…' : '点亮今日火花'}
               disabled={!loaded || saving} onPress={checkIn} />
           )}
+          <View className="items-center gap-0.5 pt-1">
+            <Text className="text-xs text-text-secondary tabular-nums">
+              已练 {studySummary.answered} 题 · {studySummary.papers} 份试卷 · {studySummary.wrong} 道错题
+            </Text>
+            {studySummary.weekExams > 0 && (
+              <Text className="text-xs text-text-secondary tabular-nums">本周完成 {studySummary.weekExams} 份考试</Text>
+            )}
+          </View>
         </ScrollView>
       </DragSheet>
     </>

@@ -335,7 +335,7 @@ function summarizePaper({ id, title, subject, grade, durationMinutes, totalPoint
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   fill: { flex: 1 },
-  toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 50, gap: 4, paddingHorizontal: 24 },
+  toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 56, gap: 4, paddingHorizontal: 24 },
   runnerToolbar: { paddingHorizontal: 20 },
   title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
   icon: {

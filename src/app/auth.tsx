@@ -13,6 +13,7 @@ import { authClient } from '@/lib/auth-client';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const authHero = require('@/assets/brand3d/b07-auth-sheets.jpg');
+const authHeroDark = require('@/assets/brand3d/b07-auth-sheets-dark.jpg');
 
 const modes = [{ key: 'login', label: '登录' }, { key: 'register', label: '注册' }] as const;
 type Mode = typeof modes[number]['key'];
@@ -119,11 +120,13 @@ export default function AuthScreen() {
 
   return (
     <AccountScreen title="账号" keyboardAvoiding>
-      <View style={[styles.heroFrame, { borderColor: colors.glassBorder }]}>
-        <Image source={authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
-        {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
+      <View style={[styles.heroFrame, {
+        borderColor: colors.glassBorder,
+        backgroundColor: isDark ? '#040710' : '#EAEDF6',
+      }]}>
+        <Image source={isDark ? authHeroDark : authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
       </View>
-      <Card className="rounded-3xl p-3.5 shadow-xs">
+      <Card className="rounded-3xl shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
           if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
         }} />
@@ -147,7 +150,7 @@ export default function AuthScreen() {
         <ActionButton label={busy ? '处理中…' : registering ? '创建账号' : '登录'} onPress={() => void authenticate()} disabled={busy} />
       </Card>
       {(providers.github || providers.google) && (
-        <AccountSection title="其他登录方式" className="p-3.5">
+        <AccountSection title="其他登录方式">
           {providers.github && <ActionButton label="使用 GitHub 继续" secondary disabled={busy} onPress={() => void authenticate('github')} />}
           {providers.google && <ActionButton label="使用 Google 继续" secondary disabled={busy} onPress={() => void authenticate('google')} />}
         </AccountSection>
@@ -159,8 +162,7 @@ export default function AuthScreen() {
 const styles = StyleSheet.create({
   heroFrame: {
     width: '100%', aspectRatio: 16 / 9, maxHeight: 164, borderRadius: 24,
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#EAEDF6',
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   heroImage: { width: '100%', height: '100%' },
-  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.16)' },
 });

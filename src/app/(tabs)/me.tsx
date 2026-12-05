@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
 import { ChevronRight, GraduationCap, Pencil } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
 
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardTitle } from '@/components/ui/Card';
 import { DirectoryRow } from '@/components/ui/DirectoryRow';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -22,14 +23,14 @@ import { useTheme } from '@/theme/ThemeProvider';
 const menu: { label: string; href: Href }[] = [
   { label: '浏览记录', href: '/history' },
   { label: '设置', href: '/settings' },
-  { label: '通知管理', href: { pathname: '/settings', params: { section: 'notifications' } } },
   { label: '帮助与反馈', href: '/feedback' },
 ];
 const portrait = require('@/assets/brand3d/b04-avatar.jpg');
+const portraitDark = require('@/assets/brand3d/b04-avatar-dark.jpg');
 const profileEntrance = FadeIn.duration(180);
 
 export default function MeScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const reducedMotion = useReducedMotion();
   const { session, pending, profile, updateProfile, signOut } = useAuth();
   const { showToast } = useToast();
@@ -80,15 +81,21 @@ export default function MeScreen() {
 
   const imageUrl = user?.image;
   const avatar = (
-    <Image source={imageUrl && failedAvatar !== imageUrl ? imageUrl : portrait}
-      style={styles.avatar} contentFit="cover" onError={imageUrl ? () => setFailedAvatar(imageUrl) : undefined} />
+    <Image source={imageUrl && failedAvatar !== imageUrl ? imageUrl : (isDark ? portraitDark : portrait)}
+      style={[styles.avatar, { borderColor: colors.glassBorder }]} contentFit="cover"
+      onError={imageUrl ? () => setFailedAvatar(imageUrl) : undefined} />
   );
 
   return (
     <AccountScreen title="我的" tab>
       {pending && !user ? (
-        <View className="min-h-[98px] justify-center rounded-[22px] bg-surface-subtle">
-          <ActivityIndicator accessibilityLabel="正在加载账号" color={colors.blueAccent} />
+        <View accessible accessibilityLabel="正在加载账号"
+          style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.glassBorder }]}>
+          <Skeleton className="size-[62px] rounded-full" />
+          <View className="flex-1 gap-2">
+            <Skeleton className="h-4 w-28 rounded" />
+            <Skeleton className="h-3 w-40 rounded" />
+          </View>
         </View>
       ) : user ? (
         <View style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}>
@@ -135,7 +142,7 @@ export default function MeScreen() {
           <SafeAreaView style={{ flex: 1 }}>
             <AccountScrollView contentContainerClassName="grow items-center justify-center p-4">
               {draft && (
-                <Card accessibilityViewIsModal className="w-full max-w-[420px] rounded-3xl p-3.5 shadow-sm">
+                <Card accessibilityViewIsModal className="w-full max-w-[420px] rounded-3xl p-4 shadow-sm">
                   <CardTitle className="font-bold">编辑个人资料</CardTitle>
                   <Field label="姓名" placeholder="例如，张同学" value={draft.name} errorMessage={nameError}
                     onChangeText={(name) => { setDraft({ ...draft, name }); setNameError(''); }} editable={!busy} autoComplete="name" />
@@ -145,8 +152,8 @@ export default function MeScreen() {
                     onChangeText={(grade) => setDraft({ ...draft, grade })} editable={!busy} />
                   {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
                   <View className="flex-row gap-2">
-                    <Button className="min-h-10 flex-1 py-1.5" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
-                    <Button className="min-h-10 flex-1 py-1.5" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
+                    <Button className="min-h-10 flex-1 rounded-full py-1.5" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
+                    <Button className="min-h-10 flex-1 rounded-full py-1.5" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
                   </View>
                 </Card>
               )}
@@ -160,8 +167,8 @@ export default function MeScreen() {
 
 const styles = StyleSheet.create({
   account: {
-    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 22,
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
   },
-  avatar: { width: 62, height: 62, borderRadius: 31 },
+  avatar: { width: 62, height: 62, borderRadius: 31, borderWidth: StyleSheet.hairlineWidth },
 });

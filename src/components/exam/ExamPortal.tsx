@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
@@ -42,6 +41,7 @@ type Props = {
 };
 
 const prism = require('@/assets/brand3d/b03-prism.jpg');
+const prismDark = require('@/assets/brand3d/b03-prism-dark.jpg');
 const difficultyLabels: Record<MockDifficulty, string> = { easy: '基础', standard: '标准', hard: '拔高' };
 const reveal = FadeIn.duration(240);
 const accordion = LinearTransition.springify().damping(18);
@@ -51,7 +51,7 @@ export function ExamPortal({
   onStart, examLabel, onExam, onReview, onOverview, onSection, onMock, onShare, sharing,
   scrollY, menuOpen, onMenuOpenChange,
 }: Props) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { bottom } = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const localScroll = useSharedValue(0);
@@ -60,10 +60,10 @@ export function ExamPortal({
   const [localOpen, setLocalOpen] = useState(false);
   const open = menuOpen ?? localOpen;
   const setOpen = onMenuOpenChange ?? setLocalOpen;
-  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [chaptersSheetOpen, setChaptersSheetOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [chaptersFirst, setChaptersFirst] = useState(false);
   const pendingAction = useRef<(() => void) | null>(null);
+  const chapterAction = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     entrance.set(reduced ? 1 : withTiming(1, { duration: 460, easing: EASE_OUT }));
@@ -83,7 +83,11 @@ export function ExamPortal({
   const finishMenu = useCallback(() => {
     const action = pendingAction.current;
     pendingAction.current = null;
-    setChaptersFirst(false);
+    action?.();
+  }, []);
+  const finishChapter = useCallback(() => {
+    const action = chapterAction.current;
+    chapterAction.current = null;
     action?.();
   }, []);
 
@@ -91,6 +95,12 @@ export function ExamPortal({
     if (pendingAction.current) return;
     pendingAction.current = action;
     closeMenu();
+  }
+
+  function selectChapter(action: () => void) {
+    if (chapterAction.current) return;
+    chapterAction.current = action;
+    setChaptersSheetOpen(false);
   }
 
   const sections = useMemo(() => {
@@ -112,32 +122,17 @@ export function ExamPortal({
   const stats = [
     { label: '总题', value: total },
     { label: '总分', value: paper.totalPoints },
-    { label: '时长', value: `${paper.durationMinutes}m` },
+    { label: '时长', value: `${paper.durationMinutes} 分` },
   ];
   const chapterLabel = `章节目录 · ${sections.size} 节`;
-  const ChaptersIcon = chaptersOpen ? ChevronUp : ChevronDown;
-  const HistoryIcon = historyOpen ? ChevronUp : ChevronDown;
-  const chapters = sections.size > 0 && (
-    <Animated.View layout={reduced ? undefined : accordion}>
-      <DirectoryRow label={chapterLabel} expanded={chaptersOpen} onPress={() => setChaptersOpen(!chaptersOpen)}
-        disclosure={<ChaptersIcon size={15} color={colors.textMuted} />} />
-      {chaptersOpen && (
-        <Animated.View entering={reduced ? undefined : reveal} style={styles.nested}>
-          {[...sections].map(([name, { index, count }]) => (
-            <DirectoryRow key={name} label={name} detail={`${count} 题`} onPress={() => select(() => onSection(index))} />
-          ))}
-        </Animated.View>
-      )}
-    </Animated.View>
-  );
 
   return (
     <View className="flex-1">
       <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: bottom + 24 }]}>
-        <View style={[styles.prism, { borderColor: colors.heroGlassBorder }]} accessible={false} aria-hidden>
+        <View style={[styles.prism, { borderColor: colors.glassBorder, backgroundColor: isDark ? '#0D1017' : '#EAEFF8' }]} accessible={false} aria-hidden>
           <Animated.View style={[styles.prismArt, prismMotion]}>
-            <Image source={prism} style={StyleSheet.absoluteFill} contentFit="cover" />
+            <Image source={isDark ? prismDark : prism} style={StyleSheet.absoluteFill} contentFit="cover" />
           </Animated.View>
         </View>
 
@@ -171,21 +166,25 @@ export function ExamPortal({
           </View>
         )}
 
-        <View>
+        <View className="gap-3">
           <Button className="min-h-12 rounded-full" disabled={!total} onPress={onStart}>
             <Text>{resumeNumber ? `继续刷题 · 第 ${resumeNumber} 题` : '开始刷题'}</Text>
           </Button>
-          {sections.size > 0 && <DirectoryRow label={chapterLabel} onPress={() => {
-            setChaptersOpen(true);
-            setChaptersFirst(true);
-            setOpen(true);
-          }} />}
+          {sections.size > 0 && <DirectoryRow label={chapterLabel} onPress={() => setChaptersSheetOpen(true)} />}
         </View>
       </Animated.ScrollView>
 
-      <DragSheet visible={open} title="试卷操作" height={510} allowExpand onClose={closeMenu} onDismiss={finishMenu}>
+      <DragSheet visible={chaptersSheetOpen} title={chapterLabel} height={380} allowExpand
+        onClose={() => setChaptersSheetOpen(false)} onDismiss={finishChapter}>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
-          {chaptersFirst && chapters}
+          {[...sections].map(([name, { index, count }]) => (
+            <DirectoryRow key={name} label={name} detail={`${count} 题`} onPress={() => selectChapter(() => onSection(index))} />
+          ))}
+        </ScrollView>
+      </DragSheet>
+
+      <DragSheet visible={open} title="试卷操作" height={480} allowExpand onClose={closeMenu} onDismiss={finishMenu}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
           {!!metadata && <Text className="py-3 text-xs text-text-secondary">{metadata}</Text>}
           {total > 0 && <DirectoryRow label={examLabel} onPress={() => select(onExam)} />}
           <DirectoryRow label="错题回顾" detail={wrongCount ? `${wrongCount} 题` : undefined}
@@ -193,11 +192,10 @@ export function ExamPortal({
           <DirectoryRow label="试题总览" disabled={!total} onPress={() => select(onOverview)} />
           {total > 0 && onMock && <DirectoryRow label="生成同款模拟卷" onPress={() => select(onMock)} />}
           {onShare && <DirectoryRow label={sharing ? '正在分享…' : '分享试卷链接'} disabled={sharing} onPress={onShare} />}
-          {!chaptersFirst && chapters}
           {history.length > 0 && (
             <Animated.View layout={reduced ? undefined : accordion}>
               <DirectoryRow label="历史得分" detail={`${history.length} 次`} expanded={historyOpen}
-                disclosure={<HistoryIcon size={15} color={colors.textMuted} />} onPress={() => setHistoryOpen(!historyOpen)} />
+                onPress={() => setHistoryOpen(!historyOpen)} />
               {historyOpen && (
                 <Animated.View entering={reduced ? undefined : reveal} style={styles.nested}>
                   {history.map(({ date, score, total: possible }, index) => (
@@ -217,7 +215,7 @@ export function ExamPortal({
 }
 
 const styles = StyleSheet.create({
-  content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 12, gap: 23 },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 12, gap: 20 },
   prism: { height: 132, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   prismArt: { position: 'absolute', left: 0, right: 0, top: 0, bottom: -16 },
   scroll: { flex: 1 },

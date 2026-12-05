@@ -1,6 +1,6 @@
 export const lightColors = {
   placeholder: '#636A77',
-  inputBorder: '#737986',
+  inputBorder: 'rgba(17, 19, 24, 0.16)',
   inputFill: '#FFFFFF',
   blueText: '#1D4ED8',
   redText: '#B91C1C',
@@ -59,7 +59,7 @@ export type ThemeColors = typeof lightColors;
 
 export const darkColors: ThemeColors = {
   placeholder: '#9AA2B1',
-  inputBorder: '#7C8392',
+  inputBorder: 'rgba(255, 255, 255, 0.15)',
   inputFill: '#171A22',
   blueText: '#82ABFF',
   redText: '#FCA5A5',
@@ -134,7 +134,7 @@ export const spacing = {
 } as const;
 
 export const typography = {
-  display: { fontSize: 31, lineHeight: 38, fontWeight: '400' as const, letterSpacing: -0.8 },
+  display: { fontSize: 31, lineHeight: 38, fontWeight: '600' as const, letterSpacing: -0.8 },
   screenTitle: { fontSize: 18, lineHeight: 24, fontWeight: '600' as const, letterSpacing: -0.35 },
   portalTitle: { fontSize: 23, lineHeight: 32, fontWeight: '600' as const, letterSpacing: -0.45 },
   cardTitle: { fontSize: 18, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.3 },

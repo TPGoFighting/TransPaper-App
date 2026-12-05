@@ -48,7 +48,7 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
         </View>
         <AccountScrollView keyboardAvoiding={keyboardAvoiding} bottomPadding={tab ? 120 + insets.bottom : 28}
           contentContainerClassName={cn(
-            'w-full max-w-[640px] gap-4 self-center px-6 pb-6 pt-3', tab && 'gap-6 pt-4',
+            'w-full max-w-[640px] gap-4 self-center px-6 pb-6 pt-3', tab && 'gap-5 pt-2',
           )}>
           {children}
         </AccountScrollView>
@@ -93,7 +93,7 @@ export function ActionButton({ label, onPress, disabled, secondary = false, clas
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; className?: string;
 }) {
   return (
-    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className={cn(secondary ? 'min-h-10' : 'min-h-11', 'py-1.5', className)}>
+    <Button disabled={disabled} onPress={onPress} variant={secondary ? 'secondary' : 'default'} className={cn('rounded-full', secondary ? 'min-h-10' : 'min-h-11', 'py-1.5', className)}>
       <Text className="text-center">{label}</Text>
     </Button>
   );

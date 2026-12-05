@@ -60,15 +60,16 @@ export function PipelineProgressCard({ job, isMock = false, paused = false, onSt
   return (
     <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
       {!ready && !failed && (
-        <View style={[styles.bannerFrame, { borderColor: colors.glassBorder }]}>
+        <View style={[styles.bannerFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#EDF1F9' }]}>
           <Image source={pipelineScan} style={styles.fillImage} contentFit="cover" accessible={false} />
           {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
         </View>
       )}
       <View className="flex-row items-center gap-2.5">
         {ready ? (
-          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder }]}>
+          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#F6F7FC' }]}>
             <Image source={resultMedallion} style={styles.fillImage} contentFit="cover" accessible={false} />
+            {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
           </View>
         ) : (
           <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
@@ -129,12 +130,12 @@ export function PipelineProgressCard({ job, isMock = false, paused = false, onSt
 const styles = StyleSheet.create({
   bannerFrame: {
     width: '100%', height: 112, borderRadius: 18,
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#EDF1F9',
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   medallionFrame: {
     width: 40, height: 40, borderRadius: 20,
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#F6F7FC',
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   fillImage: { width: '100%', height: '100%' },
-  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.16)' },
+  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
 });

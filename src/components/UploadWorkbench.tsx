@@ -635,8 +635,9 @@ function WorkshopOrb({ active }: { active: boolean }) {
   return (
     <View accessible={false} aria-hidden style={styles.orbPosition}>
       <Animated.View style={[styles.halo, { backgroundColor: colors.blueSurface }, haloMotion]} />
-      <Animated.View style={[isDark && styles.darkFrame, orbMotion]}>
+      <Animated.View style={[styles.orbFrame, orbMotion]}>
         <Image source={orb} contentFit="cover" style={styles.orb} />
+        {isDark && <View pointerEvents="none" style={styles.orbDarkScrim} />}
       </Animated.View>
     </View>
   );
@@ -649,8 +650,9 @@ const styles = StyleSheet.create({
   controls: { gap: 10 },
   config: { gap: 8, paddingVertical: 10 },
   orbPosition: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', width: 94, height: 94 },
-  orb: { width: 84, height: 84, borderRadius: 999 },
-  darkFrame: { borderRadius: 999, overflow: 'hidden' },
+  orbFrame: { width: 84, height: 84, borderRadius: 42, overflow: 'hidden' },
+  orb: { width: 124, height: 124, marginLeft: -20, marginTop: -20 },
+  orbDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 14, 24, 0.22)' },
   halo: { position: 'absolute', width: 90, height: 90, borderRadius: 999 },
 });
 

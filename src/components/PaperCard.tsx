@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
@@ -12,13 +12,14 @@ type PaperCardProps = {
   onPress: (id: string) => void;
   progress?: { answered: number; wrong: number };
   showSource?: boolean;
+  footer?: ReactNode;
 };
 
 export function getPaperSchool(paper: Partial<Pick<PaperSummary, 'id' | 'school'>>) {
   return paper.school?.trim() || (paper.id?.startsWith('njupt-') ? '南京邮电大学' : '通用');
 }
 
-export const PaperCard = memo(function PaperCard({ paper, onPress, progress, showSource = true }: PaperCardProps) {
+export const PaperCard = memo(function PaperCard({ paper, onPress, progress, showSource = true, footer }: PaperCardProps) {
   const { colors } = useTheme();
   const total = Math.max(0, paper.questionCount ?? 0);
   const answered = Math.min(Math.max(progress?.answered ?? 0, 0), total);
@@ -41,6 +42,7 @@ export const PaperCard = memo(function PaperCard({ paper, onPress, progress, sho
           {wrong > 0 && <Text className="text-xs text-red-text tabular-nums">错 {wrong}</Text>}
         </View>
       )}
+      {footer}
     </PressableScale>
   );
 });

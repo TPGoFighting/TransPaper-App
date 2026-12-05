@@ -18,7 +18,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
 
 export default function HistoryScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { showToast } = useToast();
   const [papers, setPapers] = useState<PaperSummary[] | null>(null);
   const [progress, setProgress] = useState<Awaited<ReturnType<typeof loadPaperProgressSummary>>>({});
@@ -66,7 +66,7 @@ export default function HistoryScreen() {
 
   return (
     <AccountScreen title="浏览记录" action={hasPapers && !loading && !failed
-      ? <Button variant="secondary" size="sm" className="h-auto min-h-9 shrink py-1.5" onPress={confirmClear}><Text>清空记录</Text></Button> : undefined}>
+      ? <Button variant="secondary" size="sm" className="h-auto min-h-9 shrink rounded-full py-1.5" onPress={confirmClear}><Text>清空记录</Text></Button> : undefined}>
       {loading && papers === null && (
         <View accessible accessibilityLabel="正在加载浏览记录" accessibilityState={{ busy: true }} className="gap-2">
           {[0, 1, 2].map((index) => (
@@ -85,9 +85,13 @@ export default function HistoryScreen() {
         </Card>
       )}
       {!failed && papers?.length === 0 && (
-        <Card className="items-center rounded-3xl p-3.5">
-          <View style={[styles.emptyArtFrame, { borderColor: colors.glassBorder }]}>
+        <Card className="items-center rounded-3xl p-4">
+          <View style={[styles.emptyArtFrame, {
+            borderColor: colors.glassBorder,
+            backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
+          }]}>
             <Image source={emptyStylus} style={styles.emptyArtImage} contentFit="cover" accessible={false} />
+            {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
           </View>
           <View className="gap-1">
             <CardTitle className="text-center">暂无浏览记录</CardTitle>
@@ -97,20 +101,18 @@ export default function HistoryScreen() {
         </Card>
       )}
       {hasPapers && (
-        <View className="gap-2">
+        <View>
           {papers?.map((paper) => {
             const viewedAt = paper.viewedAt ? new Date(paper.viewedAt) : undefined;
-            return (
-              <View key={paper.id} className="gap-1.5">
-                <PaperCard paper={paper} progress={progress[paper.id]}
-                  onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
-                {viewedAt && Number.isFinite(viewedAt.getTime()) && (
-                  <View className="flex-row items-center gap-1.5 px-2">
-                    <Clock size={13} color={colors.textSecondary} />
-                    <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
-                  </View>
-                )}
+            const footer = viewedAt && Number.isFinite(viewedAt.getTime()) ? (
+              <View className="flex-row items-center gap-1.5">
+                <Clock size={12.5} color={colors.textSecondary} />
+                <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
               </View>
+            ) : undefined;
+            return (
+              <PaperCard key={paper.id} paper={paper} progress={progress[paper.id]} footer={footer}
+                onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
             );
           })}
         </View>
@@ -125,4 +127,5 @@ const styles = StyleSheet.create({
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   emptyArtImage: { width: '100%', height: '100%' },
+  emptyDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
 });

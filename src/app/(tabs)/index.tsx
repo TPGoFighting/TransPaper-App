@@ -1,7 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { ChevronRight, Ellipsis } from 'lucide-react-native';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -20,9 +19,7 @@ import { DragSheet } from '@/components/motion/DragSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Button } from '@/components/ui/Button';
-import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
-import { useAuth } from '@/context/AuthProvider';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
@@ -37,27 +34,26 @@ const boy = require('@/assets/brand3d/b01-boy-writing.jpg');
 const boyDark = require('@/assets/brand3d/b05-boy-dark.jpg');
 const orb = require('@/assets/brand3d/b02-orb.jpg');
 const prism = require('@/assets/brand3d/b03-prism.jpg');
-const portrait = require('@/assets/brand3d/b04-avatar.jpg');
+const prismDark = require('@/assets/brand3d/b03-prism-dark.jpg');
 
-const openLibrary = () => router.navigate('/library');
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 const startPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id, start: '1' } });
 
-function SectionHeader({ title }: { title: string }) {
-  const { colors } = useTheme();
-  return (
-    <View className="flex-row items-center justify-between gap-2">
-      <Text accessibilityRole="header" className="shrink text-lg font-semibold">{title}</Text>
-      <Button variant="ghost" size="sm" onPress={openLibrary}>
-        <Text className="text-xs text-text-secondary">查看全部</Text><ChevronRight size={14} color={colors.textMuted} />
-      </Button>
-    </View>
-  );
+function splitHeroTitle(raw: string): [string, string?] {
+  const trimmed = raw.trim();
+  const book = /^(《[^》]{1,14}》)\s*(.+)$/.exec(trimmed);
+  if (book) return [book[1], book[2]];
+  const paren = /^(.{3,12}?[（(][^）)]{1,6}[）)])\s*(.+)$/.exec(trimmed);
+  if (paren) return [paren[1], paren[2]];
+  if (trimmed.length > 11) {
+    const keyword = /^(.{4,11}?)(期中|期末|综合|模拟|强化|真题)(.*)$/.exec(trimmed);
+    if (keyword) return [keyword[1], keyword[2] + keyword[3]];
+  }
+  return [trimmed];
 }
 
 export default function WorkbenchScreen() {
   const { colors, isDark } = useTheme();
-  const { session } = useAuth();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const fade = useId();
@@ -72,20 +68,7 @@ export default function WorkbenchScreen() {
   const pulling = useSharedValue(false);
   const breath = useSharedValue(0);
   const [workshopOpen, setWorkshopOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [avatarFailed, setAvatarFailed] = useState<string>();
-  const menuAction = useRef<(() => void) | null>(null);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const finishMenu = useCallback(() => {
-    const action = menuAction.current;
-    menuAction.current = null;
-    action?.();
-  }, []);
-  const selectMenu = (action: () => void) => {
-    if (menuAction.current) return;
-    menuAction.current = action;
-    closeMenu();
-  };
+  const [quickPapersOpen, setQuickPapersOpen] = useState(false);
   const onScroll = useAnimatedScrollHandler((event) => { scrollY.set(event.contentOffset.y); });
   const pullGesture = useMemo(() => {
     const scroll = Gesture.Native();
@@ -124,7 +107,6 @@ export default function WorkbenchScreen() {
     };
   });
 
-  const [now, setNow] = useState(() => new Date());
   const [workMode, setWorkMode] = useState<WorkMode>('transcribe');
   const [papers, setPapers] = useState<PaperSummary[] | null>(null);
   const [recent, setRecent] = useState<PaperSummary[]>([]);
@@ -150,12 +132,9 @@ export default function WorkbenchScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => {
-    setNow(new Date());
-    const timer = setInterval(() => setNow(new Date()), 60_000);
     refreshCatalog();
     refreshRecent();
     return () => {
-      clearInterval(timer);
       latestRequest.current += 1;
       catalogRequest.current += 1;
     };
@@ -194,8 +173,6 @@ export default function WorkbenchScreen() {
   const latest = lastStudied ?? recent.find(({ id }) => (progressMap?.[id]?.answered ?? 0) > 0);
   const generated = recent.filter(({ isSample }) => !isSample);
   const paperStats = papers ?? [...knownPapers.values()];
-  const samples = paperStats.filter(({ isSample }) => isSample).length;
-  const mocks = paperStats.filter(({ generationKind }) => generationKind === 'mock-material' || generationKind === 'mock-paper').length;
   const heroPaper = latest
     ? knownPapers.get(latest.id) ?? latest
     : paperStats.find((paper) => paper.isSample && /web/i.test(paper.subject || paper.title))
@@ -203,32 +180,26 @@ export default function WorkbenchScreen() {
   const heroTotal = Math.max(0, heroPaper.questionCount ?? 0);
   const heroAnswered = Math.min(progressMap?.[heroPaper.id]?.answered ?? 0, heroTotal || 0);
   const heroPercent = heroTotal > 0 ? Math.round((heroAnswered / heroTotal) * 100) : 0;
-  const isContinuing = !!latest || heroAnswered > 0;
+  const isContinuing = heroAnswered > 0;
   const progress = Object.values(progressMap ?? {});
-  const answered = progress.reduce((sum, item) => sum + item.answered, 0);
   const wrong = progress.reduce((sum, item) => sum + item.wrong, 0);
   const reviewPaper = [latest, ...knownPapers.values()].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
-  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
-  const examsThisWeek = progress.filter(({ lastExamAt }) => lastExamAt && lastExamAt >= weekStart.getTime()).length;
-  const avatarUrl = session?.user?.image;
-  const firstViewHeight = Math.max(660, height - 12);
-  const stageHeight = Math.max(336, Math.min(404, Math.round(height * 0.43))) + insets.top;
+  const stageHeight = Math.max(296, Math.min(358, Math.round(height * 0.39))) + insets.top;
   const studioTone = isDark ? '#000000' : '#E6E9F0';
   const deckBg = isDark ? colors.surface : '#F7F8FB';
   const tileBg = isDark ? colors.surfaceSubtle : '#FFFFFF';
-  const displayHeroTitle = heroPaper.title.replace(/^(《[^》]{1,14}》)\s*(?=\S)/, '$1\n');
-  const hangingIndent = !displayHeroTitle.includes('\n') && heroPaper.title.startsWith('《') ? -5 : 0;
+  const [heroLine1, heroLine2] = splitHeroTitle(heroPaper.title);
 
   const main = (
     <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16}
       alwaysBounceVertical showsVerticalScrollIndicator={false}
-      contentContainerStyle={[styles.scrollContent, { paddingBottom: 108 + insets.bottom }]}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: 112 + insets.bottom }]}
       keyboardShouldPersistTaps="handled">
-      <View style={[styles.firstView, { minHeight: firstViewHeight }]}>
+      <View style={styles.firstView}>
         {/* Full-Bleed Upper Stage with Scaled-Back 1B White-Porcelain Boy */}
         <View style={[styles.stage, { height: stageHeight, backgroundColor: studioTone }]}>
           <Animated.View pointerEvents="none" style={[styles.heroArtworkBox, {
-            top: insets.top + 44,
+            top: insets.top + 36,
           }, heroMotion]}>
             <View style={styles.heroArtworkInner}>
               <Image source={isDark ? boyDark : boy} style={styles.heroArtwork} contentFit="cover"
@@ -288,36 +259,13 @@ export default function WorkbenchScreen() {
             <Rect width="100%" height="100%" fill={'url(#' + fade + ')'} />
           </Svg>
 
-          {/* Floating Quiet Top Bar (Brand Pill + Avatar + Menu) */}
+          {/* Floating Quiet Top Bar (Unique Brand Pill) */}
           <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
             <View style={[styles.brandPill, {
               backgroundColor: isDark ? 'rgba(18, 21, 28, 0.78)' : 'rgba(255, 255, 255, 0.88)',
               borderColor: colors.glassBorder,
             }]}>
               <Text style={[styles.brandPillText, { color: colors.ink }]}>TransPaper</Text>
-            </View>
-
-            <View style={styles.topActions}>
-              <PressableScale accessibilityLabel="个人中心" hitSlop={4} onPress={() => router.navigate('/me')}
-                style={[styles.utility, styles.avatarButton, {
-                  backgroundColor: isDark ? colors.surfaceSubtle : 'rgba(255, 255, 255, 0.88)',
-                  borderColor: colors.glassBorder,
-                }]}>
-                <Image
-                  source={avatarUrl && avatarFailed !== avatarUrl ? avatarUrl : portrait}
-                  style={styles.avatarImage}
-                  contentFit="cover"
-                  onError={avatarUrl ? () => setAvatarFailed(avatarUrl) : undefined}
-                />
-              </PressableScale>
-              <PressableScale accessibilityLabel="工作台更多操作" accessibilityState={{ expanded: menuOpen }}
-                hitSlop={4} onPress={() => setMenuOpen(true)}
-                style={[styles.utility, {
-                  backgroundColor: isDark ? 'rgba(18, 21, 28, 0.78)' : 'rgba(255, 255, 255, 0.88)',
-                  borderColor: colors.glassBorder,
-                }]}>
-                <Ellipsis size={17} color={colors.ink} />
-              </PressableScale>
             </View>
           </View>
 
@@ -327,10 +275,17 @@ export default function WorkbenchScreen() {
               <Text style={typography.eyebrow} className="text-blue-text">
                 {heroPaper.subject?.trim() || (isContinuing ? '正在作答' : '推荐练习')}
               </Text>
-              <Text accessibilityRole="header" numberOfLines={2}
-                style={[styles.giantTitle, { color: colors.ink, marginLeft: hangingIndent }]}>
-                {displayHeroTitle}
-              </Text>
+              <View accessibilityRole="header">
+                <Text numberOfLines={heroLine2 ? 1 : 2}
+                  style={[styles.giantTitle, { color: colors.ink, marginLeft: heroLine1.startsWith('《') ? -5 : 0 }]}>
+                  {heroLine1}
+                </Text>
+                {!!heroLine2 && (
+                  <Text numberOfLines={1} style={[styles.giantTitle, { color: colors.ink }]}>
+                    {heroLine2}
+                  </Text>
+                )}
+              </View>
             </View>
 
             {heroTotal > 0 && (
@@ -345,11 +300,10 @@ export default function WorkbenchScreen() {
           </View>
         </View>
 
-        {/* Raised Ceramic Command Deck (Thumb Zone) */}
+        {/* Floating Ceramic Command Deck */}
         <View style={[styles.deck, {
           backgroundColor: deckBg,
           borderColor: colors.glassBorder,
-          paddingBottom: 92 + insets.bottom,
         }]}>
           <UploadWorkbench bare workMode={workMode} onWorkModeChange={setWorkMode}
             onPaperReady={onPaperReady} scrollRef={scrollRef} onReveal={revealWorkbench}
@@ -364,45 +318,45 @@ export default function WorkbenchScreen() {
               <View style={styles.tileRow}>
                 <PressableScale accessibilityLabel="原卷转录，导入试卷资料" onPress={() => openWorkshop('transcribe')}
                   style={[styles.sculptedTile, { backgroundColor: tileBg, borderColor: colors.glassBorder }]}>
-                  <View pointerEvents="none" style={[styles.tileJewel, isDark && styles.tileJewelDark, { borderColor: colors.glassBorder }]}>
-                    <Image source={prism} style={styles.tileJewelImage} contentFit="cover" />
+                  <View pointerEvents="none" style={[styles.tileJewel, {
+                    borderColor: colors.glassBorder,
+                    backgroundColor: isDark ? '#0D1017' : '#EEF2FA',
+                  }]}>
+                    <Image source={isDark ? prismDark : prism} style={styles.tileJewelImage} contentFit="cover" />
                     {!isDark && <View style={styles.tileJewelVeil} />}
                   </View>
                   <Text style={styles.tileKicker} className="text-blue-text">原卷转录</Text>
                   <Text style={[styles.tileTitle, { color: colors.ink }]} numberOfLines={1}>导入试卷资料</Text>
-                  <Text className="text-[11px] text-text-secondary" numberOfLines={1}>PDF · 拍照 · 文本</Text>
                 </PressableScale>
 
                 <PressableScale accessibilityLabel="AI 出题，生成同款模拟卷" onPress={() => openWorkshop('mock')}
                   style={[styles.sculptedTile, { backgroundColor: tileBg, borderColor: colors.glassBorder }]}>
-                  <View pointerEvents="none" style={[styles.tileJewel, isDark && styles.tileJewelDark, { borderColor: colors.glassBorder }]}>
+                  <View pointerEvents="none" style={[styles.tileJewel, {
+                    borderColor: colors.glassBorder,
+                    backgroundColor: isDark ? '#111622' : '#EEF2FA',
+                  }]}>
                     <Image source={orb} style={styles.orbZoom} contentFit="cover" />
-                    {!isDark && <View style={styles.tileJewelVeil} />}
+                    {isDark ? <View style={styles.orbDarkTint} /> : <View style={styles.tileJewelVeil} />}
                   </View>
                   <Text style={styles.tileKicker} className="text-blue-text">AI 出题</Text>
                   <Text style={[styles.tileTitle, { color: colors.ink }]} numberOfLines={1}>生成同款模拟</Text>
-                  <Text className="text-[11px] text-text-secondary" numberOfLines={1}>错题变式 · 拔高</Text>
                 </PressableScale>
               </View>
 
               <View style={styles.quickAnchors}>
-                {reviewPaper && wrong > 0 ? (
+                {reviewPaper && wrong > 0 && (
                   <PressableScale style={styles.anchorButton}
                     onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })}>
                     <Text className="text-xs font-medium text-text-secondary">
                       错题回顾 <Text className="text-xs font-semibold text-ink tabular-nums">{wrong} 题</Text>
                     </Text>
                   </PressableScale>
-                ) : (
-                  <PressableScale style={styles.anchorButton} onPress={() => router.push('/history')}>
-                    <Text className="text-xs font-medium text-text-secondary">浏览记录</Text>
-                  </PressableScale>
                 )}
 
-                <PressableScale style={styles.anchorButton}
-                  onPress={() => scrollRef.current?.scrollTo({ y: firstViewHeight - 16, animated: !reduced })}>
+                <PressableScale style={[styles.anchorButton, styles.anchorRight]}
+                  onPress={() => setQuickPapersOpen(true)}>
                   <Text className="text-xs font-medium text-text-secondary">
-                    精选样例 <Text className="text-xs font-semibold text-ink tabular-nums">{featured.length} 份</Text> ›
+                    {generated.length > 0 ? '精选与最近' : `精选样例 ${featured.length} 份`} ›
                   </Text>
                 </PressableScale>
               </View>
@@ -410,44 +364,35 @@ export default function WorkbenchScreen() {
           </UploadWorkbench>
         </View>
       </View>
-
-      {/* Below-Fold Sample & Generated Catalog */}
-      <View style={styles.belowFold}>
-        {reviewPaper && wrong > 0 && <DirectoryRow label="错题回顾" detail={`${wrong} 题`}
-          onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })} />}
-
-        <View>
-          <SectionHeader title="精选样例" />
-          {featured.map((sample) => (
-            <PaperCard key={sample.id} paper={knownPapers.get(sample.id) ?? { ...sample, isSample: true }}
-              progress={progressMap?.[sample.id]} onPress={openPaper} />
-          ))}
-        </View>
-
-        {generated.length > 0 && (
-          <View>
-            <SectionHeader title="最近生成" />
-            {generated.map((paper) => <PaperCard key={paper.id} paper={paper} progress={progressMap?.[paper.id]}
-              showSource={false} onPress={openPaper} />)}
-          </View>
-        )}
-      </View>
     </Animated.ScrollView>
   );
 
   return (
     <SafeAreaView edges={['left', 'right']} style={[styles.screen, { backgroundColor: colors.canvas }]}>
       {Platform.OS === 'android' && !reduced ? <GestureDetector gesture={pullGesture}>{main}</GestureDetector> : main}
-      <DragSheet visible={menuOpen} title="工作台" height={352} onClose={closeMenu} onDismiss={finishMenu}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.menuContent}>
-          <Text className="pt-3 text-sm text-text-secondary tabular-nums">
-            已练 {answered} 题 · {paperStats.length} 份试卷 · {wrong} 道错题
-          </Text>
-          <Text className="text-xs text-text-secondary tabular-nums">{mocks} 份模拟 · {samples} 份样例</Text>
-          {examsThisWeek > 0 && <Text className="pb-2 text-xs text-text-secondary">本周完成 {examsThisWeek} 份考试</Text>}
-          <DirectoryRow label="浏览记录" onPress={() => selectMenu(() => router.push('/history'))} />
-          <DirectoryRow label="全部试卷" onPress={() => selectMenu(openLibrary)} />
-          <DirectoryRow label="应用设置" onPress={() => selectMenu(() => router.push('/settings'))} />
+      <DragSheet visible={quickPapersOpen} title="快捷试卷" height={460} allowExpand onClose={() => setQuickPapersOpen(false)}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+          <Text style={typography.eyebrow} className="text-text-secondary">精选样例</Text>
+          {featured.map((sample) => (
+            <PaperCard key={sample.id} paper={knownPapers.get(sample.id) ?? { ...sample, isSample: true }}
+              progress={progressMap?.[sample.id]}
+              onPress={(id) => {
+                setQuickPapersOpen(false);
+                openPaper(id);
+              }} />
+          ))}
+          {generated.length > 0 && (
+            <>
+              <Text style={typography.eyebrow} className="pt-3 text-text-secondary">最近生成</Text>
+              {generated.map((paper) => (
+                <PaperCard key={paper.id} paper={paper} progress={progressMap?.[paper.id]} showSource={false}
+                  onPress={(id) => {
+                    setQuickPapersOpen(false);
+                    openPaper(id);
+                  }} />
+              ))}
+            </>
+          )}
         </ScrollView>
       </DragSheet>
     </SafeAreaView>
@@ -459,7 +404,7 @@ const styles = StyleSheet.create({
   scrollContent: { width: '100%', maxWidth: 640, alignSelf: 'center' },
   firstView: { flexDirection: 'column' },
   stage: { position: 'relative', overflow: 'hidden', justifyContent: 'space-between' },
-  heroArtworkBox: { position: 'absolute', left: '6%', right: '6%', alignItems: 'center' },
+  heroArtworkBox: { position: 'absolute', left: '3%', right: '3%', alignItems: 'center' },
   heroArtworkInner: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', position: 'relative' },
   heroArtwork: { width: '100%', height: '100%' },
   edgeTop: { position: 'absolute', left: 0, right: 0, top: 0 },
@@ -476,48 +421,41 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   brandPillText: { fontSize: 13, fontWeight: '600', letterSpacing: -0.15 },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  utility: {
-    width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center',
-  },
-  avatarButton: { padding: 0 },
-  avatarImage: { width: '100%', height: '100%' },
   typeOverlay: {
     flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between',
-    gap: 12, paddingHorizontal: 24, paddingBottom: 16, zIndex: 10,
+    gap: 12, paddingHorizontal: 24, paddingBottom: 14, zIndex: 10,
   },
-  titleCol: { flex: 1, minWidth: 0, gap: 4 },
-  giantTitle: { fontSize: 23, lineHeight: 30, fontWeight: '700', letterSpacing: -0.5 },
+  titleCol: { flex: 1, minWidth: 0, gap: 3 },
+  giantTitle: { fontSize: 21, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4 },
   metricCol: { alignItems: 'flex-end', flexShrink: 0, gap: 2 },
-  metricRow: { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
-  giantPercent: { fontSize: 44, lineHeight: 46, fontWeight: '200', letterSpacing: -2.2, fontVariant: ['tabular-nums'] },
+  metricRow: { flexDirection: 'row', alignItems: 'baseline', gap: 1 },
+  giantPercent: { fontSize: 38, lineHeight: 40, fontWeight: '300', letterSpacing: -1.5, fontVariant: ['tabular-nums'] },
   percentUnit: { fontSize: 14, fontWeight: '500' },
   deck: {
-    flex: 1, borderTopLeftRadius: 30, borderTopRightRadius: 30,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 24, paddingTop: 18,
+    marginHorizontal: 16, borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 18, paddingTop: 16, paddingBottom: 16,
   },
   deckControls: { gap: 12 },
   tileRow: { flexDirection: 'row', gap: 10 },
   sculptedTile: {
-    flex: 1, minWidth: 0, height: 108, borderRadius: 22,
+    flex: 1, minWidth: 0, height: 94, borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
-    paddingHorizontal: 14, paddingBottom: 13, paddingTop: 14,
-    justifyContent: 'flex-end', gap: 2,
+    paddingHorizontal: 14, paddingBottom: 12, paddingTop: 12,
+    justifyContent: 'flex-end', gap: 3,
   },
   tileJewel: {
-    position: 'absolute', right: 8, top: 8, width: 52, height: 52,
-    borderRadius: 26, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
+    position: 'absolute', right: 10, top: 10, width: 44, height: 44,
+    borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
-  tileJewelDark: { opacity: 0.94 },
   tileJewelImage: { width: '100%', height: '100%' },
-  orbZoom: { width: 68, height: 68, marginLeft: -8, marginTop: -8 },
+  orbZoom: { width: 66, height: 66, marginLeft: -11, marginTop: -11 },
+  orbDarkTint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 14, 24, 0.22)' },
   tileJewelVeil: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(255, 255, 255, 0.08)' },
   tileKicker: { fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
   tileTitle: { fontSize: 14.5, fontWeight: '600', letterSpacing: -0.2 },
   quickAnchors: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 },
   anchorButton: { minWidth: 44, minHeight: 32, justifyContent: 'center' },
-  belowFold: { paddingHorizontal: 24, paddingTop: 22, gap: 18 },
-  menuContent: { gap: 5, paddingHorizontal: 24, paddingBottom: 12 },
+  anchorRight: { marginLeft: 'auto' },
+  sheetContent: { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 20 },
 });

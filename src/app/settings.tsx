@@ -152,50 +152,56 @@ export default function SettingsScreen() {
   const dailyReminderActive = notificationsActive && prefs.dailyReminderEnabled;
   const notificationSettings = (
     <AccountSection title="通知">
-      {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-        <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2">
-          <View className="flex-row flex-wrap items-center justify-between gap-2">
-            <Text className="text-sm text-text-secondary">系统通知权限</Text>
-            <Badge className="self-center" variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
-              <Text>{permission ? permissionLabels[permission] : '未获取'}</Text>
-            </Badge>
-          </View>
-          {permission === 'denied' && (
-            <>
-              <Text className="text-sm text-text-secondary">系统权限关闭，提醒已暂停</Text>
-              <Button variant="outline" className="min-h-10 py-1.5" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
-                <Text>打开系统设置</Text>
-              </Button>
-            </>
+      {permission === 'unavailable' ? (
+        <Text className="text-sm text-text-secondary">移动端 App 支持系统通知与每日提醒。</Text>
+      ) : (
+        <>
+          {(Platform.OS === 'android' || Platform.OS === 'ios') && (
+            <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2">
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <Text className="text-sm text-text-secondary">系统通知权限</Text>
+                <Badge className="self-center" variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
+                  <Text>{permission ? permissionLabels[permission] : '未获取'}</Text>
+                </Badge>
+              </View>
+              {permission === 'denied' && (
+                <>
+                  <Text className="text-sm text-text-secondary">系统权限关闭，提醒已暂停</Text>
+                  <Button variant="outline" className="min-h-10 py-1.5" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
+                    <Text>打开系统设置</Text>
+                  </Button>
+                </>
+              )}
+            </View>
           )}
-        </View>
-      )}
-      <View>
-        <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
-        <Separator />
-        <SettingSwitch label="每日续火花提醒" value={dailyReminderActive} disabled={remindersDisabled}
-          onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
-        {dailyReminderActive && (
-          <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-1.5 pb-3">
-            {times.map(({ hour, minute }) => {
-              const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-              const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
-              return (
-                <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="min-h-10 rounded-full py-1"
-                  disabled={remindersDisabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-                  onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
-                  <Text className="tabular-nums">{label}</Text>
-                </Button>
-              );
-            })}
+          <View>
+            <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
+            <Separator />
+            <SettingSwitch label="每日续火花提醒" value={dailyReminderActive} disabled={remindersDisabled}
+              onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
+            {dailyReminderActive && (
+              <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-1.5 pb-3">
+                {times.map(({ hour, minute }) => {
+                  const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+                  const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
+                  return (
+                    <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="min-h-10 rounded-full py-1"
+                      disabled={remindersDisabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                      onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
+                      <Text className="tabular-nums">{label}</Text>
+                    </Button>
+                  );
+                })}
+              </View>
+            )}
+            <Separator />
+            <SettingSwitch label="试卷生成完成提醒" value={notificationsActive && prefs.paperReadyEnabled} disabled={remindersDisabled}
+              onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
           </View>
-        )}
-        <Separator />
-        <SettingSwitch label="试卷生成完成提醒" value={notificationsActive && prefs.paperReadyEnabled} disabled={remindersDisabled}
-          onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
-      </View>
-      <ActionButton label="发送测试通知" secondary disabled={remindersDisabled}
-        onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))} />
+          <ActionButton label="发送测试通知" secondary disabled={remindersDisabled}
+            onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))} />
+        </>
+      )}
     </AccountSection>
   );
 
@@ -211,7 +217,7 @@ export default function SettingsScreen() {
       {section === 'notifications' ? <>{notificationSettings}{appearanceSettings}</> : <>{appearanceSettings}{notificationSettings}</>}
       <AccountSection title="通用">
         <View className="gap-2">
-          <Text className="text-sm font-semibold">默认题目语言</Text>
+          <Text className="text-xs font-medium text-text-secondary">默认题目语言</Text>
           <SegmentedControl options={languages} value={language} onChange={(next) => {
             if (!loaded) return;
             setLanguage(next);

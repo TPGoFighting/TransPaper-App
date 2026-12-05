@@ -1,9 +1,9 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { Plus, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
-import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fetchPapers, type PaperSummary } from '@/api/tpaper';
@@ -13,7 +13,6 @@ import { PressableScale } from '@/components/motion/PressableScale';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { Button } from '@/components/ui/Button';
-import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Input } from '@/components/ui/Input';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
@@ -43,7 +42,6 @@ const paperKey = (paper: PaperSummary) => paper.id;
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 
 const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
-const firstRows = Array.from({ length: 8 }, (_, index) => FadeInDown.delay(index * 28).duration(220));
 
 const skeletonPulse = {
   animationName: { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.65 } },
@@ -104,8 +102,7 @@ function FilterRow<T extends string>({ label, options, value, onChange }: {
 }
 
 export default function LibraryScreen() {
-  const { colors } = useTheme();
-  const reduced = useReducedMotion();
+  const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { request } = useWorkbenchAction();
   const openWorkshop = useCallback(() => {
@@ -124,6 +121,7 @@ export default function LibraryScreen() {
   const [school, setSchool] = useState(allSchools);
   const [subject, setSubject] = useState(allSubjects);
   const [sort, setSort] = useState<Sort>('default');
+  const [wrongOnly, setWrongOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -170,13 +168,14 @@ export default function LibraryScreen() {
   const subjects = useMemo(() => [allSubjects, ...new Set(papers.map((paper) => paper.subject?.trim()).filter(Boolean).sort(byName))], [papers]);
   const activeSchool = schools.includes(school) ? school : allSchools;
   const activeSubject = subjects.includes(subject) ? subject : allSubjects;
-  const activeFilterCount = Number(activeSchool !== allSchools) + Number(activeSubject !== allSubjects) + Number(sort !== 'default');
+  const activeFilterCount = Number(activeSchool !== allSchools) + Number(activeSubject !== allSubjects) + Number(sort !== 'default') + Number(wrongOnly);
   const hasFilters = !!query.trim() || source !== 'all' || activeFilterCount > 0;
 
   function resetDetails() {
     setSchool(allSchools);
     setSubject(allSubjects);
     setSort('default');
+    setWrongOnly(false);
   }
 
   function resetFilters() {
@@ -195,6 +194,7 @@ export default function LibraryScreen() {
       if (source === 'sample' && !paper.isSample) return false;
       if (source === 'generated' && !!paper.isSample) return false;
       if (source === 'mock' && !isMock) return false;
+      if (wrongOnly && (progressMap[paper.id]?.wrong ?? 0) <= 0) return false;
       return !keyword || [paper.title, paper.subject, paperSchool, paper.grade].some((value) => value?.toLowerCase().includes(keyword));
     });
 
@@ -207,25 +207,22 @@ export default function LibraryScreen() {
       return matches.sort((a, b) => hasProgress(b) - hasProgress(a) || rank(a) - rank(b) || date(b) - date(a));
     }
     return matches;
-  }, [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source]);
+  }, [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source, wrongOnly]);
 
   const studyingCount = visiblePapers.filter(({ id, questionCount }) => {
     const answered = progressMap[id]?.answered ?? 0;
     return answered > 0 && (questionCount <= 0 || answered < questionCount);
   }).length;
   const initialLoading = refreshing && papers.length === 0;
-  const reviewPaper = papers.find(({ id }) => (progressMap[id]?.wrong ?? 0) > 0);
   const totalWrongCount = papers.reduce((sum, { id }) => sum + (progressMap[id]?.wrong ?? 0), 0);
   const showSource = source === 'all';
-  const renderPaper = useCallback<ListRenderItem<PaperSummary>>(({ item, index }) => (
-    <Animated.View entering={reduced || hasFilters ? undefined : firstRows[index]}>
-      <PaperCard paper={item} progress={progressMap[item.id]} showSource={showSource} onPress={openPaper} />
-    </Animated.View>
-  ), [hasFilters, progressMap, reduced, showSource]);
+  const renderPaper = useCallback<ListRenderItem<PaperSummary>>(({ item }) => (
+    <PaperCard paper={item} progress={progressMap[item.id]} showSource={showSource} onPress={openPaper} />
+  ), [progressMap, showSource]);
 
   const listHeader = useMemo(() => (
-    <View className="gap-3 pt-3 pb-1">
-      <View className="min-h-11 flex-row items-center gap-2.5">
+    <View className="gap-3 pt-3 pb-2">
+      <View className="min-h-[56px] flex-row items-center gap-2.5">
         <Text accessibilityRole="header" style={typography.display} className="min-w-0 flex-1">试卷</Text>
         <PressableScale
           style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
@@ -234,10 +231,6 @@ export default function LibraryScreen() {
           hitSlop={4} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
           <SlidersHorizontal color={colors.ink} size={17} />
           {activeFilterCount > 0 && <View className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-accent" />}
-        </PressableScale>
-        <PressableScale style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
-          accessibilityLabel="导入资料或生成模拟卷" hitSlop={4} onPress={openWorkshop}>
-          <Plus color={colors.ink} size={18} />
         </PressableScale>
       </View>
       <View className="relative justify-center rounded-full bg-surface-subtle"
@@ -256,10 +249,6 @@ export default function LibraryScreen() {
         )}
       </View>
       <SegmentedControl options={sourceOptions} value={source} onChange={setSource} />
-      {reviewPaper && totalWrongCount > 0 && (
-        <DirectoryRow label="错题回顾" detail={`${totalWrongCount} 题`}
-          onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })} />
-      )}
       {failed && visiblePapers.length > 0 && (
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
@@ -267,7 +256,7 @@ export default function LibraryScreen() {
         </View>
       )}
     </View>
-  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, openWorkshop, query, refresh, reviewPaper, source, totalWrongCount, visiblePapers.length]);
+  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, query, refresh, source, visiblePapers.length]);
 
   return (
     <View className="flex-1 bg-canvas">
@@ -283,17 +272,23 @@ export default function LibraryScreen() {
           ListHeaderComponent={listHeader}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
             <View className="items-center gap-3 py-8">
-              <Image source={emptyStylus} contentFit="cover" style={[styles.emptyArt, { borderColor: colors.glassBorder }]} accessible={false} />
+              <View style={[styles.emptyArtFrame, {
+                borderColor: colors.glassBorder,
+                backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
+              }]}>
+                <Image source={emptyStylus} contentFit="cover" style={styles.emptyArtImage} accessible={false} />
+                {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
+              </View>
               <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
                 {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
               </Text>
-              <Button size="sm" onPress={failed ? refresh : hasFilters ? resetFilters : openWorkshop}>
+              <Button size="sm" className="rounded-full" onPress={failed ? refresh : hasFilters ? resetFilters : openWorkshop}>
                 <Text>{failed ? '重新加载' : hasFilters ? '重置筛选' : '去工作台导入'}</Text>
               </Button>
             </View>
           )}
         />
-        <DragSheet visible={filterOpen} title="筛选试卷" height={436} onClose={closeFilters}>
+        <DragSheet visible={filterOpen} title="筛选试卷" height={452} onClose={closeFilters}>
           <View className="flex-1 px-4">
             <ScrollView
               className="flex-1"
@@ -302,6 +297,14 @@ export default function LibraryScreen() {
               <FilterRow label="学校" options={schools.map((key) => ({ key, label: key }))} value={activeSchool} onChange={setSchool} />
               <FilterRow label="学科" options={subjects.map((key) => ({ key, label: key }))} value={activeSubject} onChange={setSubject} />
               <FilterRow label="排序" options={sortOptions} value={sort} onChange={setSort} />
+              {totalWrongCount > 0 && (
+                <FilterRow
+                  label="错题"
+                  options={[{ key: 'all', label: '全部' }, { key: 'wrong', label: `仅看有错题 (${totalWrongCount})` }]}
+                  value={wrongOnly ? 'wrong' : 'all'}
+                  onChange={(value) => setWrongOnly(value === 'wrong')}
+                />
+              )}
               {!initialLoading && (!failed || papers.length > 0) && (
                 <Text className="text-xs text-text-secondary tabular-nums">{visiblePapers.length} 份试卷 · {studyingCount} 份在练</Text>
               )}
@@ -320,5 +323,7 @@ export default function LibraryScreen() {
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
   utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  emptyArt: { width: 112, height: 112, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth },
+  emptyArtFrame: { width: 112, height: 112, borderRadius: 28, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  emptyArtImage: { width: '100%', height: '100%' },
+  emptyDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
 });

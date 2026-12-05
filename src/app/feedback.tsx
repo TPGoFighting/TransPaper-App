@@ -1,6 +1,5 @@
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import { Image } from 'expo-image';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -8,7 +7,6 @@ import { Platform, View } from 'react-native';
 import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
 import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
@@ -69,12 +67,6 @@ export default function FeedbackScreen() {
 
   return (
     <AccountScreen title="帮助与反馈" keyboardAvoiding>
-      <Card className="flex-row flex-wrap items-center rounded-3xl">
-        <View className="size-9 items-center justify-center rounded-xl bg-surface-subtle">
-          <Image source={require('@/assets/brand/tp-logo.png')} style={{ width: 26, height: 26 }} contentFit="contain" />
-        </View>
-        <Text className="min-w-0 flex-1 text-[15px] leading-5 font-bold">TransPaper</Text>
-      </Card>
       <AccountSection title="常见问题">
         <View>
           {faq.map(([question, answer], index) => {
@@ -94,13 +86,13 @@ export default function FeedbackScreen() {
           })}
         </View>
       </AccountSection>
-      <AccountSection title="提交反馈" className="p-3.5">
-        <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
+      <AccountSection title="提交反馈">
+        <View className="flex-row flex-wrap gap-1.5" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
           {categories.map((item) => (
-            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="sm" className="rounded-full"
+            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="xs" className="min-h-9 rounded-full px-2.5"
               disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
               onPress={() => setCategory(item)}>
-              <Text>{item}</Text>
+              <Text className="text-xs">{item}</Text>
             </Button>
           ))}
         </View>
