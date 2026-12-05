@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 
 import { loadActiveJob, type ActiveJob } from '@/storage/exam-store';
 
@@ -8,6 +8,9 @@ const ActiveGenerationContext = createContext<{
   generating: boolean;
   setGenerating: Dispatch<SetStateAction<boolean>>;
   restoring: boolean;
+  submitting: boolean;
+  beginSubmission: () => boolean;
+  endSubmission: () => void;
   restoreFailed: boolean;
 } | null>(null);
 
@@ -16,6 +19,19 @@ export function ActiveGenerationProvider({ children }: { children: ReactNode }) 
   const [generating, setGenerating] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [restoreFailed, setRestoreFailed] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const submission = useRef(false);
+  const beginSubmission = useCallback(() => {
+    if (submission.current) return false;
+    submission.current = true;
+    setSubmitting(true);
+    return true;
+  }, []);
+  const endSubmission = useCallback(() => {
+    submission.current = false;
+    setSubmitting(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -33,7 +49,7 @@ export function ActiveGenerationProvider({ children }: { children: ReactNode }) 
   }, []);
 
   return (
-    <ActiveGenerationContext.Provider value={{ activeJob, setActiveJob, generating, setGenerating, restoring, restoreFailed }}>
+    <ActiveGenerationContext.Provider value={{ activeJob, setActiveJob, generating, setGenerating, restoring, restoreFailed, submitting, beginSubmission, endSubmission }}>
       {children}
     </ActiveGenerationContext.Provider>
   );

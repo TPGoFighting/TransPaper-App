@@ -2,17 +2,14 @@ import * as Haptics from 'expo-haptics';
 import { useMemo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
-  ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  withSpring,
 } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { radii, spacing, type ThemeColors } from '@/theme/tokens';
-
-import { EASE_IN_OUT } from './worklets';
 
 type SegmentLayout = { x: number; width: number };
 
@@ -20,18 +17,20 @@ type Props<T extends string> = {
   options: readonly ({ key: T; label: string } | { value: T; label: string })[];
   value: T;
   onChange: (key: T) => void;
+  variant?: 'navy' | 'soft';
+  disabled?: boolean;
 };
 
-const timing = { duration: 250, easing: EASE_IN_OUT, reduceMotion: ReduceMotion.System };
+const spring = { duration: 320, dampingRatio: 0.86 };
 
-export function SegmentedControl<T extends string>({ options, value, onChange }: Props<T>) {
+export function SegmentedControl<T extends string>({ options, value, onChange, disabled }: Props<T>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [layouts, setLayouts] = useState(() => new Map<T, SegmentLayout>());
   const reducedMotion = useReducedMotion();
   const position = useSharedValue(0);
-  const width = useSharedValue(0);
   const measured = useSharedValue(false);
+  const width = useSharedValue(0);
   // Existing screens also pass `value` as the option key.
   const segments = options.map((option) => ({
     key: 'key' in option ? option.key : option.value,
@@ -45,15 +44,10 @@ export function SegmentedControl<T extends string>({ options, value, onChange }:
       return;
     }
 
-    if (reducedMotion || !measured.get()) {
-      position.set(active.x);
-      width.set(active.width);
-      measured.set(true);
-      return;
-    }
-
-    position.set(withTiming(active.x, timing));
-    width.set(withTiming(active.width, timing));
+    const animate = !reducedMotion && measured.get();
+    position.set(animate ? withSpring(active.x, spring) : active.x);
+    width.set(animate ? withSpring(active.width, spring) : active.width);
+    measured.set(true);
   }, [active, measured, position, reducedMotion, width]);
 
   const sliderStyle = useAnimatedStyle(() => ({
@@ -71,8 +65,9 @@ export function SegmentedControl<T extends string>({ options, value, onChange }:
           <Pressable
             key={key}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            style={styles.segment}
+            accessibilityState={{ selected, disabled }}
+            disabled={disabled}
+            style={[styles.segment, selected && !active && { backgroundColor: colors.surface }]}
             onLayout={({ nativeEvent: { layout: { x, width: segmentWidth } } }) => {
               setLayouts((previous) => {
                 const current = previous.get(key);
@@ -80,14 +75,13 @@ export function SegmentedControl<T extends string>({ options, value, onChange }:
                 return new Map(previous).set(key, { x, width: segmentWidth });
               });
             }}
-            onPressIn={() => {
-              if (!selected && !reducedMotion) void Haptics.selectionAsync().catch(() => undefined);
-            }}
             onPress={() => {
-              if (!selected) onChange(key);
+              if (selected) return;
+              void Haptics.selectionAsync().catch(() => {});
+              onChange(key);
             }}
           >
-            <Text style={[styles.label, selected && styles.selected]}>{label}</Text>
+            <Text numberOfLines={2} style={[styles.label, selected && { color: colors.ink, fontWeight: '600' }]}>{label}</Text>
           </Pressable>
         );
       })}
@@ -107,17 +101,23 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     left: 0,
     top: 3,
     bottom: 3,
+    backgroundColor: colors.surface,
+    shadowColor: colors.scrim,
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
     borderRadius: radii.pill,
-    backgroundColor: colors.blueSurface,
   },
   segment: {
     flex: 1,
-    minHeight: 32,
-    paddingHorizontal: spacing.sm,
+    zIndex: 1,
+    borderRadius: radii.pill,
+    minHeight: 44,
+    paddingHorizontal: spacing.xs,
     paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13, fontWeight: '600' },
-  selected: { color: colors.ink },
+  label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13, fontWeight: '500' },
 });

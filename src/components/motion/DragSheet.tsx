@@ -1,12 +1,14 @@
+import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
-import { Children, cloneElement, Fragment, isValidElement, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps } from 'react-native';
+import { Children, cloneElement, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { Dimensions, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Extrapolation,
   interpolate,
   ReduceMotion,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -14,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
+import { useResolveClassNames } from 'uniwind';
 
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
@@ -25,6 +28,7 @@ import { rubberband } from './worklets';
 type Props = {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   title?: string;
   height?: number;
   allowExpand?: boolean;
@@ -32,23 +36,69 @@ type Props = {
   children: ReactNode;
 };
 
-const SPRING = { duration: 300, dampingRatio: 0.9, reduceMotion: ReduceMotion.System };
+const SPRING = { duration: 320, dampingRatio: 0.88, reduceMotion: ReduceMotion.System };
+type ScrollProps = ComponentPropsWithRef<typeof ScrollView>;
 
-export function DragSheet({ visible, ...props }: Props) {
-  return visible ? <Sheet {...props} /> : null;
+function SheetScrollView({ className = '', contentContainerClassName = '', style, contentContainerStyle, ...props }: ScrollProps) {
+  const resolvedStyle = useResolveClassNames(className);
+  const resolvedContentStyle = useResolveClassNames(contentContainerClassName);
+  return <Animated.ScrollView {...props} style={[resolvedStyle, style]} contentContainerStyle={[resolvedContentStyle, contentContainerStyle]} />;
 }
 
-function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = true, children }: Omit<Props, 'visible'>) {
+function playSettleHaptic() {
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+}
+
+export function DragSheet({ visible, ...props }: Props) {
+  return visible || props.onDismiss ? <Sheet visible={visible} {...props} /> : null;
+}
+
+function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false, showCloseButton = true, children }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const availableHeight = Math.max(1, screenHeight - insets.top);
+  const [viewportHeight, setViewportHeight] = useState(screenHeight);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [unoccludedHeight, setUnoccludedHeight] = useState(screenHeight);
+  const wasVisible = useRef(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' && wasVisible.current && !visible && onDismiss) {
+      const frame = requestAnimationFrame(onDismiss);
+      wasVisible.current = false;
+      return () => cancelAnimationFrame(frame);
+    }
+    wasVisible.current = visible;
+  }, [onDismiss, visible]);
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      const { height: keyboard, screenY } = event.endCoordinates;
+      setKeyboardHeight(Math.max(keyboard, Dimensions.get('screen').height - screenY));
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [visible]);
+
+  const android = Platform.OS === 'android';
+  // The Android dialog may already resize for the IME. Reserve only the overlap left in its viewport.
+  const resizedBy = Math.max(0, unoccludedHeight - viewportHeight);
+  const keyboardOffset = android && keyboardHeight > 0 ? Math.max(0, keyboardHeight - resizedBy) : 0;
+  const availableHeight = Math.max(1, Math.min(screenHeight, viewportHeight) - insets.top - keyboardOffset);
   const collapsedHeight = Math.max(1, Math.min(height ?? screenHeight * 0.67, availableHeight));
   const expandedHeight = Math.min(screenHeight * 0.92, availableHeight);
   const expandDistance = allowExpand ? Math.max(0, expandedHeight - collapsedHeight) : 0;
   const reducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
+  if (!visible && expanded) setExpanded(false);
+  if (!visible && keyboardHeight) setKeyboardHeight(0);
   // -1 is hidden, 0 is collapsed, and 1 is expanded.
   const position = useSharedValue(reducedMotion ? 0 : -1);
   const snap = useSharedValue(0);
@@ -58,16 +108,25 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
   const touchStart = useSharedValue({ x: 0, y: 0, active: false });
 
   useEffect(() => {
+    if (!visible) return;
+    snap.set(0);
+    scrollOffset.set(0);
+    position.set(reducedMotion ? 0 : -1);
     position.set(withSpring(0, { ...SPRING, overshootClamping: true }));
     return () => cancelAnimation(position);
-  }, [position]);
+  }, [position, reducedMotion, scrollOffset, snap, visible]);
 
   const { headerPan, scrollGesture, settle } = useMemo(() => {
     const settle = (target: -1 | 0 | 1, velocity = 0) => {
       'worklet';
+      if (target === -1 && position.get() <= -0.99) {
+        scheduleOnRN(onClose);
+        return;
+      }
       if (target >= 0) {
+        if (snap.get() !== target) scheduleOnRN(playSettleHaptic);
         snap.set(target);
-        scheduleOnRN(setExpanded, target === 1);
+        if (target === 1) scheduleOnRN(setExpanded, true);
       }
       position.set(withSpring(target, {
         ...SPRING,
@@ -75,7 +134,9 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
         overshootClamping: true,
       }, (finished) => {
         'worklet';
-        if (finished && target === -1) scheduleOnRN(onClose);
+        if (!finished) return;
+        if (target === -1) scheduleOnRN(onClose);
+        else if (target === 0) scheduleOnRN(setExpanded, false);
       }));
     };
 
@@ -137,15 +198,19 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
   const dismiss = () => scheduleOnUI(settle, -1);
   const sheetStyle = useAnimatedStyle(() => {
     const progress = position.get();
-    return {
-      height: collapsedHeight + Math.min(1, Math.max(0, progress)) * expandDistance,
-      transform: [{ translateY: Math.max(0, -progress) * collapsedHeight }],
-    };
+    const visibleExpansion = Math.min(1, progress) * expandDistance;
+    return { transform: [{ translateY: reducedMotion
+      ? (expanded ? 0 : expandDistance)
+      : expandDistance - (progress >= 0 ? visibleExpansion : 0) + Math.max(0, -progress) * collapsedHeight
+    }] };
   });
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: interpolate(position.get(), [-1, 0], [0, 0.42], Extrapolation.CLAMP),
   }));
   const dividerStyle = useAnimatedStyle(() => ({ opacity: scrollOffset.get() > 1 ? 1 : 0 }));
+  const onSheetScroll = useAnimatedScrollHandler((event) => {
+    scrollOffset.set(event.contentOffset.y + (event.contentInset?.top ?? 0));
+  });
 
   // Existing drawers pass a vertical ScrollView directly or inside a layout View.
   function connectScrollView(nodes: ReactNode): ReactNode[] | undefined {
@@ -158,26 +223,57 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
         const nested = connectScrollView(child.props.children);
         if (nested) return replace(cloneElement(child, {}, nested));
       }
-      if (!isValidElement<ScrollViewProps>(child) || child.type !== ScrollView || child.props.horizontal) continue;
+      if (!isValidElement<ScrollProps>(child) || child.type !== ScrollView || child.props.horizontal || child.props.onScroll) continue;
       return replace(
         <GestureDetector key={child.key} gesture={scrollGesture} touchAction="pan-y">
-          {cloneElement(child, {
-            scrollEventThrottle: child.props.scrollEventThrottle ?? 16,
-            onScroll: (event) => {
-              const { contentOffset, contentInset } = event.nativeEvent;
-              scrollOffset.set(contentOffset.y + (contentInset?.top ?? 0));
-              child.props.onScroll?.(event);
-            },
-          })}
+          <SheetScrollView {...child.props} scrollEventThrottle={16} onScroll={onSheetScroll} />
         </GestureDetector>
       );
     }
     return undefined;
   }
 
+  const sheetNode = (
+    <Animated.View accessibilityViewIsModal style={[styles.sheet, { height: collapsedHeight + expandDistance }, sheetStyle]}>
+      <View style={{
+        height: expanded ? collapsedHeight + expandDistance : collapsedHeight,
+        paddingBottom: keyboardHeight > 0 ? Math.max(insets.bottom, 12) : insets.bottom,
+      }}>
+        <GestureDetector gesture={headerPan}>
+          <View style={styles.header} collapsable={false}>
+            <View style={styles.handle} />
+            {(title || showCloseButton || expandDistance > 0) && (
+              <View style={styles.headerRow}>
+                {title ? <Text accessibilityRole="header" style={styles.title}>{title}</Text> : <View style={styles.body} />}
+                {expandDistance > 0 && (
+                  <Button variant="ghost" size="sm" accessibilityState={{ expanded }}
+                    onPress={() => scheduleOnUI(settle, expanded ? 0 : 1)}>
+                    <Text>{expanded ? '收起' : '展开'}</Text>
+                  </Button>
+                )}
+                {showCloseButton && (
+                  <Button variant="ghost" size="icon" accessibilityLabel="关闭面板" onPress={dismiss}>
+                    <X size={18} color={colors.textSecondary} />
+                  </Button>
+                )}
+              </View>
+            )}
+            <Animated.View pointerEvents="none" style={[styles.divider, dividerStyle]} />
+          </View>
+        </GestureDetector>
+        <View style={styles.body}>{connectScrollView(children) ?? children}</View>
+      </View>
+    </Animated.View>
+  );
+
   return (
-    <Modal transparent animationType="none" onRequestClose={dismiss}>
-      <GestureHandlerRootView style={styles.root}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={dismiss} onDismiss={onDismiss}>
+      <GestureHandlerRootView style={styles.body} onLayout={android ? ({ nativeEvent: { layout } }) => {
+        if (!Keyboard.isVisible() && layout.height >= screenHeight - insets.top - insets.bottom - 24) {
+          setUnoccludedHeight(layout.height);
+        }
+        setViewportHeight(layout.height);
+      } : undefined}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable
             accessibilityRole="button"
@@ -188,31 +284,21 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
-        <Animated.View accessibilityViewIsModal style={[styles.sheet, { paddingBottom: insets.bottom }, sheetStyle]}>
-          <GestureDetector gesture={headerPan}>
-            <View style={styles.header}>
-              <View style={styles.handle} />
-              {(title || showCloseButton || expandDistance > 0) && (
-                <View style={styles.headerRow}>
-                  {title ? <Text accessibilityRole="header" style={styles.title}>{title}</Text> : <View style={styles.body} />}
-                  {expandDistance > 0 && (
-                    <Button variant="ghost" size="sm" accessibilityState={{ expanded }}
-                      onPress={() => scheduleOnUI(settle, expanded ? 0 : 1)}>
-                      <Text>{expanded ? '收起' : '展开'}</Text>
-                    </Button>
-                  )}
-                  {showCloseButton && (
-                    <Button variant="ghost" size="icon" accessibilityLabel="关闭面板" onPress={dismiss}>
-                      <X size={18} color={colors.textSecondary} />
-                    </Button>
-                  )}
-                </View>
-              )}
-              <Animated.View pointerEvents="none" style={[styles.divider, dividerStyle]} />
-            </View>
-          </GestureDetector>
-          <View style={styles.body}>{connectScrollView(children) ?? children}</View>
-        </Animated.View>
+        {Platform.OS === 'android' ? (
+          <View pointerEvents="box-none" style={[styles.root, { marginBottom: keyboardOffset }]}>
+            {sheetNode}
+          </View>
+        ) : (
+          <KeyboardAvoidingView
+            behavior="height"
+            enabled
+            pointerEvents="box-none"
+            style={styles.root}
+            onLayout={({ nativeEvent: { layout } }) => setViewportHeight(layout.height)}
+          >
+            {sheetNode}
+          </KeyboardAvoidingView>
+        )}
       </GestureHandlerRootView>
     </Modal>
   );
@@ -221,9 +307,9 @@ function Sheet({ onClose, title, height, allowExpand = false, showCloseButton = 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl },
-  header: { minHeight: 48, paddingTop: 6, paddingHorizontal: spacing.lg },
-  handle: { alignSelf: 'center', width: 36, height: 4, borderRadius: radii.pill, backgroundColor: colors.textMuted },
+  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30 },
+  header: { minHeight: 48, paddingTop: 10, paddingHorizontal: spacing.lg },
+  handle: { alignSelf: 'center', width: 34, height: 4, borderRadius: radii.pill, backgroundColor: colors.border },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 40 },
   title: { flex: 1, color: colors.ink, fontSize: 16, fontWeight: '700' },
   divider: { position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },

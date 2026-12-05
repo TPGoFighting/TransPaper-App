@@ -1,16 +1,15 @@
-import { ChevronRight } from 'lucide-react-native';
-import { View } from 'react-native';
+import { memo } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PressableScale } from '@/components/motion/PressableScale';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
+import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type PaperCardProps = {
-  paper: Pick<PaperSummary, 'title'> & Partial<Omit<PaperSummary, 'title'>>;
-  onPress: () => void;
+  paper: Pick<PaperSummary, 'id' | 'title'> & Partial<Omit<PaperSummary, 'id' | 'title'>>;
+  onPress: (id: string) => void;
   progress?: { answered: number; wrong: number };
   showSource?: boolean;
 };
@@ -19,47 +18,34 @@ export function getPaperSchool(paper: Partial<Pick<PaperSummary, 'id' | 'school'
   return paper.school?.trim() || (paper.id?.startsWith('njupt-') ? '南京邮电大学' : '通用');
 }
 
-export function PaperCard({ paper, onPress, progress, showSource = true }: PaperCardProps) {
+export const PaperCard = memo(function PaperCard({ paper, onPress, progress, showSource = true }: PaperCardProps) {
   const { colors } = useTheme();
   const total = Math.max(0, paper.questionCount ?? 0);
   const answered = Math.min(Math.max(progress?.answered ?? 0, 0), total);
   const wrong = progress?.wrong ?? 0;
-  const metadata = [...new Set([
-    paper.subject?.trim(),
-    getPaperSchool(paper),
-    total > 0 && `${total} 题`,
-    !!paper.totalPoints && paper.totalPoints > 0 && `${paper.totalPoints} 分`,
-    !!paper.durationMinutes && paper.durationMinutes > 0 && `${paper.durationMinutes} 分钟`,
-  ].filter(Boolean))].join(' · ');
+  const isMock = paper.generationKind === 'mock-material' || paper.generationKind === 'mock-paper';
+  const source = showSource && (isMock ? '模拟' : paper.isSample ? '样例' : paper.isSample === false ? '自建' : '');
+  const count = answered > 0 ? `${answered}/${total}` : total > 0 ? `${total} 题` : '';
 
   return (
-    <PressableScale onPress={onPress}>
-      <Card className="gap-1 p-3">
-        <View className="flex-row items-center gap-2">
-          <Text className="min-w-0 flex-1 text-[15px] leading-5 font-bold" numberOfLines={2}>{paper.title}</Text>
-          {showSource && paper.isSample !== undefined && (
-            <Badge variant={paper.isSample ? 'blue' : 'outline'} className="shrink-0 self-center">
-              <Text numberOfLines={1}>{paper.isSample ? '样例' : '自建'}</Text>
-            </Badge>
-          )}
-          <ChevronRight color={colors.textSecondary} size={16} />
+    <PressableScale onPress={() => onPress(paper.id)}
+      accessibilityLabel={[paper.title, source, count, wrong > 0 && `错 ${wrong} 题`].filter(Boolean).join('，')}
+      style={[styles.row, { borderBottomColor: colors.border }]}>
+      <View className="flex-row items-center gap-3">
+        <Text className="min-w-0 flex-1 text-[15.5px] leading-[22px] font-medium" numberOfLines={2}>{paper.title}</Text>
+        {!!count && <Text className="shrink-0 text-xs text-text-secondary tabular-nums">{count}</Text>}
+      </View>
+      {answered > 0 && (
+        <View className="flex-row items-center gap-3">
+          <ProgressLine value={answered} total={total} style={styles.progress} />
+          {wrong > 0 && <Text className="text-xs text-red-text tabular-nums">错 {wrong}</Text>}
         </View>
-
-        <Text className="text-xs leading-4 text-text-secondary tabular-nums" numberOfLines={1}>{metadata}</Text>
-        {answered > 0 && (
-          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text className="text-xs font-semibold text-blue-text tabular-nums">已答 {answered}/{total}</Text>
-            <View
-              className="h-[3px] min-w-8 flex-1 overflow-hidden rounded-full bg-blue-surface"
-              accessibilityRole="progressbar"
-              accessibilityLabel="答题进度"
-              accessibilityValue={{ min: 0, max: total, now: answered }}>
-              <View className="h-full rounded-full bg-blue-accent" style={{ width: `${answered / total * 100}%` }} />
-            </View>
-            {wrong > 0 && <Badge variant="red" className="self-center border-transparent"><Text>错 {wrong} 题</Text></Badge>}
-          </View>
-        )}
-      </Card>
+      )}
     </PressableScale>
   );
-}
+});
+
+const styles = StyleSheet.create({
+  row: { gap: 9, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  progress: { flex: 1 },
+});

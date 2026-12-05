@@ -1,46 +1,87 @@
-import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
-import * as ImagePicker from 'expo-image-picker';
-import { router } from 'expo-router';
-import { Camera, ClipboardPaste, FileUp, Images, type LucideIcon } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AppState, Keyboard, type ScrollView, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router, useIsFocused } from 'expo-router';
+import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, type LucideIcon } from 'lucide-react-native';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
+import { AppState, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, {
+  cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle,
+  useReducedMotion, useSharedValue, withRepeat, withTiming,
+} from 'react-native-reanimated';
 
-import { fetchJobStatus, uploadPaperFile, uploadPaperText, type JobState } from '@/api/tpaper';
+import {
+  fetchJobStatus,
+  uploadPaperFile,
+  uploadPaperText,
+  type JobState,
+  type MockDifficulty,
+  type MockScale,
+  type UploadMode,
+  type UploadOptions,
+} from '@/api/tpaper';
+import { MockChoice, MockConfigControls, MockFocusNoteInput } from '@/components/MockConfigControls';
+import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PipelineProgressCard } from '@/components/PipelineProgressCard';
+import { DragSheet } from '@/components/motion/DragSheet';
+import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Input } from '@/components/ui/Input';
 import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
+import { useWorkbenchAction, type WorkbenchAction } from '@/context/WorkbenchActionContext';
 import { sendPaperReadyNotification } from '@/lib/notifications';
+import { pickWorkbenchFile, type PickedWorkbenchFile, type WorkbenchSelection } from '@/lib/workbench-picker';
 import { recordRecentPaper, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const documentTypes = [
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'image/*',
-  'text/plain',
-];
 const pollInterval = 2500;
 const maxPolls = 720;
 
-type UploadFile = Parameters<typeof uploadPaperFile>[0];
+export type WorkMode = 'transcribe' | 'mock';
+const accordion = LinearTransition.springify().damping(18);
+const drawerIn = FadeIn.duration(180);
+const drawerOut = FadeOut.duration(140);
+const workshopModes = [
+  { key: 'transcribe', label: '原卷转录' },
+  { key: 'mock', label: 'AI 生成模拟卷' },
+] as const;
+const difficultyLabels: Record<MockDifficulty, string> = { easy: '基础', standard: '标准', hard: '拔高' };
+const scaleLabels: Record<MockScale, string> = { quiz: '10 题', standard: '20 题', match: '与原卷一致' };
+type MockSource = 'mock-material' | 'mock-paper' | 'existing-paper';
 
-export function UploadWorkbench({ onPaperReady, scrollRef }: {
+export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, children }: {
+  workMode: WorkMode;
+  onWorkModeChange: (mode: WorkMode) => void;
   onPaperReady: () => void;
+  onReveal: () => void;
   scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
+  workshopOpen?: boolean;
+  onWorkshopOpenChange?: (open: boolean) => void;
+  children?: ReactNode;
 }) {
+  const { colors } = useTheme();
   const { showToast } = useToast();
+  const [mockSource, setMockSource] = useState<MockSource>('mock-material');
+  const [difficulty, setDifficulty] = useState<MockDifficulty>('standard');
+  const [scale, setScale] = useState<MockScale>('standard');
+  const [focusNote, setFocusNote] = useState('');
+  const [configOpen, setConfigOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(workshopOpen === undefined);
+  const open = workshopOpen ?? localOpen;
+  const setOpen = onWorkshopOpenChange ?? setLocalOpen;
+  const openMockAfterDismiss = useRef(false);
+  const [focusNoteExpanded, setFocusNoteExpanded] = useState(false);
+  const [mockSheetOpen, setMockSheetOpen] = useState(false);
+
   const [showText, setShowText] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [importStatus, setImportStatus] = useState<'selecting' | 'uploading' | 'submittingText'>();
-  const [pendingFile, setPendingFile] = useState<UploadFile>();
+  const [pendingFile, setPendingFile] = useState<PickedWorkbenchFile>();
   const [textSubmitFailed, setTextSubmitFailed] = useState(false);
-  const { activeJob, setActiveJob, setGenerating, restoring, restoreFailed } = useActiveGeneration();
+  const { activeJob, setActiveJob, setGenerating, restoring, restoreFailed, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [job, setJob] = useState<JobState | null>(null);
   const [readyId, setReadyId] = useState<string>();
   const [paused, setPaused] = useState(false);
@@ -48,25 +89,41 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
   const [error, setError] = useState<string>();
   const visibleError = error ?? (restoreFailed ? '无法读取上次的生成任务' : '');
   const submitting = useRef(false);
-  const textForm = useRef<ComponentRef<typeof View>>(null);
+  const sheetScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const textFocused = useRef(false);
+  const revealNewDraft = useRef(false);
+  const focused = useIsFocused();
+  const { pending, consume } = useWorkbenchAction();
+  const reduced = useReducedMotion();
+
+  const close = useCallback(() => {
+    Keyboard.dismiss();
+    setOpen(false);
+  }, [setOpen]);
+
+  const finishClose = useCallback(() => {
+    if (!openMockAfterDismiss.current) return;
+    openMockAfterDismiss.current = false;
+    setMockSheetOpen(true);
+  }, []);
 
   const revealTextForm = useCallback(() => {
-    requestAnimationFrame(() => {
-      if (!textFocused.current) return;
-      const scroll = scrollRef.current;
-      const content = scroll?.getInnerViewRef();
-      if (!scroll || !content) return;
-      textForm.current?.measureLayout(content, (_x, y) => {
-        if (textFocused.current) scroll.scrollTo({ y: Math.max(0, y - 12), animated: true });
-      });
-    });
-  }, [scrollRef]);
+    sheetScroll.current?.scrollToEnd({ animated: false });
+  }, []);
 
   useEffect(() => {
-    const subscription = Keyboard.addListener('keyboardDidShow', revealTextForm);
+    if (!open) return;
+    const subscription = Keyboard.addListener('keyboardDidShow', () => {
+      if (textFocused.current) revealTextForm();
+    });
     return () => subscription.remove();
-  }, [revealTextForm]);
+  }, [open, revealTextForm]);
+
+  useEffect(() => {
+    if (globalSubmitting || !focused || !activeJob || readyId) return;
+    close();
+    onReveal();
+  }, [activeJob, close, focused, globalSubmitting, onReveal, readyId]);
 
   useEffect(() => {
     if (!activeJob || paused || readyId) return;
@@ -130,6 +187,9 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
               isSample: Boolean(sampleId),
               school: paper?.school,
               accessTier: paper?.accessTier,
+              generationKind: paper?.generationKind,
+              sourcePaperId: paper?.sourcePaperId,
+              difficulty: paper?.difficulty,
             });
             await saveActiveJob(null);
           } catch {
@@ -189,7 +249,7 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
   }, [activeJob, onPaperReady, paused, readyId, setActiveJob, setGenerating, showToast]);
 
   async function submit(status: typeof importStatus, select: () => Promise<ActiveJob | null>) {
-    if (restoring || busy || activeJob || submitting.current) return;
+    if (restoring || busy || activeJob || submitting.current || !beginSubmission()) return;
     submitting.current = true;
     setBusy(true);
     setImportStatus(status);
@@ -215,41 +275,40 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
       submitting.current = false;
       setBusy(false);
       setImportStatus(undefined);
+      endSubmission();
     }
   }
 
-  async function uploadFile(file: UploadFile) {
+  function getUploadOptions(mode = workMode): UploadOptions | undefined {
+    if (mode !== 'mock') return undefined;
+    const effectiveMode: UploadMode = mockSource === 'mock-paper' ? 'mock-paper' : 'mock-material';
+    const effectiveScale: MockScale = effectiveMode === 'mock-material' && scale === 'match' ? 'standard' : scale;
+    return {
+      mode: effectiveMode,
+      mockConfig: {
+        difficulty,
+        scale: effectiveScale,
+        ...(focusNote.trim() ? { focusNote: focusNote.trim() } : {}),
+      },
+    };
+  }
+
+  async function uploadFile(file: PickedWorkbenchFile, mode = workMode) {
     setPendingFile(file);
     setImportStatus('uploading');
-    const receipt = await uploadPaperFile(file);
-    return { jobId: receipt.jobId, fileName: receipt.fileName || file.name };
+    const options = getUploadOptions(mode);
+    const receipt = await uploadPaperFile({ ...file, options });
+    return {
+      jobId: receipt.jobId,
+      fileName: receipt.fileName || file.name,
+      ...(options?.mode && { mode: options.mode }),
+    };
   }
 
-  function chooseFile() {
+  function chooseImport(kind: 'file' | 'camera' | 'photos', mode = workMode, selection?: WorkbenchSelection) {
     void submit('selecting', async () => {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: documentTypes,
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled) return null;
-      const { uri, name, mimeType } = result.assets[0];
-      return uploadFile({ uri, name, mimeType });
-    });
-  }
-
-  function chooseImage(camera: boolean) {
-    void submit('selecting', async () => {
-      if (camera) {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) throw new Error('请在系统设置中允许相机权限');
-      }
-      const openPicker = camera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
-      const result = await openPicker({ mediaTypes: ['images'], quality: 0.8 });
-      if (result.canceled) return null;
-
-      const { uri, fileName, mimeType } = result.assets[0];
-      const name = fileName || uri.split('/').pop() || '试卷.jpg';
-      return uploadFile({ uri, name, mimeType });
+      const file = await (selection ?? pickWorkbenchFile(kind));
+      return file ? uploadFile(file, mode) : null;
     });
   }
 
@@ -257,9 +316,14 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
     const text = draft.trim();
     if (!text) return;
     Keyboard.dismiss();
+    const options = getUploadOptions();
     void submit('submittingText', async () => {
-      const receipt = await uploadPaperText(text);
-      return { jobId: receipt.jobId, fileName: receipt.fileName || '文本试卷' };
+      const receipt = await uploadPaperText(text, options);
+      return {
+        jobId: receipt.jobId,
+        fileName: receipt.fileName || (options?.mode === 'mock-material' ? '学习资料' : '文本试卷'),
+        ...(options?.mode && { mode: options.mode }),
+      };
     });
   }
 
@@ -288,113 +352,311 @@ export function UploadWorkbench({ onPaperReady, scrollRef }: {
     }
   }
 
-  const disabled = restoring || busy;
+  const runAction = useEffectEvent((action: WorkbenchAction, selection?: WorkbenchSelection) => {
+    onReveal();
+    if (action === 'open' || action === 'mock' || action === 'transcribe') {
+      if (action !== 'open') onWorkModeChange(action);
+      setOpen(true);
+      return;
+    }
+    if (activeJob || globalSubmitting || submitting.current) {
+      showToast('当前有试卷任务，请先处理该任务', 'error');
+      return;
+    }
+    const mode = workMode === 'mock' && mockSource === 'existing-paper' ? 'transcribe' : workMode;
+    if (mode !== workMode) onWorkModeChange(mode);
+    if (action === 'paste') {
+      revealNewDraft.current = !showText;
+      setShowText(true);
+      setFocusNoteExpanded(false);
+      setOpen(true);
+    } else {
+      setOpen(true);
+      chooseImport(action, mode, selection);
+    }
+  });
+
+  useEffect(() => {
+    if (!focused || !pending || restoring) return;
+    const frame = requestAnimationFrame(() => {
+      if (consume(pending)) runAction(pending.action, pending.selection);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [consume, focused, pending, restoring]);
+
+  const disabled = restoring || busy || globalSubmitting;
   const importMessage = importStatus === 'selecting' ? '正在选择文件…'
     : importStatus === 'uploading' ? `正在上传 ${pendingFile?.name ?? ''}`
       : importStatus === 'submittingText' ? '正在提交文本…' : '';
 
+  const layout = reduced ? undefined : accordion;
+  const entering = reduced ? undefined : drawerIn;
+  const exiting = reduced ? undefined : drawerOut;
+  const showStatus = !!(activeJob || readyId || paused || visibleError || importStatus || globalSubmitting);
+  const retryInSheet = Boolean(pendingFile || (textSubmitFailed && showText));
+  const ConfigIcon = configOpen ? ChevronUp : ChevronDown;
+
   return (
-    <View className="gap-2">
-      {activeJob ? (
-        <PipelineProgressCard
-          job={job}
-          paused={paused}
-          onStart={readyId ? () => {
-            router.push({ pathname: '/paper/[slug]', params: { slug: readyId, start: '1' } });
-            reset();
-          } : undefined}
-        />
-      ) : (
-        <>
-          <Text accessibilityRole="header" className="text-[15px] leading-5 font-bold">导入试卷</Text>
-          <View className="gap-2">
-            <View className="flex-row gap-2">
-              <ImportButton Icon={FileUp} title="导入文件" formats="PDF / Word / TXT"
-                disabled={disabled} onPress={chooseFile} />
-              <ImportButton Icon={ClipboardPaste} title="粘贴文本" expanded={showText}
-                disabled={disabled} onPress={() => {
-                  if (showText) Keyboard.dismiss();
-                  setShowText(!showText);
-                }} />
-            </View>
-            <View className="flex-row gap-2">
-              <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImage(true)} />
-              <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImage(false)} />
-            </View>
-            {!!importMessage && (
-              <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
-            )}
-            {!!error && pendingFile && !busy && (
-              <View className="flex-row items-center gap-2">
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-sm font-semibold" numberOfLines={2}>{pendingFile.name}</Text>
-                  <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>
+    <>
+      <Animated.View layout={layout} style={styles.heroBody}>
+        <Animated.View key={showStatus ? 'status' : 'paper'} entering={entering}>
+          {showStatus ? (
+            <View className="gap-3">
+              {activeJob && (
+                <PipelineProgressCard
+                  job={job}
+                  isMock={activeJob.mode === 'mock-material' || activeJob.mode === 'mock-paper'}
+                  paused={paused}
+                  onStart={readyId ? () => {
+                    router.push({ pathname: '/paper/[slug]', params: { slug: readyId, start: '1' } });
+                    reset();
+                  } : undefined}
+                />
+              )}
+              {!!importMessage && <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>}
+              {!activeJob && !importMessage && globalSubmitting && (
+                <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">正在启动生成任务…</Text>
+              )}
+              {reconnecting && (
+                <Text accessibilityLiveRegion="polite" className="text-sm text-orange-text">网络波动，正在自动重连…</Text>
+              )}
+              {!!visibleError && <Text accessibilityRole="alert" className="text-sm text-red-text">{visibleError}</Text>}
+              {retryInSheet && !busy && !activeJob && (
+                <Button variant="outline" className="rounded-full" onPress={() => setOpen(true)}><Text>重试</Text></Button>
+              )}
+              {paused && (
+                <View className="flex-row flex-wrap gap-2">
+                  <Button disabled={disabled} variant="secondary" onPress={() => {
+                    if (submitting.current) return;
+                    setError('');
+                    setPaused(false);
+                  }}><Text>重新查询</Text></Button>
+                  <Button disabled={disabled} variant="destructive" onPress={clearPausedJob}><Text>从本机移除</Text></Button>
                 </View>
-                <Button variant="outline" size="sm" disabled={disabled}
-                  onPress={() => void submit('uploading', () => uploadFile(pendingFile))}>
-                  <Text>重试</Text>
-                </Button>
-              </View>
-            )}
-          </View>
-          {showText && (
-            <Card ref={textForm} collapsable={false} className="gap-2 px-3 py-3">
-              <Input
-                accessibilityLabel="试卷文本"
-                placeholder="在此粘贴试卷文本"
-                value={draft}
-                onChangeText={setDraft}
-                onFocus={() => {
-                  textFocused.current = true;
-                  if (Keyboard.isVisible()) revealTextForm();
-                }}
-                onBlur={() => { textFocused.current = false; }}
-                editable={!disabled}
-                multiline
-                textAlignVertical="top"
-                className="min-h-28 max-h-40 bg-surface-subtle"
-              />
-              {textSubmitFailed && <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>}
-              <View className="flex-row items-center gap-2">
-                <Button variant="ghost" size="sm" disabled={disabled || !draft} onPress={() => setDraft('')}>
-                  <Text className="text-xs text-text-secondary">清空文本</Text>
-                </Button>
-                <Button className="flex-1" disabled={disabled || !draft.trim()} onPress={sendText}>
-                  <Text>{textSubmitFailed ? '重试' : '生成交互试卷'}</Text>
-                </Button>
-              </View>
-            </Card>
-          )}
-        </>
-      )}
-      {reconnecting && (
-        <Text accessibilityLiveRegion="polite" className="text-sm text-orange-text">网络波动，正在自动重连…</Text>
-      )}
-      {!!visibleError && !(error && (pendingFile || (textSubmitFailed && showText))) && (
-        <Text accessibilityRole="alert" className="text-sm text-red-text">{visibleError}</Text>
-      )}
-      {paused && (
-        <View className="flex-row flex-wrap gap-2">
-          <Button disabled={disabled} variant="secondary" onPress={() => {
-            if (submitting.current) return;
-            setError('');
-            setPaused(false);
+              )}
+              {visibleError && !activeJob && !retryInSheet && !busy && (
+                <Button variant="outline" className="rounded-full" onPress={() => setOpen(true)}><Text>打开制卷工坊</Text></Button>
+              )}
+            </View>
+          ) : children}
+        </Animated.View>
+      </Animated.View>
+
+      <DragSheet visible={open && focused} title="制卷工坊" height={560} allowExpand onClose={close} onDismiss={finishClose}>
+        <ScrollView ref={sheetScroll} style={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          contentContainerStyle={styles.sheetContent} onContentSizeChange={() => {
+            if (!showText || !revealNewDraft.current) return;
+            revealNewDraft.current = false;
+            revealTextForm();
           }}>
-            <Text>重新查询</Text>
-          </Button>
-          <Button disabled={disabled} variant="destructive" onPress={clearPausedJob}>
-            <Text>从本机移除</Text>
-          </Button>
-        </View>
-      )}
+          <WorkshopOrb active={open && focused} />
+          <SegmentedControl options={workshopModes} value={workMode} onChange={onWorkModeChange} disabled={disabled || !!activeJob} />
+          {!!activeJob && !readyId && <Text className="text-sm text-text-secondary">当前有试卷任务，请先处理该任务</Text>}
+          {!!readyId && (
+            <Button className="rounded-full" onPress={() => {
+              close();
+              router.push({ pathname: '/paper/[slug]', params: { slug: readyId, start: '1' } });
+              reset();
+            }}><Text>开始答题</Text></Button>
+          )}
+          {!activeJob && (
+            <Animated.View layout={layout} style={styles.controls}>
+              {workMode === 'mock' && (
+                <Animated.View layout={layout} style={styles.controls}>
+                  <View className="flex-row gap-1.5" accessibilityRole="radiogroup" aria-label="模拟卷来源">
+                    {([
+                      { key: 'mock-material', label: '学习资料', Icon: BookOpen },
+                      { key: 'mock-paper', label: '往年真题', Icon: FileText },
+                      { key: 'existing-paper', label: '站内试卷', Icon: Library },
+                    ] as const).map(({ key, label, Icon }) => {
+                      const selected = mockSource === key;
+                      return (
+                        <MockChoice
+                          key={key}
+                          label={label}
+                          selected={selected}
+                          disabled={disabled}
+                          icon={<Icon size={13} color={selected ? colors.blueText : colors.textSecondary} />}
+                          onPress={() => {
+                            setMockSource(key);
+                            if (key === 'mock-material' && scale === 'match') setScale('standard');
+                            if (key !== 'mock-material' && scale === 'standard') setScale('match');
+                            if (key === 'existing-paper') setShowText(false);
+                          }}
+                        />
+                      );
+                    })}
+                  </View>
+                  {mockSource !== 'existing-paper' ? (
+                    <Animated.View layout={layout}>
+                      <DirectoryRow label="出题参数" detail={`${difficultyLabels[difficulty]} · ${scaleLabels[scale]}`}
+                        expanded={configOpen} disabled={disabled} onPress={() => {
+                          if (configOpen) Keyboard.dismiss();
+                          setConfigOpen(!configOpen);
+                        }} disclosure={<ConfigIcon size={15} color={colors.textMuted} />} />
+                      {configOpen && (
+                        <Animated.View entering={entering} exiting={exiting} style={styles.config}>
+                          <MockConfigControls
+                            difficulty={difficulty}
+                            onDifficultyChange={setDifficulty}
+                            scale={scale}
+                            onScaleChange={setScale}
+                            allowMatch={mockSource === 'mock-paper'}
+                            disabled={disabled}
+                          />
+                          {focusNoteExpanded || focusNote ? (
+                            <MockFocusNoteInput
+                              value={focusNote}
+                              onChangeText={setFocusNote}
+                              editable={!disabled}
+                              autoFocus={focusNoteExpanded}
+                              onBlur={() => setFocusNoteExpanded(false)}
+                            />
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              className="min-h-7 self-start px-1 py-0.5"
+                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              accessibilityState={{ expanded: false }}
+                              disabled={disabled}
+                              onPress={() => setFocusNoteExpanded(true)}
+                            >
+                              <Text className="text-xs text-text-secondary">+ 补充要求</Text>
+                            </Button>
+                          )}
+                        </Animated.View>
+                      )}
+                    </Animated.View>
+                  ) : (
+                    <Button className="min-h-12 rounded-full" disabled={disabled} onPress={() => {
+                      openMockAfterDismiss.current = true;
+                      close();
+                    }}><Text>选择站内试卷并生成</Text></Button>
+                  )}
+                </Animated.View>
+              )}
+              {!(workMode === 'mock' && mockSource === 'existing-paper') && (
+                <Animated.View layout={layout} style={styles.controls}>
+                  <View className="flex-row gap-2">
+                    <ImportButton Icon={FileUp} title="导入文件" detail="PDF / Word"
+                      disabled={disabled} onPress={() => chooseImport('file')} />
+                    <ImportButton Icon={ClipboardPaste} title="粘贴文本" expanded={showText}
+                      disabled={disabled} onPress={() => {
+                        if (showText) Keyboard.dismiss();
+                        revealNewDraft.current = !showText;
+                        setShowText(!showText);
+                      }} />
+                  </View>
+                  <View className="flex-row gap-2">
+                    <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImport('camera')} />
+                    <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImport('photos')} />
+                  </View>
+                  {!!importMessage && (
+                    <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
+                  )}
+                  {!!error && pendingFile && !busy && (
+                    <View className="flex-row items-center gap-2">
+                      <View className="min-w-0 flex-1 gap-0.5">
+                        <Text className="text-sm font-semibold" numberOfLines={2}>{pendingFile.name}</Text>
+                        <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>
+                      </View>
+                      <Button variant="outline" size="sm" disabled={disabled}
+                        onPress={() => void submit('uploading', () => uploadFile(pendingFile))}>
+                        <Text>重试</Text>
+                      </Button>
+                    </View>
+                  )}
+                </Animated.View>
+              )}
+              {showText && !(workMode === 'mock' && mockSource === 'existing-paper') && (
+                <Animated.View layout={layout} entering={entering} exiting={exiting}>
+                  <View className="gap-2">
+                    <Input
+                      accessibilityLabel={workMode === 'mock' ? '学习资料或真题文本' : '试卷文本'}
+                      placeholder={workMode === 'mock'
+                        ? (mockSource === 'mock-material' ? '在此粘贴学习资料、笔记或复习要点' : '在此粘贴往年真题文本')
+                        : '在此粘贴试卷文本'}
+                      value={draft}
+                      onChangeText={setDraft}
+                      onFocus={() => {
+                        textFocused.current = true;
+                        if (Keyboard.isVisible()) revealTextForm();
+                      }}
+                      onBlur={() => { textFocused.current = false; }}
+                      editable={!disabled}
+                      multiline
+                      textAlignVertical="top"
+                      className="min-h-28 max-h-40 bg-surface-subtle"
+                    />
+                    {textSubmitFailed && <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>}
+                    <View className="flex-row items-center gap-2">
+                      <Button variant="ghost" size="sm" disabled={disabled || !draft} onPress={() => setDraft('')}>
+                        <Text className="text-xs text-text-secondary">清空文本</Text>
+                      </Button>
+                      <Button className="flex-1" disabled={disabled || !draft.trim()} onPress={sendText}>
+                        <Text>{textSubmitFailed ? '重试' : workMode === 'mock' ? '生成模拟卷' : '生成交互试卷'}</Text>
+                      </Button>
+                    </View>
+                  </View>
+                </Animated.View>
+              )}
+              {!!visibleError && !retryInSheet && (
+                <Text accessibilityRole="alert" className="text-sm text-red-text">{visibleError}</Text>
+              )}
+            </Animated.View>
+          )}
+        </ScrollView>
+      </DragSheet>
+      <MockPaperSheet visible={mockSheetOpen} onClose={() => setMockSheetOpen(false)} />
+    </>
+  );
+}
+
+const orb = require('@/assets/brand3d/b02-orb.jpg');
+
+function WorkshopOrb({ active }: { active: boolean }) {
+  const { colors, isDark } = useTheme();
+  const reduced = useReducedMotion();
+  const float = useSharedValue(0);
+  useEffect(() => {
+    if (!active || reduced) return;
+    float.set(0);
+    float.set(withRepeat(withTiming(-4, { duration: 2200, easing: Easing.inOut(Easing.sin) }), -1, true));
+    return () => cancelAnimation(float);
+  }, [active, float, reduced]);
+  const orbMotion = useAnimatedStyle(() => ({ transform: [{ translateY: reduced ? 0 : float.get() }] }));
+  const haloMotion = useAnimatedStyle(() => ({
+    opacity: reduced ? 0.36 : 0.36 - float.get() * 0.05,
+    transform: [{ scale: reduced ? 1 : 1 - float.get() * 0.025 }],
+  }));
+
+  return (
+    <View accessible={false} aria-hidden style={styles.orbPosition}>
+      <Animated.View style={[styles.halo, { backgroundColor: colors.blueSurface }, haloMotion]} />
+      <Animated.View style={[isDark && styles.darkFrame, orbMotion]}>
+        <Image source={orb} contentFit="cover" style={styles.orb} />
+      </Animated.View>
     </View>
   );
 }
 
-function ImportButton({ Icon, title, formats, onPress, expanded, disabled }: {
+const styles = StyleSheet.create({
+  heroBody: { paddingHorizontal: 24, paddingTop: 4, paddingBottom: 24 },
+  scroll: { flex: 1 },
+  sheetContent: { gap: 14, paddingHorizontal: 24, paddingBottom: 24 },
+  controls: { gap: 10 },
+  config: { gap: 8, paddingVertical: 10 },
+  orbPosition: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', width: 94, height: 94 },
+  orb: { width: 84, height: 84, borderRadius: 999 },
+  darkFrame: { borderRadius: 999, overflow: 'hidden' },
+  halo: { position: 'absolute', width: 90, height: 90, borderRadius: 999 },
+});
+
+function ImportButton({ Icon, title, detail, onPress, expanded, disabled }: {
   Icon: LucideIcon;
   title: string;
-  formats?: string;
+  detail?: string;
   onPress: () => void;
   expanded?: boolean;
   disabled: boolean;
@@ -402,17 +664,15 @@ function ImportButton({ Icon, title, formats, onPress, expanded, disabled }: {
   const { colors } = useTheme();
   return (
     <Button
-      variant={expanded ? 'secondary' : 'outline'}
+      variant="ghost"
       disabled={disabled}
       aria-expanded={expanded}
       onPress={onPress}
-      className="min-h-16 min-w-0 flex-1 justify-start gap-2 rounded-2xl px-2.5 py-2.5">
-      <View className="size-8 shrink-0 items-center justify-center rounded-lg bg-blue-soft">
-        <Icon color={colors.blueAccent} size={18} />
-      </View>
+      className={'min-h-16 min-w-0 flex-1 justify-start gap-2 rounded-2xl px-3 py-2.5 ' + (expanded ? 'bg-blue-soft' : 'bg-surface-subtle')}>
+      <Icon color={colors.textSecondary} size={18} />
       <View className="min-w-0 flex-1">
-        <Text className="text-sm leading-5 font-bold text-ink">{title}</Text>
-        {!!formats && <Text className="text-xs leading-4 font-normal text-text-secondary">{formats}</Text>}
+        <Text className="text-sm leading-5 font-medium text-ink">{title}</Text>
+        {detail && <Text className="text-xs text-text-secondary">{detail}</Text>}
       </View>
     </Button>
   );

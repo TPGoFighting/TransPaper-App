@@ -3,17 +3,18 @@ import * as Haptics from 'expo-haptics';
 import { Check, Flame } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { SparkFlameArt } from '@/components/illustrations/AcademicArtwork';
+import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
+import { DragSheet } from '@/components/motion/DragSheet';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT } from '@/components/motion/worklets';
-import { Button } from '@/components/ui/Button';
-import { Card, CardTitle } from '@/components/ui/Card';
+import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -49,6 +50,9 @@ export function StreakSparkCard() {
   const userId = session?.user.id;
   const activeAccount = useRef(userId);
   useLayoutEffect(() => { activeAccount.current = userId; }, [userId]);
+  const [open, setOpen] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>();
+  const close = useCallback(() => setOpen(false), []);
   const [today, setToday] = useState(() => new Date());
   const [entries, setEntries] = useState<Checkin[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -192,41 +196,60 @@ export function StreakSparkCard() {
   }
 
   const flameMotion = useAnimatedStyle(() => ({ transform: [{ scale: ignition.get() }] }));
+  const selectedDay = week.find(({ date }) => date === selectedDate);
+  const streakText = loaded ? `已连续 ${streak} 天${lit ? ' · 今日已点亮' : ''}` : '加载中';
   return (
-    <Card className="rounded-3xl border-orange-border">
-      <CardTitle>学习火花</CardTitle>
-      <View className="flex-row items-center gap-2">
-        <View className="size-9 shrink-0 items-center justify-center" accessible={false}>
-          <Animated.View style={flameMotion}>
-            <SparkFlameArt size={36} />
-          </Animated.View>
-          {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
-        </View>
-        <View accessibilityLiveRegion="polite" className="min-w-0 shrink flex-row flex-wrap items-baseline gap-x-1">
-          <Text className="text-sm font-semibold text-text-secondary">连续学习</Text>
-          <Text className="text-2xl leading-7 font-extrabold tabular-nums">{loaded ? streak : '—'}</Text>
-          <Text className="text-sm font-semibold text-text-secondary">天</Text>
-        </View>
-      </View>
-      <View className="gap-1">
-        <Text className="text-sm font-semibold text-text-secondary">本周 · {week.filter(({ checked, future }) => checked && !future).length} 天</Text>
-        <View className="flex-row gap-1">
-          {week.map(({ date, label, checked, future }) => (
-            <View accessible key={date} accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
-              className={`min-h-[42px] min-w-0 flex-1 basis-0 items-center justify-center gap-0.5 rounded-lg border py-1 ${checked ? 'bg-orange-soft' : 'bg-surface-subtle'} ${date === dateKey ? 'border-orange-border' : 'border-transparent'}`}>
-              <Text className={`text-xs font-semibold ${checked ? 'text-orange-text' : 'text-text-secondary'}`}>{label}</Text>
-              <View className="size-3.5 items-center justify-center">
-                {checked ? <Check size={14} color={colors.orange} /> : <View className="size-1.5 rounded-full bg-border" />}
-              </View>
+    <>
+      <DirectoryRow label="连续学习" detail={streakText} expanded={open} onPress={() => {
+        setSelectedDate(undefined);
+        setOpen(true);
+      }} />
+      <DragSheet visible={open} title="连续学习" height={332} onClose={close}>
+        <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+          <View style={styles.flame} accessible={false}>
+            <Animated.View style={flameMotion}>
+              <Flame size={34} color={colors.orange} fill={lit ? colors.orange : colors.orangeSoft} strokeWidth={1.7} />
+            </Animated.View>
+            {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
+          </View>
+          <Text className="text-center text-sm text-text-secondary tabular-nums" accessibilityLiveRegion="polite">
+            {selectedDay
+              ? `${selectedDay.date} · ${selectedDay.checked ? '已打卡' : selectedDay.future ? '未到' : '未打卡'}`
+              : streakText}
+          </Text>
+          <View className="flex-row gap-0.5">
+            {week.map(({ date, label, checked, future }) => (
+              <PressableScale key={date} accessibilityState={{ selected: date === selectedDate }}
+                accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
+                onPress={() => setSelectedDate(date)}
+                style={[styles.day, {
+                  backgroundColor: checked ? colors.orangeSoft : colors.surfaceSubtle,
+                  borderColor: date === selectedDate || date === dateKey ? colors.blueBorder : 'transparent',
+                }]}>
+                <Text className={checked ? 'text-xs font-semibold text-orange-text' : 'text-xs text-text-secondary'}>{label}</Text>
+                <View className="size-3.5 items-center justify-center">
+                  {checked ? <Check size={14} color={colors.orange} /> : <View className="size-1.5 rounded-full bg-border" />}
+                </View>
+              </PressableScale>
+            ))}
+          </View>
+          {lit ? (
+            <View className="min-h-[46px] flex-row items-center justify-center gap-2 rounded-full bg-green-soft">
+              <Check size={17} color={colors.greenText} />
+              <Text accessibilityLiveRegion="polite" className="font-semibold text-green-text">今日已点亮</Text>
             </View>
-          ))}
-        </View>
-      </View>
-      <Button variant="outline" size="default" className={`min-h-10 py-1.5 ${lit ? 'border-green-border bg-green-soft opacity-100' : 'border-orange-border bg-orange-soft'}`}
-        disabled={!loaded || lit || saving} onPress={checkIn}>
-        {lit ? <Check size={18} color={colors.green} /> : <Flame size={18} color={colors.orange} />}
-        <Text accessibilityLiveRegion="polite" className={lit ? 'text-green-text' : 'text-orange-text'}>{lit ? '今日已点亮' : saving ? '打卡中…' : '点亮今日火花'}</Text>
-      </Button>
-    </Card>
+          ) : (
+            <MetallicPillButton label={saving ? '打卡中…' : '点亮今日火花'}
+              disabled={!loaded || saving} onPress={checkIn} />
+          )}
+        </ScrollView>
+      </DragSheet>
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  sheetContent: { paddingHorizontal: 24, paddingBottom: 16, gap: 14 },
+  flame: { width: 62, height: 62, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
+  day: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2, borderWidth: 1, borderRadius: 999 },
+});

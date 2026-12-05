@@ -8,11 +8,11 @@ import {
   GestureDetector, GestureStateManager, ScrollView as RNGHScrollView, usePanGesture,
 } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, cubicBezier, Easing, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion,
+  cancelAnimation, cubicBezier, FadeIn, FadeOut, ReduceMotion, scrollTo, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion,
   useSharedValue, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { BASE_URL, gradeSubjectiveAnswer, type Question, type QuestionOption, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
 import { AnswerSheetDrawer, type AnswerStatus } from '@/components/exam/AnswerSheetDrawer';
@@ -23,6 +23,7 @@ import { hasPaperTranslations } from '@/components/exam/paper-enricher';
 import { PassageCard } from '@/components/exam/PassageCard';
 import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
 import { PressableScale } from '@/components/motion/PressableScale';
+import { ProgressLine } from '@/components/motion/ProgressLine';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT, project, rubberband } from '@/components/motion/worklets';
 import { getResumeQuestionIndex, languagePreferenceKey, type ExamProgress, type ExamState, type NativeSession, type PaperLanguage } from '@/storage/exam-store';
@@ -100,8 +101,11 @@ const scrollOverflowTolerance = 8;
 
 const emptyAnswers: ExamProgress['answers'] = {};
 const lightImpact = Haptics.ImpactFeedbackStyle.Light;
-const cardTurn = { duration: 180, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
+const cardTurn = { duration: 150, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 const pageSpring = { duration: 300, dampingRatio: 0.8, reduceMotion: ReduceMotion.System };
+const modalIn = FadeIn.duration(180);
+const modalOut = FadeOut.duration(140);
+const badgeSpring = { duration: 260, dampingRatio: 0.65 };
 const stampTiming = { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 const chevronTransition = {
   transitionProperty: 'transform',
@@ -170,15 +174,24 @@ function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expecte
   const correct = showResult && expected;
   const wrong = showResult && selected && !expected;
   const accent = correct ? colors.green : wrong ? colors.red : undefined;
+  const border = accent ?? colors.blueAccent;
+  const tint = correct ? colors.greenSoft : wrong ? colors.redSoft : colors.blueSoft;
+  const badgeFill = correct ? colors.greenText : wrong ? colors.redText : colors.blueAccent;
+  const highlighted = !!accent || selected;
   const reduced = useReducedMotion();
   const justAnsweredRef = useRef<'correct' | 'wrong' | undefined>(undefined);
-  const stampScale = useSharedValue(accent ? 1 : 0.15);
+  const highlight = useSharedValue(Number(highlighted));
+  const badgeScale = useSharedValue(1);
   const shake = useSharedValue(0);
 
   useLayoutEffect(() => {
-    const scale = accent ? 1 : 0.15;
-    stampScale.set(reduced || !accent ? scale : withTiming(scale, stampTiming));
-  }, [accent, reduced, stampScale]);
+    const opacity = Number(highlighted);
+    highlight.set(reduced ? opacity : withTiming(opacity, stampTiming));
+    if (!reduced && highlighted) {
+      badgeScale.set(0.88);
+      badgeScale.set(withSpring(1, badgeSpring));
+    }
+  }, [badgeScale, border, highlight, highlighted, reduced]);
 
   useLayoutEffect(() => {
     const verdict = justAnsweredRef.current;
@@ -192,10 +205,8 @@ function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expecte
     }
   });
 
-  const stampStyle = useAnimatedStyle(() => {
-    "worklet";
-    return { transform: [{ scaleY: stampScale.get() }] };
-  });
+  const optionHighlight = useAnimatedStyle(() => ({ opacity: highlight.get() }));
+  const badgeMotion = useAnimatedStyle(() => ({ transform: [{ scale: badgeScale.get() }] }));
   const shakeStyle = useAnimatedStyle(() => {
     "worklet";
     return { transform: [{ translateX: shake.get() }] };
@@ -208,13 +219,19 @@ function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expecte
         disabled={!editable}
         accessibilityState={{ selected }}
         accessibilityLabel={`${option.key}，${text}${secondary ? `，${secondary}` : ''}${correct ? '，正确答案' : wrong ? '，错误选项' : ''}`}
-        onPress={() => { justAnsweredRef.current = onSelect(); }}
-        style={[styles.option, selected && styles.selected, correct && styles.correct, wrong && styles.wrong]}>
-        <Animated.View pointerEvents="none" style={[styles.verdictBar, stampStyle, { backgroundColor: accent ?? 'transparent' }]} />
+        onPress={() => {
+          const verdict = onSelect();
+          justAnsweredRef.current = verdict;
+          if (!verdict) void Haptics.selectionAsync().catch(() => {});
+        }}
+        style={styles.option}>
+        <Animated.View pointerEvents="none" style={[
+          styles.optionHighlight, { borderColor: border, backgroundColor: tint }, optionHighlight,
+        ]} />
         <View style={styles.optionLine}>
-          <View style={[styles.optionKeyBadge, correct && styles.correctBadge, wrong && styles.wrongBadge]}>
-            <Text style={styles.optionKey}>{option.key}</Text>
-          </View>
+          <Animated.View style={[styles.optionKeyBadge, highlighted && { backgroundColor: badgeFill }, badgeMotion]}>
+            <Text style={[styles.optionKey, highlighted && { color: colors.onPrimary }]}>{option.key}</Text>
+          </Animated.View>
           <View style={styles.optionCopy}>
             <MathRichText style={[styles.optionText, bilingual && styles.optionPrimary]} text={text} />
             {!!secondary && <MathRichText style={styles.optionSecondary} text={secondary} />}
@@ -273,14 +290,13 @@ export function NativeExamRunner({
   const [submitError, setSubmitError] = useState('');
   const preparedSubmission = useRef<PreparedSubmission | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
-  const scrollRef = useRef<ComponentRef<typeof RNGHScrollView>>(null);
+  const scrollRef = useAnimatedRef<ComponentRef<typeof RNGHScrollView>>();
   const [error, setError] = useState('');
   const operation = useRef(false);
   const mounted = useRef(true);
   const translateY = useSharedValue(0);
   const questionOpacity = useSharedValue(1);
   const starScale = useSharedValue(1);
-  const trackWidth = useSharedValue(0);
   const scrollY = useSharedValue(0);
   const layoutHeight = useSharedValue(0);
   const contentHeight = useSharedValue(0);
@@ -337,8 +353,6 @@ export function NativeExamRunner({
   const values = blanks?.length ? blankValues(answer, blanks.length) : undefined;
   const answered = useMemo(() => questions.filter(({ id }) => answers[id]?.trim()).length, [answers, questions]);
   const unansweredIndex = answered < questions.length ? questions.findIndex(({ id }) => !answers[id]?.trim()) : -1;
-  const fraction = answered / questions.length;
-  const answerProgress = useSharedValue(fraction);
 
   useEffect(() => {
     mounted.current = true;
@@ -380,10 +394,13 @@ export function NativeExamRunner({
         const bottomEdge = Math.min(viewportTop + viewportSize, keyboard.screenY) - 8;
         const visibleBottom = Math.min(top + inputHeight, top + Math.max(0, bottomEdge - viewportTop));
         const offset = visibleBottom > bottomEdge ? visibleBottom - bottomEdge : Math.min(0, top - viewportTop);
-        if (offset) scroll.scrollTo({ y: Math.max(0, scrollY.get() + offset), animated: true });
+        if (offset) scheduleOnUI(() => {
+          'worklet';
+          scrollTo(scrollRef, 0, Math.max(0, scrollY.get() + offset), !reduceMotion);
+        });
       });
     });
-  }, [scrollY]);
+  }, [reduceMotion, scrollRef, scrollY]);
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => {
@@ -397,18 +414,16 @@ export function NativeExamRunner({
     };
   }, [revealFocusedInput]);
 
-  useEffect(() => {
-    answerProgress.set(reduceMotion ? fraction : withTiming(fraction, { duration: 180, easing: Easing.linear }));
-  }, [answerProgress, fraction, reduceMotion]);
-
   useLayoutEffect(() => {
     scrollY.set(0);
     contentHeight.set(0);
     cancelAnimation(translateY);
     if (lastDirection && !reduceMotion) {
-      translateY.set(lastDirection * 44);
-      questionOpacity.set(0.25);
-      translateY.set(withSpring(0, { ...pageSpring, velocity: entryVelocity, overshootClamping: true }));
+      translateY.set(lastDirection * 8);
+      questionOpacity.set(0.82);
+      translateY.set(entryVelocity
+        ? withSpring(0, { ...pageSpring, duration: 150, velocity: Math.max(-120, Math.min(120, entryVelocity)), overshootClamping: true })
+        : withTiming(0, cardTurn));
       questionOpacity.set(withTiming(1, cardTurn));
     } else {
       translateY.set(0);
@@ -539,11 +554,6 @@ export function NativeExamRunner({
       opacity: questionOpacity.get(),
       transform: [{ translateY: offset }, { scale: 1 - Math.min(0.025, Math.abs(offset) / height * 0.08) }],
     };
-  });
-  const progressStyle = useAnimatedStyle(() => {
-    "worklet";
-    const measured = trackWidth.get();
-    return { opacity: measured > 0 ? 1 : 0, transform: [{ translateX: measured * (answerProgress.get() - 1) }] };
   });
   const starStyle = useAnimatedStyle(() => {
     "worklet";
@@ -775,14 +785,7 @@ export function NativeExamRunner({
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <View
-        style={styles.progressTrack}
-        onLayout={(event) => trackWidth.set(event.nativeEvent.layout.width)}
-        accessibilityRole="progressbar"
-        accessibilityLabel="答题进度"
-        accessibilityValue={{ min: 0, max: questions.length, now: answered }}>
-        <Animated.View style={[styles.progressFill, progressStyle]} />
-      </View>
+      <ProgressLine value={answered} total={questions.length} />
       <View style={styles.top}>
         <Text style={styles.positionBadge} numberOfLines={1} accessibilityLabel={`第 ${index + 1} 题，共 ${questions.length} 题`}>
           {twoDigits(index + 1)}/{twoDigits(questions.length)}
@@ -857,7 +860,7 @@ export function NativeExamRunner({
                 )}
               </View>
               {passage !== undefined && <PassageCard passage={passage} mode="stem" language={lang} />}
-              <View>
+              <View style={styles.questionCard}>
                 <MathRichText interactive accessibilityRole="header" style={styles.stemPrimary} text={primaryStem} />
                 {translation && (
                   <View style={styles.stemTranslation}>
@@ -1006,8 +1009,9 @@ export function NativeExamRunner({
           </PressableScale>
         </View>
       )}
-      <Modal visible={submitOpen} transparent animationType="fade" onRequestClose={closeSubmit}>
-        <View style={styles.submitBackdrop}>
+      <Modal visible={submitOpen} transparent animationType="none" onRequestClose={closeSubmit}>
+        <Animated.View style={styles.submitBackdrop} entering={reduceMotion ? undefined : modalIn}
+          exiting={reduceMotion ? undefined : modalOut}>
           <View accessibilityViewIsModal style={styles.submitPanel}>
             <Text accessibilityRole="header" style={styles.heading}>确认交卷</Text>
             <Text style={styles.submitCount}>已答 {answered} / {questions.length} 题</Text>
@@ -1036,7 +1040,7 @@ export function NativeExamRunner({
               </>
             )}
           </View>
-        </View>
+        </Animated.View>
       </Modal>
       {explanationOpen && canViewExplanation && (
         <ExplanationSheet visible={explanationOpen} onClose={closeExplanation}
@@ -1060,8 +1064,6 @@ export function NativeExamRunner({
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   root: { flex: 1, overflow: 'hidden' },
-  progressTrack: { height: 2.5, backgroundColor: colors.blueSurface, overflow: 'hidden' },
-  progressFill: { ...StyleSheet.absoluteFill, backgroundColor: colors.blueAccent },
   top: {
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12,
     backgroundColor: colors.canvas, minHeight: 40, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
@@ -1081,7 +1083,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   activeMode: { color: colors.blueAccent, backgroundColor: colors.blueSoft, borderRadius: 6 },
   viewport: { flex: 1, overflow: 'hidden' },
   canvas: { flex: 1 },
-  body: { paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
+  body: { paddingHorizontal: 20, paddingVertical: 12, gap: 10 },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badge: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, backgroundColor: colors.blueSoft, color: colors.ink, fontSize: 11, fontWeight: '700' },
   languageGroup: { marginLeft: 'auto', flexDirection: 'row', padding: 2, borderRadius: 18, backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
@@ -1090,37 +1092,33 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   languageLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
   languageSelectedLabel: { color: colors.blueAccent },
   heading: { color: colors.ink, fontSize: 20, fontWeight: '800', lineHeight: 26 },
+  questionCard: { paddingVertical: 16, backgroundColor: colors.canvas },
   stemPrimary: { color: colors.ink, fontSize: 16, fontWeight: '700', lineHeight: 23 },
   stemTranslation: { marginTop: 4 },
   stemSecondary: { color: colors.textSecondary, fontSize: 15, fontWeight: '400', lineHeight: 21 },
   questionImage: { width: '100%', height: 220, backgroundColor: colors.surface },
   answers: { gap: 8 },
-  option: { minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 10, backgroundColor: colors.surface, justifyContent: 'center', overflow: 'hidden' },
-  optionLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  verdictBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
+  option: { minHeight: 52, borderRadius: 16, padding: 16, backgroundColor: colors.surfaceSubtle, justifyContent: 'center', overflow: 'hidden' },
+  optionLine: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  optionHighlight: { ...StyleSheet.absoluteFill, borderRadius: 16, borderWidth: 1.5 },
   optionKeyBadge: {
-    width: 26, height: 26, borderRadius: 5,
-    backgroundColor: colors.surfaceSubtle, alignItems: 'center', justifyContent: 'center',
+    width: 26, height: 26, borderRadius: 13,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center',
   },
   optionKey: { color: colors.ink, fontWeight: '800', fontSize: 13 },
   optionCopy: { flex: 1, minWidth: 0 },
   optionText: { color: colors.ink, fontSize: 14, lineHeight: 20 },
   optionPrimary: { fontWeight: '500' },
   optionSecondary: { color: colors.textSecondary, fontSize: 13.5, fontWeight: '400', lineHeight: 19 },
-  selected: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
-  correct: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },
-  wrong: { backgroundColor: colors.redSoft, borderColor: colors.redBorder },
-  correctBadge: { backgroundColor: colors.greenBorder },
-  wrongBadge: { backgroundColor: colors.redBorder },
   wrongText: { color: colors.red },
   input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 16, color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top' },
-  answerBox: { borderRadius: 12, overflow: 'hidden' },
+  answerBox: { borderRadius: 20, overflow: 'hidden' },
   blankFields: { gap: 8 },
   blankField: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   blankInput: { flex: 1, minHeight: 48, textAlignVertical: 'center' },
   scanLine: { position: 'absolute', top: 0, left: 0, width: '25%', height: 2, backgroundColor: colors.blueAccent },
   draft: { margin: 8, backgroundColor: colors.surfaceSubtle },
-  panel: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  panel: { borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   explanationAction: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
   explanationLabel: { color: colors.blueAccent },
   accordion: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 12 },

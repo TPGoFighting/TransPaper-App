@@ -96,7 +96,7 @@ const subjectArt = {
     ],
   },
   mechanics: {
-    ink: 'orange', tint: 'orangeSoft',
+    ink: 'blueText', tint: 'blueSurface',
     paths: [
       'M12 13m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
       'M14.167 10.5c.722 -1.538 1.156 -3.043 1.303 -4.514c.22 -1.63 -.762 -2.986 -3.47 -2.986s-3.69 1.357 -3.47 2.986c.147 1.471 .581 2.976 1.303 4.514',

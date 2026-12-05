@@ -55,6 +55,22 @@ export interface Question {
   points: number;
 }
 
+export type PaperGenerationKind = 'transcribed' | 'mock-material' | 'mock-paper';
+export type MockDifficulty = 'easy' | 'standard' | 'hard';
+export type MockScale = 'quiz' | 'standard' | 'match';
+export type UploadMode = 'transcribe' | 'mock-material' | 'mock-paper';
+
+export interface MockExamConfig {
+  difficulty?: MockDifficulty;
+  scale?: MockScale;
+  focusNote?: string;
+}
+
+export interface UploadOptions {
+  mode?: UploadMode;
+  mockConfig?: MockExamConfig;
+}
+
 export interface SamplePaper {
   id: string;
   title: string;
@@ -71,6 +87,9 @@ export interface SamplePaper {
   passages?: Record<string, PaperPassage | string>;
   school?: string;
   accessTier?: 'free' | 'member';
+  generationKind?: PaperGenerationKind;
+  sourcePaperId?: string;
+  difficulty?: MockDifficulty;
 }
 
 export interface PaperSummary {
@@ -84,6 +103,9 @@ export interface PaperSummary {
   isSample: boolean;
   school?: string;
   accessTier?: 'free' | 'member';
+  generationKind?: PaperGenerationKind;
+  sourcePaperId?: string;
+  difficulty?: MockDifficulty;
   viewedAt?: string;
 }
 
@@ -102,6 +124,7 @@ export interface JobState {
   id: string;
   fileName: string;
   status: JobStatus;
+  mode?: UploadMode;
   progressPercent: number;
   liveActivity?: string;
   updatedAt?: string | number;
@@ -223,6 +246,7 @@ async function uploadChunkedPaper(
   readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
   fileName: string,
   mimeType?: string | null,
+  options?: UploadOptions,
 ): Promise<JobReceipt> {
   if (size > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
 
@@ -257,8 +281,15 @@ async function uploadChunkedPaper(
   }
 
   await Promise.all(Array.from({ length: Math.min(4, totalChunks) }, uploadChunks));
+  const modePayload = options?.mode && options.mode !== 'transcribe'
+    ? { mode: options.mode, mockConfig: options.mockConfig }
+    : {};
   return request<JobReceipt>(
-    '/upload/complete', '完成试卷上传', jsonPost({ uploadId, totalChunks, fileName, mimeType: mimeType || undefined }), 25_000, UPLOAD_BASE_URL,
+    '/upload/complete',
+    '完成试卷上传',
+    jsonPost({ uploadId, totalChunks, fileName, mimeType: mimeType || undefined, ...modePayload }),
+    25_000,
+    UPLOAD_BASE_URL,
   );
 }
 
@@ -271,13 +302,17 @@ export async function uploadPaperFile({
   uri,
   name,
   mimeType,
+  options,
 }: {
   uri: string;
   name: string;
   mimeType?: string | null;
+  options?: UploadOptions;
 }): Promise<JobReceipt> {
   const action = '上传试卷文件';
   const uploadTimeout = 180_000;
+  const uploadMode = options?.mode && options.mode !== 'transcribe' ? options.mode : undefined;
+  const mockConfigJson = uploadMode && options?.mockConfig ? JSON.stringify(options.mockConfig) : undefined;
   if (Platform.OS === 'web') {
     const readAction = '读取试卷文件';
     const file = await withTimeout(readAction, 15_000, async (signal) => {
@@ -292,11 +327,13 @@ export async function uploadPaperFile({
     if (file.size > singleUploadLimit) {
       return uploadChunkedPaper(file.size, async (start, end) => {
         return new Uint8Array(await file.slice(start, end).arrayBuffer());
-      }, name, mimeType || file.type);
+      }, name, mimeType || file.type, options);
     }
     const body = new FormData();
     body.append('file', mimeType ? file.slice(0, file.size, mimeType) : file, name);
     body.append('fileName', name);
+    if (uploadMode) body.append('mode', uploadMode);
+    if (mockConfigJson) body.append('mockConfig', mockConfigJson);
     return request<JobReceipt>('/upload', action, { method: 'POST', body }, uploadTimeout, UPLOAD_BASE_URL);
   }
 
@@ -313,7 +350,7 @@ export async function uploadPaperFile({
     const bytes = await sourceFile.bytes().catch(error => {
       throw toTransportError('读取试卷文件', error);
     });
-    return uploadChunkedPaper(bytes.length, (start, end) => bytes.subarray(start, end), name, mimeType);
+    return uploadChunkedPaper(bytes.length, (start, end) => bytes.subarray(start, end), name, mimeType, options);
   }
 
   const { status, body } = await withTimeout(action, uploadTimeout, async (signal) => {
@@ -328,12 +365,15 @@ export async function uploadPaperFile({
       }
 
       const uploadFile = tempFile ?? sourceFile;
+      const parameters: Record<string, string> = { fileName: name };
+      if (uploadMode) parameters.mode = uploadMode;
+      if (mockConfigJson) parameters.mockConfig = mockConfigJson;
       task = new UploadTask(uploadFile, `${UPLOAD_BASE_URL}/api/papers/upload`, {
         httpMethod: 'POST',
         uploadType: UploadType.MULTIPART,
         fieldName: 'file',
         mimeType: mimeType || 'application/octet-stream',
-        parameters: { fileName: name },
+        parameters,
         signal,
       });
       return await task.uploadAsync();
@@ -354,10 +394,24 @@ export async function uploadPaperFile({
   return parseApiResponse<JobReceipt>(action, status, body);
 }
 
-export function uploadPaperText(text: string): Promise<JobReceipt> {
+export function uploadPaperText(text: string, options?: UploadOptions): Promise<JobReceipt> {
   const body = new FormData();
   body.append('text', text);
+  if (options?.mode && options.mode !== 'transcribe') {
+    body.append('mode', options.mode);
+    if (options.mockConfig) body.append('mockConfig', JSON.stringify(options.mockConfig));
+  }
   return request<JobReceipt>('/upload', '上传试卷文本', { method: 'POST', body }, 60_000);
+}
+
+export function generateMockPaper(payload: {
+  sourcePaperId: string;
+  difficulty?: MockDifficulty;
+  scale?: MockScale;
+  wrongQuestionIds?: number[];
+  focusNote?: string;
+}): Promise<JobReceipt> {
+  return request<JobReceipt>('/mock', '启动模拟卷生成', jsonPost(payload), 25_000);
 }
 
 export function startSampleJob(paperId: string, fileName: string): Promise<JobReceipt> {

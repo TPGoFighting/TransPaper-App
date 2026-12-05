@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Share2 } from 'lucide-react-native';
+import { ChevronLeft, Ellipsis, Share2 } from 'lucide-react-native';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Platform, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,9 +8,9 @@ import { BASE_URL, fetchPaperDetail, type PaperSummary, type SamplePaper } from 
 import { getPracticeChoiceScore } from '@/components/exam/choice-answers';
 import { ExamPortal } from '@/components/exam/ExamPortal';
 import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRunner';
+import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
-import { WhiteGridBackground } from '@/components/WhiteGridBackground';
 import { ExamStorageLimitError, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
@@ -21,12 +21,13 @@ const pendingWrites = new Map<string, Promise<void>>();
 const enrichmentTimeoutMs = 120_000;
 
 export default function PaperRoute() {
-  const { slug, mode, start, resume } = useLocalSearchParams<{ slug: string; mode?: string; start?: string; resume?: string }>();
+  const { slug, mode, start, resume, review } = useLocalSearchParams<{ slug: string; mode?: string; start?: string; resume?: string; review?: string }>();
   const directMode = start === '1' || resume === '1' ? (mode === 'exam' ? 'exam' : 'practice') : undefined;
-  return <PaperScreen key={`${slug}:${directMode ?? ''}`} slug={slug} directMode={directMode} />;
+  const directReview = review === '1';
+  return <PaperScreen key={`${slug}:${directReview ? 'review' : directMode ?? ''}`} slug={slug} directMode={directMode} directReview={directReview} />;
 }
 
-function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMode }) {
+function PaperScreen({ slug, directMode, directReview }: { slug?: string; directMode?: ExamMode; directReview: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
@@ -35,6 +36,8 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
   const [examState, setExamState] = useState<ExamState>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [portalMenuOpen, setPortalMenuOpen] = useState(false);
+  const [mockOpen, setMockOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const shareInFlight = useRef(false);
   const latestState = useRef<ExamState | undefined>(undefined);
@@ -59,7 +62,11 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
       latestState.current = saved;
       setExamState(saved);
       setPaper(loaded);
-      if (directMode) {
+      if (directReview) {
+        const wrong = new Set(saved.progress.wrongIds);
+        const reviewIds = loaded.questions.filter((question) => !question.answerUnconfirmed && wrong.has(question.id)).map(({ id }) => id);
+        if (reviewIds.length > 0) openRunner(loaded, { index: loaded.questions.findIndex(({ id }) => id === reviewIds[0]), reviewIds });
+      } else if (directMode) {
         const { progress, session } = saved;
         const index = directMode === 'exam'
           ? getResumeQuestionIndex(loaded.questions, session.exam?.lastQuestionId, session.exam?.answers ?? {})
@@ -71,7 +78,7 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
       if (active) setError(failure instanceof Error ? failure.message : '加载试卷失败，请重试');
     });
     return () => { active = false; };
-  }, [attempt, directMode, openRunner, showToast, slug]);
+  }, [attempt, directMode, directReview, openRunner, showToast, slug]);
 
   const enriching = paper?.enriching;
   useEffect(() => {
@@ -217,22 +224,32 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
     ? getPracticeChoiceScore(paper.questions, progress.answers)
     : { score: 0, max: 0 }, [paper, progress]);
 
+  const showRunnerToolbar = !!runner || (!paper && !!directMode);
+  const portalReady = !!paper && !!progress && !!session;
+
   return (
     <View style={styles.screen}>
-      {!runner && (!directMode || paper) && <WhiteGridBackground />}
       <SafeAreaView style={styles.fill} edges={['top', 'left', 'right']}>
-        <View style={styles.toolbar}>
-          <PressableScale accessibilityLabel="返回" style={styles.icon} onPress={() => {
+        <View style={[styles.toolbar, showRunnerToolbar && styles.runnerToolbar]}>
+          <PressableScale accessibilityLabel="返回" style={styles.icon} hitSlop={4} onPress={() => {
             if (exitRunner()) return;
             if (router.canGoBack()) router.back();
             else router.replace('/');
           }}>
-            <ArrowLeft size={21} color={colors.ink} />
+            <ChevronLeft size={21} color={colors.ink} />
           </PressableScale>
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{runner || (!paper && directMode) ? '作答' : '试卷详情'}</Text>
-          <PressableScale accessibilityLabel="分享试卷链接" style={styles.icon} onPress={() => void shareLink()} disabled={!paper || sharing}>
-            <Share2 size={20} color={!paper || sharing ? colors.textMuted : colors.ink} />
-          </PressableScale>
+          {showRunnerToolbar && <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>作答</Text>}
+          {showRunnerToolbar ? (
+            <PressableScale accessibilityLabel="分享试卷链接" style={styles.icon} hitSlop={4}
+              onPress={() => void shareLink()} disabled={!paper || sharing}>
+              <Share2 size={17} color={paper && !sharing ? colors.ink : colors.textMuted} />
+            </PressableScale>
+          ) : portalReady && (
+            <PressableScale accessibilityLabel="试卷更多操作" accessibilityState={{ expanded: portalMenuOpen }}
+              style={styles.icon} hitSlop={4} onPress={() => setPortalMenuOpen(true)}>
+              <Ellipsis size={19} color={colors.ink} />
+            </PressableScale>
+          )}
         </View>
         {!slug || error ? (
           <View style={styles.center}>
@@ -283,24 +300,45 @@ function PaperScreen({ slug, directMode }: { slug?: string; directMode?: ExamMod
               onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: [...wrongIds] }); }}
               onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
               onSection={(index) => openRunner(paper, { index })}
+              onMock={() => setMockOpen(true)}
+              onShare={() => void shareLink()}
+              sharing={sharing}
+              menuOpen={portalMenuOpen}
+              onMenuOpenChange={setPortalMenuOpen}
             />
           )
         )}
       </SafeAreaView>
+      {paper && (
+        <MockPaperSheet
+          visible={mockOpen}
+          onClose={() => setMockOpen(false)}
+          paper={paper}
+          wrongIds={[...wrongIds]}
+          navigateToWorkbench
+        />
+      )}
     </View>
   );
 }
 
-function summarizePaper({ id, title, subject, grade, durationMinutes, totalPoints, questions, school, accessTier }: SamplePaper): PaperSummary {
-  return { id, title, subject, grade, durationMinutes, totalPoints, school, accessTier, questionCount: questions.length, isSample: sampleIds.has(id) };
+function summarizePaper({ id, title, subject, grade, durationMinutes, totalPoints, questions, school, accessTier, generationKind, sourcePaperId, difficulty }: SamplePaper): PaperSummary {
+  return {
+    id, title, subject, grade, durationMinutes, totalPoints, school, accessTier,
+    questionCount: questions.length, isSample: sampleIds.has(id),
+    ...(generationKind && { generationKind }),
+    ...(sourcePaperId && { sourcePaperId }),
+    ...(difficulty && { difficulty }),
+  };
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   fill: { flex: 1 },
-  toolbar: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 4, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.canvas },
-  title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '700' },
-  icon: { minWidth: 46, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, gap: 4, paddingHorizontal: 24 },
+  runnerToolbar: { paddingHorizontal: 12 },
+  title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 15, fontWeight: '600' },
+  icon: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.surfaceSubtle, alignItems: 'center', justifyContent: 'center' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, padding: 16 },
   skeleton: { flex: 1, padding: 16, gap: 10 },
   skeletonBadge: { width: 72, height: 24, borderRadius: 6, backgroundColor: colors.blueSoft },

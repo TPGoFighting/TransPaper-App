@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { cubicBezier, useReducedMotion } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -8,14 +8,16 @@ type Props = Omit<PressableProps, 'style' | 'android_ripple'> & {
   style?: StyleProp<ViewStyle>;
 };
 
-const transition = {
-  transitionProperty: 'transform',
-  transitionDuration: '120ms',
-  transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
-} as const;
+const pressSpring = { duration: 180, dampingRatio: 0.82 };
 
-export function PressableScale({ children, style, disabled, hitSlop = 0, pressRetentionOffset = 8, onFocus, onBlur, ...props }: Props) {
+export function PressableScale({
+  children, style, disabled, hitSlop = 0, pressRetentionOffset = 8, onFocus, onBlur, onPressIn, onPressOut, ...props
+}: Props) {
   const reducedMotion = useReducedMotion();
+  const scale = useSharedValue(1);
+  const pressMotion = useAnimatedStyle(() => ({
+    transform: [{ scale: disabled || reducedMotion ? 1 : scale.get() }],
+  }));
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
   const {
@@ -33,6 +35,14 @@ export function PressableScale({ children, style, disabled, hitSlop = 0, pressRe
       disabled={disabled}
       hitSlop={hitSlop}
       pressRetentionOffset={pressRetentionOffset}
+      onPressIn={(event) => {
+        if (!reducedMotion) scale.set(withSpring(0.97, pressSpring));
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        if (!reducedMotion) scale.set(withSpring(1, pressSpring));
+        onPressOut?.(event);
+      }}
       onFocus={(event) => {
         if (Platform.OS === 'web') setFocused(true);
         onFocus?.(event);
@@ -53,10 +63,7 @@ export function PressableScale({ children, style, disabled, hitSlop = 0, pressRe
           styles.content,
           contentStyle,
           focused && { outlineColor: colors.blueText, outlineStyle: 'solid', outlineWidth: 2 },
-          !reducedMotion && {
-            ...transition,
-            transform: [{ scale: state.pressed && !disabled ? 0.97 : 1 }],
-          },
+          !reducedMotion && pressMotion,
         ]}>
           {reducedMotion && state.pressed && !disabled && (
             <View pointerEvents="none" accessible={false} style={[

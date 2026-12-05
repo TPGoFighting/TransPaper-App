@@ -1,24 +1,21 @@
 import { ArrowRight, Check, ChevronDown, ChevronUp, FileCheck2, ScanLine } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { View } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 
 import type { JobState } from '@/api/tpaper';
+import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
+import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const stages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
+const layout = LinearTransition.springify().damping(18);
+const reveal = FadeIn.duration(180);
+const hide = FadeOut.duration(140);
+const transcribeStages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
+const mockStages = ['分析资料', '规划蓝图', '生成模拟题', '校验模拟卷', '模拟卷就绪'];
 const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
   uploaded: 0,
   parsing: 0,
@@ -31,45 +28,37 @@ const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
 };
 
 type PipelineProgressCardProps = {
-  job: Pick<JobState, 'status' | 'progressPercent'> | null;
+  job: Pick<JobState, 'status' | 'progressPercent' | 'mode' | 'liveActivity'> | null;
+  isMock?: boolean;
   paused?: boolean;
   onStart?: () => void;
 };
 
-export function PipelineProgressCard({ job, paused = false, onStart }: PipelineProgressCardProps) {
+export function PipelineProgressCard({ job, isMock = false, paused = false, onStart }: PipelineProgressCardProps) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const mockMode = isMock || job?.mode === 'mock-material' || job?.mode === 'mock-paper';
+  const stages = mockMode ? mockStages : transcribeStages;
   const status = job?.status ?? 'uploaded';
   const ready = status === 'ready';
   const failed = status === 'failed';
   const stage = failed ? 0 : stageByStatus[status];
   const percent = ready ? 100 : Math.min(100, Math.max(0, job?.progressPercent ?? 0));
   const reduced = useReducedMotion();
-  const progress = useSharedValue(percent);
-
-  useEffect(() => {
-    progress.set(reduced ? percent : withTiming(percent, {
-      duration: 250,
-      easing: Easing.bezier(0.23, 1, 0.32, 1),
-      reduceMotion: ReduceMotion.System,
-    }));
-    return () => cancelAnimation(progress);
-  }, [percent, progress, reduced]);
-
-  const fill = useAnimatedStyle(() => {
-    'worklet';
-    return { width: `${progress.get()}%` };
-  });
   const stageLabel = stages[stage];
-  const title = ready ? '试卷已就绪' : failed ? '试卷生成失败' : paused ? '进度查询已暂停' : stageLabel;
+  const title = ready
+    ? (mockMode ? '模拟卷已就绪' : '试卷已就绪')
+    : failed
+      ? (mockMode ? '模拟卷生成失败' : '试卷生成失败')
+      : paused ? '进度查询已暂停' : stageLabel;
   const StatusIcon = ready ? FileCheck2 : ScanLine;
   const DetailsIcon = expanded ? ChevronUp : ChevronDown;
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
   return (
-    <Card>
+    <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
       <View className="flex-row items-center gap-2.5">
-        <View className="size-8 items-center justify-center rounded-lg bg-blue-soft">
+        <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
           <StatusIcon color={statusColor} size={19} />
         </View>
         <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-bold">{title}</Text>
@@ -79,15 +68,10 @@ export function PipelineProgressCard({ job, paused = false, onStart }: PipelineP
       </View>
       {!ready && !failed && (
         <>
-          <View
-            className="relative h-1 overflow-hidden rounded-full bg-blue-surface"
-            accessibilityRole="progressbar"
-            accessibilityLabel="试卷生成进度"
-            accessibilityValue={{ min: 0, max: 100, now: Math.round(percent) }}>
-            <Animated.View style={[{
-              position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: statusColor,
-            }, fill]} />
-          </View>
+          <ProgressLine value={percent} total={100} label="试卷生成进度" height={3} color={statusColor} />
+          {!paused && !!job?.liveActivity && (
+            <Text className="text-xs text-text-secondary" numberOfLines={1}>{job.liveActivity}</Text>
+          )}
           {paused && <Text className="text-sm leading-5 text-text-secondary">{stageLabel}</Text>}
           <Button variant="ghost" size="sm" className="self-start px-0"
             aria-expanded={expanded} onPress={() => setExpanded(!expanded)}>
@@ -95,7 +79,7 @@ export function PipelineProgressCard({ job, paused = false, onStart }: PipelineP
             <DetailsIcon color={colors.textSecondary} size={16} />
           </Button>
           {expanded && (
-            <View className="gap-0.5 rounded-xl bg-surface-subtle p-1.5">
+            <Animated.View entering={reduced ? undefined : reveal} exiting={reduced ? undefined : hide} style={{ gap: 2 }}>
               {stages.map((label, index) => {
                 const done = index < stage;
                 const current = index === stage;
@@ -117,16 +101,13 @@ export function PipelineProgressCard({ job, paused = false, onStart }: PipelineP
                   </View>
                 );
               })}
-            </View>
+            </Animated.View>
           )}
         </>
       )}
       {ready && onStart && (
-        <Button onPress={onStart}>
-          <Text>开始答题</Text>
-          <ArrowRight color={colors.onPrimary} size={16} />
-        </Button>
+        <MetallicPillButton onPress={onStart} label="开始答题" icon={<ArrowRight color={colors.onNavy} size={16} />} />
       )}
-    </Card>
+    </Animated.View>
   );
 }

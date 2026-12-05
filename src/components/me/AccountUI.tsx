@@ -2,9 +2,8 @@ import { router } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { WhiteGridBackground } from '@/components/WhiteGridBackground';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -23,11 +22,11 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
   title: string; children: ReactNode; action?: ReactNode; tab?: boolean; keyboardAvoiding?: boolean;
 }) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <View className="flex-1 bg-canvas">
-      <WhiteGridBackground />
       <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
-        <View className="min-h-12 w-full max-w-[640px] flex-row items-center gap-2 self-center px-4 py-1">
+        <View className={cn('min-h-12 w-full max-w-[640px] flex-row items-center gap-2 self-center px-4 py-1', tab && 'min-h-[56px] px-6 pt-3 pb-2')}>
           {!tab && (
             <Button variant="ghost" size="icon" className="-ml-2" accessibilityLabel="返回" onPress={() => {
               if (router.canGoBack()) router.back();
@@ -36,12 +35,15 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
               <ArrowLeft size={20} color={colors.ink} />
             </Button>
           )}
-          <Text accessibilityRole="header" className="min-w-0 flex-1 text-[21px] leading-7 font-extrabold">{title}</Text>
+          <Text accessibilityRole="header"
+            className={tab ? 'min-w-0 flex-1 text-[30px] font-light' : 'min-w-0 flex-1 text-[21px] leading-7 font-extrabold'}>{title}</Text>
           {action}
         </View>
         {!tab && <View className="w-full max-w-[640px] self-center px-4"><Separator /></View>}
-        <AccountScrollView keyboardAvoiding={keyboardAvoiding}
-          contentContainerClassName="w-full max-w-[640px] gap-3.5 self-center px-4 pb-4 pt-2">
+        <AccountScrollView keyboardAvoiding={keyboardAvoiding} bottomPadding={tab ? 120 + insets.bottom : undefined}
+          contentContainerClassName={cn(
+            'w-full max-w-[640px] gap-3.5 self-center px-4 pb-4 pt-2', tab && 'gap-6 px-6 pt-4',
+          )}>
           {children}
         </AccountScrollView>
       </SafeAreaView>
@@ -49,14 +51,15 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
   );
 }
 
-export function AccountScrollView({ children, contentContainerClassName, keyboardAvoiding = true }: {
-  children: ReactNode; contentContainerClassName: string; keyboardAvoiding?: boolean;
+export function AccountScrollView({ children, contentContainerClassName, keyboardAvoiding = true, bottomPadding }: {
+  children: ReactNode; contentContainerClassName: string; keyboardAvoiding?: boolean; bottomPadding?: number;
 }) {
   const scrollView = (
     <ScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerClassName={contentContainerClassName}>
+      contentContainerClassName={contentContainerClassName}
+      contentContainerStyle={bottomPadding === undefined ? undefined : { paddingBottom: bottomPadding }}>
       {children}
     </ScrollView>
   );

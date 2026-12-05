@@ -11,6 +11,7 @@ const buttonVariants = cva('flex-row items-center justify-center gap-2', {
   variants: {
     variant: {
       default: 'bg-primary',
+      navy: 'bg-navy-deep',
       secondary: 'border border-blue-border bg-blue-soft',
       outline: 'border border-border bg-surface',
       ghost: 'bg-transparent',
@@ -34,6 +35,7 @@ const buttonTextVariants = cva('shrink text-sm leading-5 font-semibold', {
   variants: {
     variant: {
       default: 'text-on-primary',
+      navy: 'text-on-navy',
       secondary: 'text-blue-text',
       outline: 'text-ink',
       ghost: 'text-ink',

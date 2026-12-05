@@ -2,14 +2,28 @@ import type { ComponentPropsWithRef } from 'react';
 import { View } from 'react-native';
 
 import { cn } from '@/lib/utils';
+import { useTheme } from '@/theme/ThemeProvider';
 
 import { Text } from './Text';
 
 type ViewProps = ComponentPropsWithRef<typeof View>;
 type TextProps = ComponentPropsWithRef<typeof Text>;
 
-export function Card({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn('gap-2 rounded-2xl border border-border bg-surface p-3', className)} />;
+export function Card({ className, style, ...props }: ViewProps) {
+  const { colors, isDark } = useTheme();
+  return (
+    <View
+      {...props}
+      className={cn('gap-2 rounded-[26px] bg-surface p-3', className)}
+      style={[{
+        shadowColor: colors.scrim,
+        shadowOpacity: isDark ? 0.12 : 0.06,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 1,
+      }, style]}
+    />
+  );
 }
 
 export function CardHeader({ className, ...props }: ViewProps) {

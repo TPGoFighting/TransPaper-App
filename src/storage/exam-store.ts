@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
-import type { PaperSummary, SamplePaper, SubjectiveGrade } from '@/api/tpaper';
+import type { PaperSummary, SamplePaper, SubjectiveGrade, UploadMode } from '@/api/tpaper';
 
 export interface ActiveJob {
   jobId: string;
   fileName: string;
   sampleId?: string;
+  mode?: UploadMode;
 }
 
 export interface ExamProgress {
@@ -106,15 +107,20 @@ export function getResumeQuestionIndex(
 
 export async function loadPaperProgressSummary(
   paperIds: string[],
-): Promise<Record<string, { answered: number; wrong: number }>> {
+  { includeExamDates = false }: { includeExamDates?: boolean } = {},
+): Promise<Record<string, { answered: number; wrong: number; lastExamAt?: number }>> {
   if (!paperIds.length) return {};
 
   const entries = await AsyncStorage.multiGet(paperIds.map((id) => EXAM_PROGRESS_PREFIX + id));
   return Object.fromEntries(entries.map(([key, raw]) => {
     const progress = parseJson<Partial<ExamProgress>>(raw);
+    const lastExamAt = includeExamDates && Array.isArray(progress?.history)
+      ? progress.history.reduce((latest, item) => Math.max(latest, Date.parse(item?.date ?? '') || 0), 0)
+      : 0;
     return [key.slice(EXAM_PROGRESS_PREFIX.length), {
       answered: Object.values(progress?.answers ?? {}).filter((answer) => typeof answer === 'string' && answer.trim()).length,
       wrong: Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0,
+      ...(lastExamAt > 0 && { lastExamAt }),
     }];
   }));
 }
