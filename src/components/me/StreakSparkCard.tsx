@@ -17,18 +17,12 @@ import { EASE_OUT } from '@/components/motion/worklets';
 import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
+import { CHECKIN_STORAGE_KEY, localDate, type CheckinEntry } from '@/storage/checkin-helper';
 import { loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const key = '@tpaper/local-checkin';
-type Checkin = { date: string; userId?: string; synced?: boolean };
 const sparkIndices = [0, 1, 2, 3, 4, 5];
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-
-function localDate(date: Date) {
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-');
-}
 
 function Spark({ index, progress, color }: { index: number; progress: SharedValue<number>; color: string }) {
   const angle = index * Math.PI / 3 - Math.PI / 2;
@@ -55,7 +49,7 @@ export function StreakSparkCard() {
   const [selectedDate, setSelectedDate] = useState<string>();
   const close = useCallback(() => setOpen(false), []);
   const [today, setToday] = useState(() => new Date());
-  const [entries, setEntries] = useState<Checkin[]>([]);
+  const [entries, setEntries] = useState<CheckinEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [studySummary, setStudySummary] = useState({ answered: 0, papers: 0, wrong: 0, weekExams: 0 });
@@ -68,8 +62,8 @@ export function StreakSparkCard() {
 
   const sync = useCallback(async () => {
     if (!userId || activeAccount.current !== userId) return;
-    const raw = await AsyncStorage.getItem(key);
-    const next = (raw ? JSON.parse(raw) : []) as Checkin[];
+    const raw = await AsyncStorage.getItem(CHECKIN_STORAGE_KEY);
+    const next = (raw ? JSON.parse(raw) : []) as CheckinEntry[];
     const resolvedDates = new Set<string>();
 
     try {
@@ -114,11 +108,11 @@ export function StreakSparkCard() {
     }
     if (resolvedDates.size) {
       const write = work.current.then(async () => {
-        const currentRaw = await AsyncStorage.getItem(key);
-        const current = (currentRaw ? JSON.parse(currentRaw) : []) as Checkin[];
+        const currentRaw = await AsyncStorage.getItem(CHECKIN_STORAGE_KEY);
+        const current = (currentRaw ? JSON.parse(currentRaw) : []) as CheckinEntry[];
         const merged = current.filter((entry) => !resolvedDates.has(entry.date) || (entry.userId && entry.userId !== userId));
         for (const date of resolvedDates) merged.push({ date, userId, synced: true });
-        await AsyncStorage.setItem(key, JSON.stringify(merged));
+        await AsyncStorage.setItem(CHECKIN_STORAGE_KEY, JSON.stringify(merged));
         setEntries(merged);
       });
       work.current = write.catch(() => {});
@@ -129,8 +123,8 @@ export function StreakSparkCard() {
   const refresh = useCallback(() => {
     setToday(new Date());
     const read = work.current.then(async () => {
-      const raw = await AsyncStorage.getItem(key);
-      const stored = (raw ? JSON.parse(raw) : []) as Checkin[];
+      const raw = await AsyncStorage.getItem(CHECKIN_STORAGE_KEY);
+      const stored = (raw ? JSON.parse(raw) : []) as CheckinEntry[];
       setEntries(stored);
       setLoaded(true);
       syncWork.current = syncWork.current.then(sync).catch(() => {});
@@ -172,11 +166,11 @@ export function StreakSparkCard() {
     setSaving(true);
     const date = localDate(new Date());
     const write = work.current.then(async () => {
-      const raw = await AsyncStorage.getItem(key);
-      const stored = (raw ? JSON.parse(raw) : []) as Checkin[];
+      const raw = await AsyncStorage.getItem(CHECKIN_STORAGE_KEY);
+      const stored = (raw ? JSON.parse(raw) : []) as CheckinEntry[];
       if (stored.some((entry) => entry.date === date && (!entry.userId || entry.userId === userId))) return;
       const next = [...stored, { date, userId }];
-      await AsyncStorage.setItem(key, JSON.stringify(next));
+      await AsyncStorage.setItem(CHECKIN_STORAGE_KEY, JSON.stringify(next));
       setToday(new Date());
       setEntries(next);
       if (!reduced) {
@@ -202,7 +196,7 @@ export function StreakSparkCard() {
   const streakText = loaded ? `已连续 ${streak} 天${lit ? ' · 今日已点亮' : ''}` : '加载中';
   const loadSummary = useCallback(() => {
     void loadRecentPapers().then(async (recent) => {
-      const progress = await loadPaperProgressSummary(recent.map(({ id }) => id));
+      const progress = await loadPaperProgressSummary(recent.map(({ id }) => id), { includeExamDates: true });
       const values = Object.values(progress);
       const now = new Date();
       const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7).getTime();

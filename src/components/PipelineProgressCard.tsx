@@ -35,9 +35,18 @@ type PipelineProgressCardProps = {
   isMock?: boolean;
   paused?: boolean;
   onStart?: () => void;
+  onMinimize?: () => void;
+  onDismiss?: () => void;
 };
 
-export function PipelineProgressCard({ job, isMock = false, paused = false, onStart }: PipelineProgressCardProps) {
+export function PipelineProgressCard({
+  job,
+  isMock = false,
+  paused = false,
+  onStart,
+  onMinimize,
+  onDismiss,
+}: PipelineProgressCardProps) {
   const { colors, isDark } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const mockMode = isMock || job?.mode === 'mock-material' || job?.mode === 'mock-paper';
@@ -88,11 +97,27 @@ export function PipelineProgressCard({ job, isMock = false, paused = false, onSt
             <Text className="text-xs text-text-secondary" numberOfLines={1}>{job.liveActivity}</Text>
           )}
           {paused && <Text className="text-sm leading-5 text-text-secondary">{stageLabel}</Text>}
-          <Button variant="ghost" size="sm" className="self-start px-0"
-            aria-expanded={expanded} onPress={() => setExpanded(!expanded)}>
-            <Text>{expanded ? '收起生成步骤' : '查看生成步骤'}</Text>
-            <DetailsIcon color={colors.textSecondary} size={16} />
-          </Button>
+          <View className="flex-row items-center justify-between gap-2">
+            <Button variant="ghost" size="sm" className="px-0"
+              aria-expanded={expanded} onPress={() => setExpanded(!expanded)}>
+              <Text>{expanded ? '收起生成步骤' : '查看生成步骤'}</Text>
+              <DetailsIcon color={colors.textSecondary} size={16} />
+            </Button>
+            {!paused && (onMinimize || onDismiss) && (
+              <View className="flex-row items-center gap-1">
+                {onMinimize && (
+                  <Button variant="ghost" size="xs" onPress={onMinimize} accessibilityLabel="后台进行中，最小化进度卡片">
+                    <Text className="text-xs text-blue-text">后台进行中</Text>
+                  </Button>
+                )}
+                {onDismiss && (
+                  <Button variant="ghost" size="xs" onPress={onDismiss} accessibilityLabel="取消生成进度跟踪">
+                    <Text className="text-xs text-text-secondary">取消</Text>
+                  </Button>
+                )}
+              </View>
+            )}
+          </View>
           {expanded && (
             <Animated.View entering={reduced ? undefined : reveal} exiting={reduced ? undefined : hide} style={{ gap: 2 }}>
               {stages.map((label, index) => {

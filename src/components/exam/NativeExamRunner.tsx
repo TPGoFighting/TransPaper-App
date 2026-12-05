@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { Check, ChevronDown, ChevronRight, ChevronUp, ClipboardList, Star, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   GestureDetector, GestureStateManager, ScrollView as RNGHScrollView, usePanGesture,
 } from 'react-native-gesture-handler';
@@ -42,6 +42,7 @@ type Props = {
   initialIndex: number;
   initialMode: ExamMode;
   reviewIds?: readonly number[];
+  reviewKind?: 'wrong' | 'starred';
   openOverview: boolean;
   onExit: () => void;
   updateProgress: (update: (previous: ExamProgress) => ExamProgress, options?: StateUpdateOptions) => void;
@@ -54,6 +55,7 @@ type ExamAttempt = NonNullable<NativeSession['exam']>;
 type PreparedSubmission = {
   attempt: ExamAttempt;
   submittedAt: number;
+  durationSec: number;
   result: NonNullable<ExamAttempt['result']> & { total: number };
   correct: Set<number>;
   questions: SamplePaper['questions'];
@@ -122,16 +124,36 @@ const scan = {
 const twoDigits = (n: number) => String(n).padStart(2, '0');
 type RunnerStyles = ReturnType<typeof createStyles>;
 
-const ExamTimer = memo(function ExamTimer({ startedAt, style }: { startedAt: number; style: RunnerStyles['timer'] }) {
-  const [now, setNow] = useState(Date.now);
+const ExamTimer = memo(function ExamTimer({
+  durationMinutes, getElapsedSec, style, warningStyle,
+}: {
+  durationMinutes: number;
+  getElapsedSec: () => number;
+  style: RunnerStyles['timer'];
+  warningStyle: RunnerStyles['timerWarning'];
+}) {
+  const [, setTick] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setTick((value) => value + 1), 1000);
     return () => clearInterval(timer);
   }, []);
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const limitSec = Math.max(0, Math.round(durationMinutes * 60));
+  const elapsedSec = getElapsedSec();
+  const remainingSec = limitSec - elapsedSec;
+  const overdue = remainingSec < 0;
+  const displaySec = Math.abs(remainingSec);
+  const minutes = Math.floor(displaySec / 60);
+  const seconds = displaySec % 60;
+  const warning = overdue || remainingSec < 300;
+  const text = overdue
+    ? `超时 +${twoDigits(minutes)}:${twoDigits(seconds)}`
+    : `剩余 ${twoDigits(minutes)}:${twoDigits(seconds)}`;
+  const a11yLabel = overdue
+    ? `已超时 ${minutes} 分 ${seconds} 秒`
+    : `剩余 ${minutes} 分 ${seconds} 秒`;
   return (
-    <Text numberOfLines={1} style={style} accessibilityLabel={`已用时 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`}>
-      {twoDigits(Math.floor(seconds / 60))}:{twoDigits(seconds % 60)}
+    <Text numberOfLines={1} style={[style, warning && warningStyle]} accessibilityLabel={a11yLabel}>
+      {text}
     </Text>
   );
 });
@@ -227,6 +249,36 @@ const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary,
   );
 });
 
+function normalizeBlankAnswer(value: string) {
+  return value.replace(/\u3000/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function tryLocalBlankGrade(question: Question, answer: string): SubjectiveGrade | undefined {
+  if (question.type !== 'fill-blank' || question.answerUnconfirmed) return undefined;
+  if (question.blanks?.length) {
+    const values = blankValues(answer, question.blanks.length);
+    const allAccepted = question.blanks.every((blank, index) => {
+      const accepted = blank.accepted?.map(normalizeBlankAnswer).filter(Boolean);
+      if (!accepted?.length) return false;
+      const actual = normalizeBlankAnswer(values[index] ?? '');
+      return Boolean(actual) && accepted.includes(actual);
+    });
+    if (!allAccepted) return undefined;
+  } else if (typeof question.correctAnswer === 'string' && question.correctAnswer.trim()) {
+    const actual = normalizeBlankAnswer(answer);
+    if (!actual || actual !== normalizeBlankAnswer(question.correctAnswer)) return undefined;
+  } else {
+    return undefined;
+  }
+  return {
+    score: question.points,
+    feedback: '答案正确（自动核验）',
+    strengths: ['结果准确'],
+    missingPoints: [],
+    confidence: 'high',
+  };
+}
+
 function requestGrade(question: Question, answer: string) {
   const blanks = question.blanks;
   const answers = blanks?.length ? blankValues(answer, blanks.length) : undefined;
@@ -248,15 +300,15 @@ function playSwipeHaptic() {
 }
 
 export function NativeExamRunner({
-  paper, progress, session, initialIndex, initialMode, reviewIds, openOverview, onExit, updateProgress, updateSession,
+  paper, progress, session, initialIndex, initialMode, reviewIds, reviewKind, openOverview, onExit, updateProgress, updateSession,
   updateExamState, commitExamState,
 }: Props) {
   const { colors } = useTheme();
   const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { questions } = paper;
-  const { bottom } = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const [{ index: positionIndex, lastDirection, entryVelocity }, setPosition] = useState({
     index: initialIndex, lastDirection: 0, entryVelocity: 0,
@@ -267,12 +319,18 @@ export function NativeExamRunner({
   const [drawerOpen, setDrawerOpen] = useState(openOverview);
   const [draftOpen, setDraftOpen] = useState(false);
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [zoomImageOpen, setZoomImageOpen] = useState(false);
+  const [expandedPassageId, setExpandedPassageId] = useState<string | null>(null);
   const [language, setLanguage] = useState<Language>('bi');
   const languageChanged = useRef(false);
   const [busy, setBusy] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [gradingProgress, setGradingProgress] = useState<{ done: number; total: number } | null>(null);
   const preparedSubmission = useRef<PreparedSubmission | null>(null);
+  const gradedCacheRef = useRef(new Map<string, SubjectiveGrade>());
+  const lastEdgeHintAt = useRef(0);
+  const activeTimerRef = useRef<{ startedAt: number; accumulatedMs: number; resumedAt: number | null } | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const scrollRef = useAnimatedRef<ComponentRef<typeof RNGHScrollView>>();
   const [error, setError] = useState('');
@@ -293,7 +351,10 @@ export function NativeExamRunner({
   const committing = useSharedValue(false);
 
   const examMode = mode === 'exam';
+  const isWrongReview = reviewing && reviewKind !== 'starred';
   const exam = session.exam;
+  const examStartedAt = exam?.startedAt;
+  const examHasResult = Boolean(exam?.result);
   const result = examMode ? exam?.result : undefined;
   const answers = examMode ? exam?.answers ?? emptyAnswers : progress.answers;
   const grades = examMode ? result?.grades : session.practiceGrades;
@@ -310,6 +371,9 @@ export function NativeExamRunner({
     : undefined;
   const question = questions[index];
   const passage = question.passageId ? paper.passages?.[question.passageId] : undefined;
+  const questionImageUri = question.image
+    ? (/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`)
+    : undefined;
   const answer = answers[question.id] ?? '';
   const practiceMultiple = !examMode && question.type === 'multiple-choice';
   const pendingChoice = practiceMultiple ? progress.pendingMultipleChoices?.[question.id] : undefined;
@@ -348,6 +412,49 @@ export function NativeExamRunner({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (!examStartedAt || examHasResult) {
+      activeTimerRef.current = null;
+      return;
+    }
+    if (activeTimerRef.current?.startedAt !== examStartedAt) {
+      activeTimerRef.current = {
+        startedAt: examStartedAt,
+        accumulatedMs: Math.max(0, Date.now() - examStartedAt),
+        resumedAt: AppState.currentState === 'active' ? Date.now() : null,
+      };
+    }
+    const syncActiveState = (nextState: string) => {
+      const timer = activeTimerRef.current;
+      if (!timer || timer.startedAt !== examStartedAt) return;
+      const now = Date.now();
+      if (nextState === 'active') {
+        if (timer.resumedAt === null) timer.resumedAt = now;
+      } else if (timer.resumedAt !== null) {
+        timer.accumulatedMs += Math.max(0, now - timer.resumedAt);
+        timer.resumedAt = null;
+      }
+    };
+    const subscription = AppState.addEventListener('change', syncActiveState);
+    return () => {
+      const timer = activeTimerRef.current;
+      if (timer && timer.startedAt === examStartedAt && timer.resumedAt !== null) {
+        timer.accumulatedMs += Math.max(0, Date.now() - timer.resumedAt);
+        timer.resumedAt = null;
+      }
+      subscription.remove();
+    };
+  }, [examHasResult, examStartedAt]);
+
+  const getElapsedSec = useCallback(() => {
+    const timer = activeTimerRef.current;
+    if (!timer || timer.startedAt !== examStartedAt) {
+      return examStartedAt ? Math.max(0, Math.floor((Date.now() - examStartedAt) / 1000)) : 0;
+    }
+    const runningMs = timer.resumedAt !== null ? Math.max(0, Date.now() - timer.resumedAt) : 0;
+    return Math.max(0, Math.floor((timer.accumulatedMs + runningMs) / 1000));
+  }, [examStartedAt]);
 
   const questionId = question.id;
   useEffect(() => {
@@ -423,11 +530,17 @@ export function NativeExamRunner({
   }, [index, lastDirection, entryVelocity, translateY, questionOpacity, scrollY, contentHeight, committing, reduceMotion]);
 
   const closeExplanation = useCallback(() => setExplanationOpen(false), []);
+  const handleTogglePassage = useCallback(() => {
+    const pid = question.passageId;
+    if (!pid) return;
+    setExpandedPassageId((current) => (current === pid ? null : pid));
+  }, [question.passageId]);
   const jump = useCallback((target: number, velocity = 0) => {
     if (target === index) return;
     Keyboard.dismiss();
     setDraftOpen(false);
     setExplanationOpen(false);
+    setZoomImageOpen(false);
     setError('');
     setPosition((current) => current.index === positionIndex
       ? { index: target, lastDirection: target > index ? 1 : -1, entryVelocity: velocity }
@@ -447,7 +560,13 @@ export function NativeExamRunner({
   const scrollEnabled = viewportHeight > 0 && contentSize.index === index
     && contentSize.height > viewportHeight + scrollOverflowTolerance;
   const showEdgeHint = useCallback((direction: number) => {
-    showToast(direction > 0 ? '再上滑进入下一题' : '再下滑返回上一题', 'info', { bottomOffset: 56 });
+    const now = Date.now();
+    if (now - lastEdgeHintAt.current < 4000) return;
+    lastEdgeHintAt.current = now;
+    showToast(direction > 0 ? '再上滑进入下一题' : '再下滑返回上一题', 'info', {
+      placement: 'bottom',
+      bottomOffset: 68,
+    });
   }, [showToast]);
   const onScroll = useAnimatedScrollHandler((event) => {
     "worklet";
@@ -461,7 +580,7 @@ export function NativeExamRunner({
   });
 
   const pan = usePanGesture({
-    enabled: !busy && !submitOpen && !drawerOpen && !explanationOpen && !keyboardVisible,
+    enabled: !busy && !submitOpen && !drawerOpen && !explanationOpen && !zoomImageOpen && !keyboardVisible,
     manualActivation: true,
     maxPointers: 1,
     onTouchesDown: ({ allTouches, handlerTag, numberOfTouches }) => {
@@ -565,8 +684,11 @@ export function NativeExamRunner({
         if (question.answerUnconfirmed) {
           wrong.delete(question.id);
         } else if (isChoice && value) {
-          if (isCorrectChoice(question, value)) wrong.delete(question.id);
-          else wrong.add(question.id);
+          if (isCorrectChoice(question, value)) {
+            if (isWrongReview || !wrong.has(question.id)) wrong.delete(question.id);
+          } else {
+            wrong.add(question.id);
+          }
         }
         const next = { ...progress, answers: { ...progress.answers, [question.id]: value }, wrongIds: [...wrong] };
         if (practiceMultiple) {
@@ -658,10 +780,25 @@ export function NativeExamRunner({
 
   async function gradeAnswer() {
     if (operation.current || question.answerUnconfirmed || !answer.trim()) return;
-    operation.current = true;
-    setBusy(true);
     setError('');
     Keyboard.dismiss();
+    const localGrade = tryLocalBlankGrade(question, answer);
+    if (localGrade) {
+      updateExamState((current) => {
+        if (current.progress.answers[question.id] !== answer) return current;
+        const { progress, session } = current;
+        const wrong = new Set(progress.wrongIds);
+        if (localGrade.score >= question.points) wrong.delete(question.id);
+        else wrong.add(question.id);
+        return {
+          progress: { ...progress, wrongIds: [...wrong] },
+          session: { ...session, practiceGrades: { ...session.practiceGrades, [question.id]: localGrade } },
+        };
+      });
+      return;
+    }
+    operation.current = true;
+    setBusy(true);
     try {
       const graded = await requestGrade(question, answer);
       if (!mounted.current) return;
@@ -689,15 +826,18 @@ export function NativeExamRunner({
     operation.current = true;
     setBusy(true);
     setSubmitError('');
+    setGradingProgress(null);
     Keyboard.dismiss();
     try {
       let prepared = preparedSubmission.current;
       if (!prepared || prepared.attempt.startedAt !== exam.startedAt || prepared.attempt.answers !== exam.answers) {
         const submittedAt = Date.now();
+        const durationSec = getElapsedSec();
         const grades: Record<number, SubjectiveGrade> = {};
         const correct = new Set<number>();
         let score = 0;
         let total = paper.totalPoints;
+        const pendingSubjective: { item: Question; response: string; cacheKey: string }[] = [];
         for (const item of questions) {
           if (item.answerUnconfirmed) {
             total -= item.points;
@@ -711,17 +851,45 @@ export function NativeExamRunner({
               correct.add(item.id);
             }
           } else {
-            const itemGrade = await requestGrade(item, response);
-            if (!mounted.current) return;
-            grades[item.id] = itemGrade;
-            score += itemGrade.score;
-            if (itemGrade.score >= item.points) correct.add(item.id);
+            const localGrade = tryLocalBlankGrade(item, response);
+            const cacheKey = `${exam.startedAt}:${item.id}:${response}`;
+            const cachedGrade = localGrade ?? gradedCacheRef.current.get(cacheKey);
+            if (cachedGrade) {
+              grades[item.id] = cachedGrade;
+              score += cachedGrade.score;
+              if (cachedGrade.score >= item.points) correct.add(item.id);
+            } else {
+              pendingSubjective.push({ item, response, cacheKey });
+            }
           }
         }
-        prepared = { attempt: exam, submittedAt, result: { score: Math.round(score * 100) / 100, total, grades }, correct, questions };
+        if (pendingSubjective.length > 0) {
+          setGradingProgress({ done: 0, total: pendingSubjective.length });
+          let cursor = 0;
+          let completed = 0;
+          const worker = async () => {
+            while (cursor < pendingSubjective.length) {
+              const task = pendingSubjective[cursor++];
+              const itemGrade = await requestGrade(task.item, task.response);
+              if (!mounted.current) return;
+              gradedCacheRef.current.set(task.cacheKey, itemGrade);
+              grades[task.item.id] = itemGrade;
+              score += itemGrade.score;
+              if (itemGrade.score >= task.item.points) correct.add(task.item.id);
+              completed += 1;
+              setGradingProgress({ done: completed, total: pendingSubjective.length });
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(3, pendingSubjective.length) }, worker));
+          if (!mounted.current) return;
+        }
+        prepared = {
+          attempt: exam, submittedAt, durationSec,
+          result: { score: Math.round(score * 100) / 100, total, grades }, correct, questions,
+        };
         preparedSubmission.current = prepared;
       }
-      const { result, correct, submittedAt, questions: scoredQuestions } = prepared;
+      const { result, correct, submittedAt, durationSec, questions: scoredQuestions } = prepared;
       await commitExamState((current) => {
         const { progress, session } = current;
         if (!session.exam || session.exam.startedAt !== exam.startedAt || session.exam.answers !== exam.answers || session.exam.result) {
@@ -738,7 +906,7 @@ export function NativeExamRunner({
             wrongIds: [...wrong],
             history: [{
               score: result.score, total: result.total,
-              durationSec: Math.floor((submittedAt - exam.startedAt) / 1000),
+              durationSec,
               date: new Date(submittedAt).toISOString(),
             }, ...progress.history],
           },
@@ -751,7 +919,10 @@ export function NativeExamRunner({
       if (mounted.current) setSubmitError(failure instanceof Error ? failure.message : '交卷失败，请重试');
     } finally {
       operation.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        setGradingProgress(null);
+      }
     }
   }
 
@@ -761,13 +932,13 @@ export function NativeExamRunner({
     if (!drawerOpen) return [];
     return questions.map((item) => {
       const response = answers[item.id]?.trim();
+      const pending = !examMode && item.type === 'multiple-choice' ? progress.pendingMultipleChoices?.[item.id] : undefined;
       let status: AnswerStatus;
-      if (item.answerUnconfirmed || (examMode && !result)) status = response ? 'answered' : 'unanswered';
+      if (pending !== undefined) status = pending.trim() ? 'answered' : 'unanswered';
+      else if (item.answerUnconfirmed || (examMode && !result)) status = response ? 'answered' : 'unanswered';
       else if (!response) status = result ? 'wrong' : 'unanswered';
-      else if (isChoiceAnswer(item)) {
-        if (!examMode && item.type === 'multiple-choice' && progress.pendingMultipleChoices?.[item.id] !== undefined) status = 'answered';
-        else status = isCorrectChoice(item, response) ? 'correct' : 'wrong';
-      } else {
+      else if (isChoiceAnswer(item)) status = isCorrectChoice(item, response) ? 'correct' : 'wrong';
+      else {
         const scored = grades?.[item.id];
         if (scored) status = scored.score >= item.points ? 'correct' : 'wrong';
         else status = !examMode && wrongIdSet.has(item.id) ? 'wrong' : 'answered';
@@ -795,13 +966,23 @@ export function NativeExamRunner({
         </Text>
         <View style={styles.modeGroup}>
           <PressableScale onPress={() => switchMode('practice')} disabled={busy || !examMode} accessibilityState={{ selected: !examMode }} style={styles.modeToggle}>
-            <Text numberOfLines={1} style={[styles.modeLabel, !examMode && styles.activeMode]}>{reviewing ? '错题回顾' : '刷题'}</Text>
+            <Text numberOfLines={1} style={[styles.modeLabel, !examMode && styles.activeMode]}>
+              {reviewing ? (reviewKind === 'starred' ? '收藏回顾' : '错题回顾') : '刷题'}
+            </Text>
           </PressableScale>
           <PressableScale onPress={() => switchMode('exam')} disabled={busy || examMode} accessibilityState={{ selected: examMode }} style={styles.modeToggle}>
             <Text numberOfLines={1} style={[styles.modeLabel, examMode && styles.activeMode]}>模拟考</Text>
           </PressableScale>
         </View>
-        {examMode && !result && exam && <ExamTimer key={exam.startedAt} startedAt={exam.startedAt} style={styles.timer} />}
+        {examMode && !result && exam && (
+          <ExamTimer
+            key={exam.startedAt}
+            durationMinutes={paper.durationMinutes}
+            getElapsedSec={getElapsedSec}
+            style={styles.timer}
+            warningStyle={styles.timerWarning}
+          />
+        )}
         <PressableScale
           accessibilityLabel={starred ? '取消收藏此题' : '收藏此题'}
           accessibilityState={{ selected: starred }}
@@ -867,7 +1048,15 @@ export function NativeExamRunner({
                   </View>
                 )}
               </View>
-              {passage !== undefined && <PassageCard passage={passage} mode="stem" language={lang} />}
+              {passage !== undefined && (
+                <PassageCard
+                  passage={passage}
+                  mode="stem"
+                  language={lang}
+                  expanded={question.passageId ? expandedPassageId === question.passageId : undefined}
+                  onToggleExpand={question.passageId ? handleTogglePassage : undefined}
+                />
+              )}
               <View style={styles.questionCard}>
                 <MathRichText interactive accessibilityRole="header" style={styles.stemPrimary} text={primaryStem} />
                 {translation && (
@@ -877,12 +1066,16 @@ export function NativeExamRunner({
                 )}
               </View>
               {!!question.formula && <MathFormula latex={question.formula} />}
-              {!!question.image && <Image
-                source={/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`}
-                contentFit="contain"
-                style={styles.questionImage}
-                accessibilityLabel="试题配图"
-              />}
+              {!!questionImageUri && (
+                <Pressable accessibilityRole="button" accessibilityLabel="点击放大查看配图" onPress={() => setZoomImageOpen(true)}>
+                  <Image
+                    source={questionImageUri}
+                    contentFit="contain"
+                    style={styles.questionImage}
+                    accessibilityLabel="试题配图"
+                  />
+                </Pressable>
+              )}
               {question.stemVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
               {!!code?.body && <CodeCard code={code.body} lang={code.lang} />}
               {isChoice ? (
@@ -1031,7 +1224,9 @@ export function NativeExamRunner({
             {busy ? (
               <View accessible accessibilityState={{ busy: true }} accessibilityLabel="评分中" style={styles.submitBusy}>
                 <ActivityIndicator color={colors.blueAccent} />
-                <Text style={styles.submitCount}>评分中…</Text>
+                <Text style={styles.submitCount}>
+                  {gradingProgress ? `评分中 (${gradingProgress.done}/${gradingProgress.total})…` : '评分中…'}
+                </Text>
               </View>
             ) : (
               <>
@@ -1056,7 +1251,8 @@ export function NativeExamRunner({
       </Modal>
       {explanationOpen && canViewExplanation && (
         <ExplanationSheet visible={explanationOpen} onClose={closeExplanation}
-          question={question} passage={passage} language={lang} grade={grade} score={score} />
+          question={question} passage={passage} language={lang} grade={grade} score={score}
+          paperId={paper.id} paperTitle={paper.title} />
       )}
       {drawerOpen && (
         <AnswerSheetDrawer
@@ -1065,8 +1261,42 @@ export function NativeExamRunner({
           tiles={drawerTiles}
           onClose={closeDrawer}
           onSelect={handleDrawerSelect}
+          onSubmitExam={examMode && !result ? () => {
+            Keyboard.dismiss();
+            setSubmitError('');
+            setSubmitOpen(true);
+          } : undefined}
+          submitLabel={examMode && !result ? `交卷（已答 ${answered}/${questions.length}）` : undefined}
         />
       )}
+      <Modal visible={zoomImageOpen && !!questionImageUri} transparent animationType="fade" onRequestClose={() => setZoomImageOpen(false)}>
+        <View style={styles.lightboxBackdrop}>
+          <ScrollView
+            style={styles.lightboxScroll}
+            contentContainerStyle={styles.lightboxContent}
+            maximumZoomScale={3}
+            minimumZoomScale={1}
+            centerContent
+            showsHorizontalScrollIndicator={false}
+            showsVerticalScrollIndicator={false}>
+            {!!questionImageUri && (
+              <Image
+                source={questionImageUri}
+                contentFit="contain"
+                style={[styles.lightboxImage, { width, height: height * 0.8 }]}
+                accessibilityLabel="试题配图放大视图"
+              />
+            )}
+          </ScrollView>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭大图"
+            onPress={() => setZoomImageOpen(false)}
+            style={[styles.lightboxClose, { top: Math.max(top, 16) + 8 }]}>
+            <X size={20} color="#FFFFFF" />
+          </Pressable>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -1090,6 +1320,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   modeToggle: { flexShrink: 1, minWidth: 50, minHeight: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 999, overflow: 'hidden' },
   modeLabel: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '600', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, overflow: 'hidden' },
   timer: { flexShrink: 1, color: colors.ink, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  timerWarning: { color: colors.red },
   starButton: { marginLeft: 'auto' },
   mode: { paddingHorizontal: 12, paddingVertical: 4, justifyContent: 'center', borderRadius: 999, backgroundColor: colors.surfaceSubtle },
   activeMode: { color: colors.ink, backgroundColor: colors.surface },
@@ -1160,4 +1391,12 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   smallButton: { flexShrink: 1, fontSize: 13.5, fontWeight: '600', color: colors.ink },
   primaryText: { flexShrink: 1, fontSize: 13.5, fontWeight: '600', color: colors.onPrimary },
   disabled: { opacity: 0.45 },
+  lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)' },
+  lightboxScroll: { flex: 1 },
+  lightboxContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  lightboxImage: { backgroundColor: 'transparent' },
+  lightboxClose: {
+    position: 'absolute', right: 20, width: 40, height: 40, borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)', alignItems: 'center', justifyContent: 'center',
+  },
 });

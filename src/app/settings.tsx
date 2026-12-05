@@ -6,7 +6,7 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { AppState, Linking, StyleSheet, Switch, View } from 'react-native';
+import { Alert, AppState, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
 
 import { AccountScreen } from '@/components/me/AccountUI';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -141,6 +141,10 @@ export default function SettingsScreen() {
         status = await requestNotificationPermission();
         setPermission(status);
       }
+      if (changes.enabled && status !== 'granted') {
+        next.enabled = false;
+        if (status === 'denied') showToast('请在系统设置中允许通知权限', 'error');
+      }
       await saveNotificationPrefs(next);
       setPrefs(next);
       await syncDailyStreakReminder(next);
@@ -177,6 +181,18 @@ export default function SettingsScreen() {
     } finally {
       setClearing(false);
     }
+  }
+
+  function confirmClearCache() {
+    if (clearing) return;
+    if (Platform.OS === 'web') {
+      if (window.confirm('仅清理已缓存的试卷文件，不会删除答题进度、错题和成绩。')) void clearCache();
+      return;
+    }
+    Alert.alert('清理离线缓存', '仅清理已缓存的试卷文件，不会删除答题进度、错题和成绩。', [
+      { text: '取消', style: 'cancel' },
+      { text: '清理', style: 'destructive', onPress: () => void clearCache() },
+    ]);
   }
 
   const disabled = !loaded || saving || permission === 'unavailable';
@@ -280,7 +296,7 @@ export default function SettingsScreen() {
             </View>
           </View>
           <Separator />
-          <Button variant="ghost" className="min-h-[52px] justify-start gap-3 px-0 py-1" disabled={clearing} onPress={() => void clearCache()}>
+          <Button variant="ghost" className="min-h-[52px] justify-start gap-3 px-0 py-1" disabled={clearing} onPress={confirmClearCache}>
             <SettingIconTile icon={Trash2} color={colors.textSecondary} />
             <Text className="flex-1 text-[14.5px] font-medium">{clearing ? '清理中…' : '清理离线缓存'}</Text>
             <ChevronRight size={16} color={colors.textMuted} />

@@ -14,6 +14,8 @@ type Props = {
   highlights?: PassageHighlight[];
   language?: PaperLanguage;
   mode: 'stem' | 'annotated';
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 };
 
 const markerColors = {
@@ -28,9 +30,13 @@ export function keepSlashTermsTogether(text: string) {
     word.length <= 24 ? word.replaceAll('/', '\u2060/\u2060') : word);
 }
 
-export const PassageCard = memo(function PassageCard({ passage, highlights, mode, language = 'bi' }: Props) {
+export const PassageCard = memo(function PassageCard({
+  passage, highlights, mode, language = 'bi', expanded, onToggleExpand,
+}: Props) {
   const { colors, isDark } = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isExpanded = expanded ?? internalExpanded;
+  const handleToggle = onToggleExpand ?? (() => setInternalExpanded((open) => !open));
   const original = typeof passage === 'string' ? passage : passage.content;
   const chinese = typeof passage === 'string' ? undefined : passage.contentZh?.trim();
   const content = language === 'zh' && chinese ? chinese : original;
@@ -41,10 +47,10 @@ export const PassageCard = memo(function PassageCard({ passage, highlights, mode
   const textStyle = [styles.passage, { color: colors.ink }];
 
   if (mode === 'stem') {
-    const Chevron = expanded ? ChevronDown : ChevronRight;
+    const Chevron = isExpanded ? ChevronDown : ChevronRight;
     return (
       <View style={cardStyle}>
-        <PressableScale onPress={() => setExpanded((open) => !open)} accessibilityState={{ expanded }}
+        <PressableScale onPress={handleToggle} accessibilityState={{ expanded: isExpanded }}
           style={styles.toggle}>
           <View style={styles.labels}>
             <Text style={headingStyle}>阅读原文</Text>
@@ -52,7 +58,7 @@ export const PassageCard = memo(function PassageCard({ passage, highlights, mode
           </View>
           <Chevron size={16} color={colors.textSecondary} accessible={false} />
         </PressableScale>
-        {expanded && (
+        {isExpanded && (
           <View style={[styles.reading, { borderColor: colors.border }]}>
             <Text style={textStyle}>{keepSlashTermsTogether(content)}</Text>
             {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{keepSlashTermsTogether(translation)}</Text>}

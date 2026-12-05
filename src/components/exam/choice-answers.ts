@@ -29,3 +29,16 @@ export function getPracticeChoiceScore(questions: readonly Question[], answers: 
   }
   return { score, max };
 }
+
+export function getAnsweredChoiceScore(questions: readonly Question[], answers: Record<number, string>) {
+  let score = 0;
+  let max = 0;
+  for (const question of questions) {
+    if (!isChoiceAnswer(question) || question.answerUnconfirmed) continue;
+    const response = answers[question.id] ?? '';
+    if (!response.trim()) continue;
+    max += question.points;
+    if (isCorrectChoice(question, response)) score += question.points;
+  }
+  return { score, max };
+}

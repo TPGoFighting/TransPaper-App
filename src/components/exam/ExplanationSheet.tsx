@@ -1,8 +1,10 @@
+import { router } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import type { PaperPassage, Question, SubjectiveGrade } from '@/api/tpaper';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import type { PaperLanguage } from '@/storage/exam-store';
@@ -21,13 +23,15 @@ type Props = {
   passage?: PaperPassage | string;
   grade?: SubjectiveGrade;
   score?: number;
+  paperId?: string;
+  paperTitle?: string;
 };
 
 function formatProse(text: string) {
   return parseNativeInline(text) === null ? text : keepSlashTermsTogether(text);
 }
 
-export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score }: Props) {
+export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score, paperId, paperTitle }: Props) {
   const { colors } = useTheme();
   if (!visible) return null;
 
@@ -100,6 +104,25 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
         {passage !== undefined && !!passageHighlights?.length && (
           <PassageCard passage={passage} highlights={passageHighlights} mode="annotated" language={language} />
         )}
+        <View style={styles.reportRow}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="self-center rounded-full px-3"
+            onPress={() => {
+              onClose();
+              router.push({
+                pathname: '/feedback',
+                params: {
+                  ...(paperId ? { paperId } : {}),
+                  ...(paperTitle ? { paperTitle } : {}),
+                  questionId: String(question.id),
+                },
+              });
+            }}>
+            <Text className="text-xs text-text-secondary">题目纠错</Text>
+          </Button>
+        </View>
       </ScrollView>
     </DragSheet>
   );
@@ -109,4 +132,5 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
   prose: { fontSize: 15, lineHeight: 23 },
   reference: { flexShrink: 1, textAlign: 'right', fontWeight: '700' },
+  reportRow: { paddingTop: 4, alignItems: 'center' },
 });

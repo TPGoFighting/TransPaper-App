@@ -3,10 +3,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Component
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { DragSheet } from '@/components/motion/DragSheet';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
 export type AnswerStatus = 'unanswered' | 'answered' | 'correct' | 'wrong';
+type TileFilter = 'all' | 'unanswered' | 'wrong' | 'starred';
 
 type Props = {
   visible: boolean;
@@ -14,11 +16,19 @@ type Props = {
   tiles: readonly { id: number; starred: boolean; status: AnswerStatus }[];
   onClose: () => void;
   onSelect: (index: number) => void;
+  onSubmitExam?: () => void;
+  submitLabel?: string;
 };
 
 type DrawerStyles = ReturnType<typeof createStyles>;
 
 const labels = { unanswered: '未答', answered: '已答', correct: '正确', wrong: '错误' };
+const filters: readonly { key: TileFilter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'unanswered', label: '未答' },
+  { key: 'wrong', label: '错题' },
+  { key: 'starred', label: '收藏' },
+];
 const gap = 8;
 const tileHeight = 44;
 const minimumTileWidth = 44;
@@ -63,7 +73,7 @@ const AnswerTile = memo(function AnswerTile({
   );
 });
 
-export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSelect }: Props) {
+export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSelect, onSubmitExam, submitLabel }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { width: windowWidth } = useWindowDimensions();
@@ -72,6 +82,7 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
   const [grid, setGrid] = useState({ width: initialWidth, y: 0 });
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [filter, setFilter] = useState<TileFilter>('all');
   const columns = Math.max(1, Math.floor((grid.width + gap) / (minimumTileWidth + gap)));
   const tileWidth = Math.max(minimumTileWidth, Math.floor((grid.width - (columns - 1) * gap) / columns));
   const rowOffset = grid.y + Math.floor(currentIndex / columns) * (tileHeight + gap);
@@ -85,66 +96,126 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
     return { statuses: next, hasStarred: starredAny };
   }, [tiles]);
 
+  const filteredTiles = useMemo(() => {
+    const indexed = tiles.map((tile, index) => ({ ...tile, index }));
+    if (filter === 'unanswered') return indexed.filter((tile) => tile.status === 'unanswered');
+    if (filter === 'wrong') return indexed.filter((tile) => tile.status === 'wrong');
+    if (filter === 'starred') return indexed.filter((tile) => tile.starred);
+    return indexed;
+  }, [filter, tiles]);
+
+  const handleClose = useCallback(() => {
+    setFilter('all');
+    onClose();
+  }, [onClose]);
+
   const handleSelect = useCallback((index: number) => {
+    setFilter('all');
     onSelect(index);
     onClose();
   }, [onClose, onSelect]);
 
   useEffect(() => {
-    if (!visible || !grid.width || !viewportHeight || contentHeight <= viewportHeight) return;
+    if (!visible || filter !== 'all' || !grid.width || !viewportHeight || contentHeight <= viewportHeight) return;
     const frame = requestAnimationFrame(() => {
       const centered = rowOffset - Math.max(0, (viewportHeight - tileHeight) / 2);
       scroll.current?.scrollTo({ y: Math.max(0, Math.min(centered, contentHeight - viewportHeight)), animated: false });
     });
     return () => cancelAnimationFrame(frame);
-  }, [contentHeight, grid.width, rowOffset, viewportHeight, visible]);
+  }, [contentHeight, filter, grid.width, rowOffset, viewportHeight, visible]);
 
   return (
-    <DragSheet visible={visible} title="答题卡" onClose={onClose}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
-        onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-        onContentSizeChange={(_width, height) => setContentHeight(height)}>
-        <View style={styles.legend}>
-          {(['unanswered', 'answered', 'correct', 'wrong'] as const).map((status) => {
-            if ((status === 'correct' || status === 'wrong') && !statuses.has(status)) return null;
-            return (
-              <View key={status} style={styles.legendItem}>
-                <View style={[styles.swatch, styles[status]]}>
-                  {status === 'correct' && <Check size={12} color={colors.greenText} />}
-                  {status === 'wrong' && <X size={12} color={colors.redText} />}
+    <DragSheet visible={visible} title="答题卡" onClose={handleClose}>
+      <View style={styles.sheetBody}>
+        <ScrollView ref={scroll} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
+          onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+          onContentSizeChange={(_width, height) => setContentHeight(height)}>
+          <View style={styles.filterRow} accessibilityRole="tablist" accessibilityLabel="筛选题目">
+            {filters.map(({ key, label }) => {
+              const active = filter === key;
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setFilter(key)}
+                  style={({ pressed }) => [styles.filterChip, active && styles.filterChipActive, pressed && styles.tilePressed]}>
+                  <Text style={[styles.filterLabel, active && styles.filterLabelActive]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.legend}>
+            {(['unanswered', 'answered', 'correct', 'wrong'] as const).map((status) => {
+              if ((status === 'correct' || status === 'wrong') && !statuses.has(status)) return null;
+              return (
+                <View key={status} style={styles.legendItem}>
+                  <View style={[styles.swatch, styles[status]]}>
+                    {status === 'correct' && <Check size={12} color={colors.greenText} />}
+                    {status === 'wrong' && <X size={12} color={colors.redText} />}
+                  </View>
+                  <Text style={styles.legendLabel}>{labels[status]}</Text>
                 </View>
-                <Text style={styles.legendLabel}>{labels[status]}</Text>
-              </View>
-            );
-          })}
-          {hasStarred && (
-            <View style={styles.legendItem}><View style={styles.marker} /><Text style={styles.legendLabel}>标记</Text></View>
+              );
+            })}
+            {hasStarred && (
+              <View style={styles.legendItem}><View style={styles.marker} /><Text style={styles.legendLabel}>标记</Text></View>
+            )}
+          </View>
+          {filteredTiles.length === 0 ? (
+            <Text style={styles.emptyFilter}>暂无符合条件的题目</Text>
+          ) : (
+            <View style={styles.grid} onLayout={({ nativeEvent: { layout: { width, y } } }) => {
+              setGrid((current) => current.width === width && current.y === y ? current : { width, y });
+            }}>
+              {filteredTiles.map(({ id, starred, status, index }) => (
+                <AnswerTile
+                  key={id}
+                  index={index}
+                  starred={starred}
+                  status={status}
+                  current={index === currentIndex}
+                  width={tileWidth}
+                  colors={colors}
+                  styles={styles}
+                  onPressIndex={handleSelect}
+                />
+              ))}
+            </View>
           )}
-        </View>
-        <View style={styles.grid} onLayout={({ nativeEvent: { layout: { width, y } } }) => {
-          setGrid((current) => current.width === width && current.y === y ? current : { width, y });
-        }}>
-          {tiles.map(({ id, starred, status }, index) => (
-            <AnswerTile
-              key={id}
-              index={index}
-              starred={starred}
-              status={status}
-              current={index === currentIndex}
-              width={tileWidth}
-              colors={colors}
-              styles={styles}
-              onPressIndex={handleSelect}
-            />
-          ))}
-        </View>
-      </ScrollView>
+        </ScrollView>
+        {onSubmitExam && (
+          <View style={styles.footer}>
+            <PressableScale
+              accessibilityRole="button"
+              onPress={() => {
+                handleClose();
+                onSubmitExam();
+              }}
+              style={styles.submitButton}>
+              <Text style={styles.submitText}>{submitLabel ?? '交卷'}</Text>
+            </PressableScale>
+          </View>
+        )}
+      </View>
     </DragSheet>
   );
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
+  sheetBody: { flex: 1 },
+  scroll: { flex: 1 },
   content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
+  filterChip: {
+    minHeight: 30, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999,
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  filterChipActive: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
+  filterLabel: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '600' },
+  filterLabelActive: { color: colors.blueText },
+  emptyFilter: { color: colors.textSecondary, fontSize: 13.5, textAlign: 'center', paddingVertical: 28 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 14, rowGap: 6 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendLabel: { color: colors.textSecondary, fontSize: 12 },
@@ -164,4 +235,13 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   answeredNumber: { color: colors.onPrimary },
   marker: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.yellow },
   star: { position: 'absolute', top: 5, right: 5 },
+  footer: {
+    paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.surface,
+  },
+  submitButton: {
+    minHeight: 46, borderRadius: 999, backgroundColor: colors.primary,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, overflow: 'hidden',
+  },
+  submitText: { color: colors.onPrimary, fontSize: 14, fontWeight: '600' },
 });

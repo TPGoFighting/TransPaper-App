@@ -3,7 +3,13 @@ import { Platform } from 'react-native';
 
 import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
 
-import { cachePaper, getCachedPaperSync, loadCachedPaper } from '@/storage/exam-store';
+import {
+  cachePaper,
+  getCachedPaperSync,
+  loadCachedPaper,
+  loadCachedPapersCatalog,
+  saveCachedPapersCatalog,
+} from '@/storage/exam-store';
 
 export const BASE_URL = 'https://tpaper.tpgofighting.top';
 export const UPLOAD_BASE_URL = 'https://tpaper-up.tpgofighting.top:8443';
@@ -302,6 +308,10 @@ export function getCachedPapersSync(): PaperSummary[] | null {
   return papersCache?.data ?? null;
 }
 
+export function loadOfflinePapers(): Promise<PaperSummary[]> {
+  return loadCachedPapersCatalog();
+}
+
 export async function fetchPapers({ forceRefresh = false }: { forceRefresh?: boolean } = {}): Promise<PaperSummary[]> {
   if (!forceRefresh && papersCache && Date.now() - papersCache.fetchedAt < PAPERS_CACHE_TTL_MS) {
     return papersCache.data;
@@ -312,6 +322,7 @@ export async function fetchPapers({ forceRefresh = false }: { forceRefresh?: boo
 
   const run = request<{ papers: PaperSummary[] }>('', '加载试卷列表')
     .then(({ papers }) => {
+      void saveCachedPapersCatalog(papers).catch(() => {});
       const signature = JSON.stringify(papers);
       if (papersCache && papersCache.signature === signature) {
         papersCache = { ...papersCache, fetchedAt: Date.now() };

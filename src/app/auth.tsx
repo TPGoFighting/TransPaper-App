@@ -21,6 +21,26 @@ type FieldErrors = Partial<Record<'name' | 'email' | 'password', string>>;
 const minPasswordLength = 8;
 const maxPasswordLength = 128;
 
+const authErrorMessages: Record<string, string> = {
+  EMAIL_NOT_VERIFIED: '邮箱尚未验证，请先查收验证邮件后再登录。',
+  TOO_MANY_REQUESTS: '请求过于频繁，请稍后再试。',
+  USER_NOT_FOUND: '未找到该邮箱对应的账号，请先注册。',
+  FAILED_TO_CREATE_USER: '创建账号失败，请稍后重试。',
+  SOCIAL_ACCOUNT_ALREADY_LINKED: '该第三方账号已绑定其他用户。',
+  SESSION_EXPIRED: '登录会话已过期，请重新登录。',
+};
+
+function isNetworkFailure(text?: string | null): boolean {
+  return Boolean(text && /network|fetch|timeout|timed out|offline|abort|econn|enotfound/i.test(text));
+}
+
+function resolveAuthErrorMessage(err: { code?: string | null; message?: string | null }, fallback: string): string {
+  const code = err.code ?? '';
+  if (code && authErrorMessages[code]) return authErrorMessages[code];
+  if (isNetworkFailure(code) || isNetworkFailure(err.message)) return '网络连接失败，请检查网络后重试。';
+  return fallback;
+}
+
 export default function AuthScreen() {
   const { colors, isDark } = useTheme();
   const { showToast } = useToast();
@@ -59,7 +79,10 @@ export default function AuthScreen() {
     try {
       if (provider) {
         const result = await authClient.signIn.social({ provider, callbackURL: '/me' });
-        if (result.error) throw new Error(result.error.message || '登录失败');
+        if (result.error) {
+          setError(resolveAuthErrorMessage(result.error, '登录失败，请重试。'));
+          return;
+        }
         // The browser callback may be cancelled without creating a session.
         const session = await authClient.getSession();
         if (session.data) router.replace('/me');
@@ -77,14 +100,25 @@ export default function AuthScreen() {
           case 'INVALID_EMAIL':
             setFieldErrors({ email: '请输入有效的邮箱地址。' });
             return;
+          case 'USER_ALREADY_EXISTS':
           case 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL':
             setFieldErrors({ email: '此邮箱已注册，请直接登录。' });
             return;
           case 'INVALID_EMAIL_OR_PASSWORD':
             setFieldErrors({ password: '邮箱或密码有误，请核对后重试。' });
             return;
+          case 'INVALID_PASSWORD':
+            setFieldErrors({ password: '密码有误，请核对后重试。' });
+            return;
+          case 'PASSWORD_TOO_SHORT':
+            setFieldErrors({ password: `密码至少需要 ${minPasswordLength} 位。` });
+            return;
+          case 'PASSWORD_TOO_LONG':
+            setFieldErrors({ password: `密码最多 ${maxPasswordLength} 位。` });
+            return;
           default:
-            throw new Error(result.error.message || (registering ? '注册失败，请重试。' : '登录失败，请重试。'));
+            setError(resolveAuthErrorMessage(result.error, registering ? '注册失败，请重试。' : '登录失败，请重试。'));
+            return;
         }
       }
       const current = await authClient.getSession();
@@ -111,7 +145,8 @@ export default function AuthScreen() {
       }
       router.replace('/me');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '操作失败，请重试');
+      const message = failure instanceof Error ? failure.message : '';
+      setError(isNetworkFailure(message) ? '网络连接失败，请检查网络后重试。' : '操作失败，请重试。');
     } finally {
       submitting.current = false;
       setBusy(false);

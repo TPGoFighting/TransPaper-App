@@ -1,9 +1,9 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useIsFocused } from 'expo-router';
-import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, type LucideIcon } from 'lucide-react-native';
+import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, ScanLine, X, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
-import { AppState, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle,
   useReducedMotion, useSharedValue, withRepeat, withTiming,
@@ -23,6 +23,7 @@ import { MockChoice, MockConfigControls, MockFocusNoteInput } from '@/components
 import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PipelineProgressCard } from '@/components/PipelineProgressCard';
 import { DragSheet } from '@/components/motion/DragSheet';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
@@ -33,7 +34,7 @@ import { useActiveGeneration } from '@/context/ActiveGenerationContext';
 import { useWorkbenchAction, type WorkbenchAction } from '@/context/WorkbenchActionContext';
 import { sendPaperReadyNotification } from '@/lib/notifications';
 import { pickWorkbenchFile, type PickedWorkbenchFile, type WorkbenchSelection } from '@/lib/workbench-picker';
-import { recordRecentPaper, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
+import { recordMyPaperId, recordRecentPaper, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const pollInterval = 2500;
@@ -85,6 +86,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const [job, setJob] = useState<JobState | null>(null);
   const [readyId, setReadyId] = useState<string>();
   const [paused, setPaused] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string>();
   const visibleError = error ?? (restoreFailed ? '无法读取上次的生成任务' : '');
@@ -142,6 +144,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
       stopped = true;
       clearTimeout(timer);
       setReconnecting(false);
+      setMinimized(false);
       setError(message);
       setPaused(true);
     }
@@ -161,6 +164,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
           if (latest.status === 'failed') {
             await saveActiveJob(null).catch(() => {});
             if (stopped) return;
+            setMinimized(false);
             setError(latest.error || '试卷生成失败，请重试');
             setActiveJob(null);
             setGenerating(false);
@@ -175,6 +179,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
             return;
           }
 
+          void recordMyPaperId(paperId).catch(() => {});
           try {
             await recordRecentPaper({
               id: paperId,
@@ -198,6 +203,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
 
           if (stopped) return;
           setError('');
+          setMinimized(false);
           setJob(latest);
           setReadyId(paperId);
           setGenerating(false);
@@ -252,6 +258,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
     if (restoring || busy || activeJob || submitting.current || !beginSubmission()) return;
     submitting.current = true;
     setBusy(true);
+    setMinimized(false);
     setImportStatus(status);
     setPendingFile(undefined);
     setTextSubmitFailed(false);
@@ -327,11 +334,12 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
     setJob(null);
     setReadyId(undefined);
     setPaused(false);
+    setMinimized(false);
     setReconnecting(false);
     setError('');
   }
 
-  async function clearPausedJob() {
+  async function dismissJob() {
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
@@ -344,6 +352,22 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
       submitting.current = false;
       setBusy(false);
     }
+  }
+
+  function confirmDismissJob() {
+    if (paused || readyId) {
+      void dismissJob();
+      return;
+    }
+    const message = '取消后将不再显示当前生成进度，但已提交的任务仍会在服务端继续完成。';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) void dismissJob();
+      return;
+    }
+    Alert.alert('取消进度跟踪', message, [
+      { text: '继续等待', style: 'cancel' },
+      { text: '取消跟踪', style: 'destructive', onPress: () => { void dismissJob(); } },
+    ]);
   }
 
   const runAction = useEffectEvent((action: WorkbenchAction, selection?: WorkbenchSelection) => {
@@ -386,21 +410,25 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const layout = reduced ? undefined : accordion;
   const entering = reduced ? undefined : drawerIn;
   const exiting = reduced ? undefined : drawerOut;
-  const showStatus = !!(activeJob || readyId || paused || visibleError || importStatus || globalSubmitting);
+  const canMinimize = Boolean(activeJob && !readyId && !paused && !visibleError && !importStatus && !globalSubmitting);
+  const showExpandedStatus = Boolean((activeJob && (!minimized || !canMinimize)) || readyId || paused || visibleError || importStatus || globalSubmitting);
+  const showMinimizedPill = Boolean(canMinimize && minimized);
   const retryInSheet = Boolean(pendingFile || (textSubmitFailed && showText));
   const ConfigIcon = configOpen ? ChevronUp : ChevronDown;
 
   return (
     <>
       <Animated.View layout={layout}>
-        <Animated.View key={showStatus ? 'status' : 'paper'} entering={entering}>
-          {showStatus ? (
+        <Animated.View key={showExpandedStatus ? 'status' : 'paper'} entering={entering}>
+          {showExpandedStatus ? (
             <View className="gap-3">
               {activeJob && (
                 <PipelineProgressCard
                   job={job}
                   isMock={activeJob.mode === 'mock-material' || activeJob.mode === 'mock-paper'}
                   paused={paused}
+                  onMinimize={canMinimize ? () => setMinimized(true) : undefined}
+                  onDismiss={activeJob && !readyId && !paused ? confirmDismissJob : undefined}
                   onStart={readyId ? () => {
                     router.push({ pathname: '/paper/[slug]', params: { slug: readyId, start: '1' } });
                     reset();
@@ -425,14 +453,51 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                     setError('');
                     setPaused(false);
                   }}><Text>重新查询</Text></Button>
-                  <Button disabled={disabled} variant="destructive" onPress={clearPausedJob}><Text>从本机移除</Text></Button>
+                  <Button disabled={disabled} variant="destructive" onPress={() => void dismissJob()}><Text>从本机移除</Text></Button>
                 </View>
               )}
               {visibleError && !activeJob && !retryInSheet && !busy && (
                 <Button variant="outline" className="rounded-full" onPress={() => setOpen(true)}><Text>打开制卷工坊</Text></Button>
               )}
             </View>
-          ) : children}
+          ) : (
+            <View>
+              {showMinimizedPill && activeJob && (
+                <View
+                  style={[styles.minimizedPill, {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.glassBorder,
+                  }]}
+                >
+                  <PressableScale
+                    accessibilityLabel="后台进行中，点击展开进度"
+                    onPress={() => setMinimized(false)}
+                    style={styles.minimizedMain}
+                  >
+                    <ScanLine size={15} color={reconnecting ? colors.orange : colors.blueAccent} />
+                    <Text className="min-w-0 flex-1 text-xs font-medium text-ink" numberOfLines={1}>
+                      {reconnecting
+                        ? '网络波动，正在重连…'
+                        : (job?.liveActivity || `后台进行中 · ${activeJob.fileName}`)}
+                    </Text>
+                    <Text className="text-xs font-semibold text-blue-text tabular-nums">
+                      {Math.round(job?.progressPercent ?? 0)}%
+                    </Text>
+                  </PressableScale>
+                  <PressableScale
+                    accessibilityLabel="取消进度跟踪"
+                    hitSlop={6}
+                    disabled={disabled}
+                    onPress={confirmDismissJob}
+                    style={styles.minimizedClose}
+                  >
+                    <X size={14} color={colors.textSecondary} />
+                  </PressableScale>
+                </View>
+              )}
+              {children}
+            </View>
+          )}
         </Animated.View>
       </Animated.View>
 
@@ -445,7 +510,14 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
           }}>
           <WorkshopOrb active={open && focused} />
           <SegmentedControl options={workshopModes} value={workMode} onChange={onWorkModeChange} disabled={disabled || !!activeJob} />
-          {!!activeJob && !readyId && <Text className="text-sm text-text-secondary">当前有试卷任务，请先处理该任务</Text>}
+          {!!activeJob && !readyId && (
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="min-w-0 flex-1 text-sm text-text-secondary">当前有试卷任务，请先处理该任务</Text>
+              <Button variant="ghost" size="xs" disabled={disabled} onPress={confirmDismissJob}>
+                <Text className="text-xs text-red-text">取消跟踪</Text>
+              </Button>
+            </View>
+          )}
           {!!readyId && (
             <Button className="rounded-full" onPress={() => {
               close();
@@ -646,6 +718,32 @@ const styles = StyleSheet.create({
   orb: { width: 124, height: 124, marginLeft: -20, marginTop: -20 },
   orbDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 14, 24, 0.22)' },
   halo: { position: 'absolute', width: 90, height: 90, borderRadius: 999 },
+  minimizedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 12,
+    paddingRight: 8,
+    minHeight: 38,
+    marginBottom: 12,
+  },
+  minimizedMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  minimizedClose: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+  },
 });
 
 function ImportButton({ Icon, title, detail, onPress, expanded, disabled }: {

@@ -24,12 +24,15 @@ type Props = {
   choiceScore: number;
   choiceMax: number;
   wrongCount: number;
+  starredCount?: number;
   history: ExamProgress['history'];
   resumeNumber?: number;
   onStart: () => void;
   examLabel: string;
   onExam: () => void;
   onReview: () => void;
+  onStarredReview?: () => void;
+  onResetProgress?: () => void;
   onOverview: () => void;
   onSection: (index: number) => void;
   onMock?: () => void;
@@ -47,8 +50,8 @@ const reveal = FadeIn.duration(240);
 const accordion = LinearTransition.springify().damping(18);
 
 export function ExamPortal({
-  paper, answered, choiceScore, choiceMax, wrongCount, history, resumeNumber,
-  onStart, examLabel, onExam, onReview, onOverview, onSection, onMock, onShare, sharing,
+  paper, answered, choiceScore, choiceMax, wrongCount, starredCount = 0, history, resumeNumber,
+  onStart, examLabel, onExam, onReview, onStarredReview, onResetProgress, onOverview, onSection, onMock, onShare, sharing,
   scrollY, menuOpen, onMenuOpenChange,
 }: Props) {
   const { colors, isDark } = useTheme();
@@ -189,7 +192,15 @@ export function ExamPortal({
           {total > 0 && <DirectoryRow label={examLabel} onPress={() => select(onExam)} />}
           <DirectoryRow label="错题回顾" detail={wrongCount ? `${wrongCount} 题` : undefined}
             disabled={!wrongCount} onPress={() => select(onReview)} />
+          {onStarredReview && (
+            <DirectoryRow label="收藏题回顾" detail={starredCount ? `${starredCount} 题` : undefined}
+              disabled={!starredCount} onPress={() => select(onStarredReview)} />
+          )}
           <DirectoryRow label="试题总览" disabled={!total} onPress={() => select(onOverview)} />
+          {onResetProgress && (
+            <DirectoryRow label="重置刷题进度" detail={answered > 0 ? `${answered} 题` : undefined}
+              disabled={answered === 0} onPress={() => select(onResetProgress)} />
+          )}
           {total > 0 && onMock && <DirectoryRow label="生成同款模拟卷" onPress={() => select(onMock)} />}
           {onShare && <DirectoryRow label={sharing ? '正在分享…' : '分享试卷链接'} disabled={sharing} onPress={onShare} />}
           {history.length > 0 && (

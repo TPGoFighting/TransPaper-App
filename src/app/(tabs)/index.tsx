@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -189,7 +189,8 @@ export default function WorkbenchScreen() {
   } = computeHeroMetrics(heroPaper, progressMap?.[heroPaper.id]);
   const progress = Object.values(progressMap ?? {});
   const wrong = progress.reduce((sum, item) => sum + item.wrong, 0);
-  const reviewPaper = [latest, ...knownPapers.values()].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
+  const wrongPapers = [...knownPapers.values()].filter((paper) => (progressMap?.[paper.id]?.wrong ?? 0) > 0);
+  const reviewPaper = [latest, ...wrongPapers].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
   const heroPaperId = heroPaper.id;
   const reviewPaperId = reviewPaper?.id;
   useEffect(() => {
@@ -360,7 +361,13 @@ export default function WorkbenchScreen() {
               <View style={styles.quickAnchors}>
                 {reviewPaper && wrong > 0 && (
                   <PressableScale style={styles.anchorButton}
-                    onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })}>
+                    onPress={() => {
+                      if (wrongPapers.length > 1) {
+                        router.push('/mistakes?tab=wrong' as Href);
+                      } else {
+                        router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } });
+                      }
+                    }}>
                     <Text className="text-xs font-medium text-text-secondary">
                       错题回顾 <Text className="text-xs font-semibold text-ink tabular-nums">{wrong} 题</Text>
                     </Text>

@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import { useLocalSearchParams } from 'expo-router';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -22,11 +23,21 @@ const faq = [
 ];
 
 export default function FeedbackScreen() {
+  const params = useLocalSearchParams<{ paperId?: string; paperTitle?: string; questionId?: string }>();
+  const paperId = (Array.isArray(params.paperId) ? params.paperId[0] : params.paperId)?.trim() || '';
+  const paperTitle = (Array.isArray(params.paperTitle) ? params.paperTitle[0] : params.paperTitle)?.trim() || '';
+  const questionId = (Array.isArray(params.questionId) ? params.questionId[0] : params.questionId)?.trim() || '';
+  const questionContext = (paperTitle || paperId)
+    ? `关联题目：${paperTitle || paperId}${questionId ? ` · 第 ${questionId} 题` : ''}`
+    : questionId ? `关联题目：第 ${questionId} 题` : '';
+
   const { colors } = useTheme();
   const { authedFetch } = useAuth();
   const { showToast } = useToast();
   const [expanded, setExpanded] = useState<number>();
-  const [category, setCategory] = useState<typeof categories[number]>('题目渲染');
+  const contextKey = `${paperId}|${paperTitle}|${questionId}`;
+  const [categoryOverride, setCategoryOverride] = useState<{ key: string; value: typeof categories[number] }>();
+  const category = categoryOverride?.key === contextKey ? categoryOverride.value : '题目渲染';
   const [description, setDescription] = useState('');
   const [contact, setContact] = useState('');
   const [descriptionError, setDescriptionError] = useState('');
@@ -44,11 +55,12 @@ export default function FeedbackScreen() {
     submitting.current = true;
     setSending(true);
     try {
+      const bodyDescription = questionContext ? `${questionContext}\n\n${description.trim()}` : description.trim();
       const response = await authedFetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          category, description: description.trim(), contact: contact.trim() || undefined,
+          category, description: bodyDescription, contact: contact.trim() || undefined,
           appVersion: version, platform: Platform.OS, deviceModel: Device.modelName,
         }),
       });
@@ -87,11 +99,16 @@ export default function FeedbackScreen() {
         </View>
       </AccountSection>
       <AccountSection title="提交反馈">
+        {!!questionContext && (
+          <View className="self-start rounded-full border border-border bg-surface-subtle px-3 py-1">
+            <Text className="text-xs text-text-secondary" numberOfLines={1}>{questionContext}</Text>
+          </View>
+        )}
         <View className="flex-row flex-wrap gap-1.5" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
           {categories.map((item) => (
             <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="xs" className="min-h-9 rounded-full px-2.5"
               disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
-              onPress={() => setCategory(item)}>
+              onPress={() => setCategoryOverride({ key: contextKey, value: item })}>
               <Text className="text-xs">{item}</Text>
             </Button>
           ))}

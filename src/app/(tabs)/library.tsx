@@ -6,7 +6,7 @@ import { FlatList, Keyboard, Platform, RefreshControl, ScrollView, StyleSheet, V
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fetchPapers, getCachedPapersSync, type PaperSummary } from '@/api/tpaper';
+import { fetchPapers, getCachedPapersSync, loadOfflinePapers, type PaperSummary } from '@/api/tpaper';
 import { getPaperSchool, PaperCard } from '@/components/PaperCard';
 import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -153,6 +153,7 @@ export default function LibraryScreen() {
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(() => !getCachedPapersSync());
   const [failed, setFailed] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const loading = useRef(false);
   const hasPapersRef = useRef(papers.length > 0);
   useEffect(() => {
@@ -166,8 +167,17 @@ export default function LibraryScreen() {
     setFailed(false);
     try {
       const next = await fetchPapers({ forceRefresh: force });
+      setOfflineMode(false);
       setPapers((prev) => (prev === next ? prev : next));
     } catch {
+      if (!hasPapersRef.current) {
+        const cached = await loadOfflinePapers().catch(() => [] as PaperSummary[]);
+        const fallback = cached.length > 0 ? cached : await loadRecentPapers().catch(() => [] as PaperSummary[]);
+        if (fallback.length > 0) {
+          setOfflineMode(true);
+          setPapers(fallback);
+        }
+      }
       setFailed(true);
     } finally {
       loading.current = false;
@@ -202,7 +212,7 @@ export default function LibraryScreen() {
   }, []));
 
   const schools = useMemo(() => [...new Set([
-    allSchools, ...(profileSchool ? [profileSchool] : []), '南京邮电大学', '通用', ...papers.map(getPaperSchool).sort(byName),
+    allSchools, ...(profileSchool ? [profileSchool] : []), ...papers.map(getPaperSchool).sort(byName), '通用',
   ])], [papers, profileSchool]);
   const subjects = useMemo(() => [allSubjects, ...new Set(papers.map((paper) => paper.subject?.trim()).filter(Boolean).sort(byName))], [papers]);
   const activeSchool = schools.includes(school) ? school : allSchools;
@@ -275,14 +285,16 @@ export default function LibraryScreen() {
         )}
       </View>
       <SegmentedControl options={sourceOptions} value={source} onChange={setSource} />
-      {failed && visiblePapers.length > 0 && (
+      {failed && papers.length > 0 && (
         <View className="flex-row flex-wrap items-center justify-between gap-2">
-          <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
-          <Button variant="outline" size="sm" onPress={forceRefresh}><Text>重新加载</Text></Button>
+          <Text accessibilityRole="alert" className={offlineMode ? 'text-xs text-text-secondary' : 'text-sm text-red-text'}>
+            {offlineMode ? '离线缓存 · 仅显示已同步列表' : '试卷加载失败'}
+          </Text>
+          <Button variant="outline" size="sm" onPress={forceRefresh}><Text>{offlineMode ? '重试' : '重新加载'}</Text></Button>
         </View>
       )}
     </View>
-  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, query, source, visiblePapers.length]);
+  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, offlineMode, papers.length, query, source]);
 
   return (
     <View className="flex-1 bg-canvas">
@@ -301,23 +313,26 @@ export default function LibraryScreen() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={forceRefresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
           ListHeaderComponent={listHeader}
-          ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
-            <View className="items-center gap-3 py-8">
-              <View style={[styles.emptyArtFrame, {
-                borderColor: colors.glassBorder,
-                backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
-              }]}>
-                <Image source={emptyStylus} cachePolicy="memory-disk" contentFit="cover" style={styles.emptyArtImage} accessible={false} />
-                {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
+          ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (() => {
+            const emptyError = failed && papers.length === 0;
+            return (
+              <View className="items-center gap-3 py-8">
+                <View style={[styles.emptyArtFrame, {
+                  borderColor: colors.glassBorder,
+                  backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
+                }]}>
+                  <Image source={emptyStylus} cachePolicy="memory-disk" contentFit="cover" style={styles.emptyArtImage} accessible={false} />
+                  {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
+                </View>
+                <Text accessibilityRole={emptyError ? 'alert' : undefined} className={emptyError ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
+                  {emptyError ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
+                </Text>
+                <Button size="sm" className="rounded-full" onPress={emptyError ? forceRefresh : hasFilters ? resetFilters : openWorkshop}>
+                  <Text>{emptyError ? '重新加载' : hasFilters ? '重置筛选' : '去工作台导入'}</Text>
+                </Button>
               </View>
-              <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
-                {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
-              </Text>
-              <Button size="sm" className="rounded-full" onPress={failed ? forceRefresh : hasFilters ? resetFilters : openWorkshop}>
-                <Text>{failed ? '重新加载' : hasFilters ? '重置筛选' : '去工作台导入'}</Text>
-              </Button>
-            </View>
-          )}
+            );
+          })()}
         />
         <DragSheet visible={filterOpen} title="筛选试卷" height={452} onClose={closeFilters}>
           <View className="flex-1 px-4">

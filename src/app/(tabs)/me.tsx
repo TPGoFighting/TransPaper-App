@@ -21,6 +21,7 @@ import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const menu: { label: string; href: Href }[] = [
+  { label: '错题与收藏', href: '/mistakes' as Href },
   { label: '浏览记录', href: '/history' },
   { label: '设置', href: '/settings' },
   { label: '帮助与反馈', href: '/feedback' },

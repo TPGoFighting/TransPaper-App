@@ -5,7 +5,7 @@ export const ALL_SUBJECTS = '全部学科';
 
 export type LibrarySource = 'all' | 'generated' | 'mock' | 'sample';
 export type LibrarySort = 'default' | 'progress' | 'questions';
-export type PaperProgressCount = { answered: number; wrong: number; lastExamAt?: number };
+export type PaperProgressCount = { answered: number; wrong: number; lastExamAt?: number; starred?: number };
 
 export function getPaperSchool(paper: Partial<Pick<PaperSummary, 'id' | 'school'>>): string {
   return paper.school?.trim() || (paper.id?.startsWith('njupt-') ? '南京邮电大学' : '通用');

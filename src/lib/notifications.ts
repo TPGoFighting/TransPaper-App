@@ -114,7 +114,7 @@ export async function sendPaperReadyNotification(title: string) {
 }
 
 export async function sendTestNotification() {
-  if (!Notifications) throw new Error('当前安装包版本暂不支持系统通知，请升级至 v1.2.0 完整安装包');
+  if (!Notifications) throw new Error('当前安装包版本暂不支持系统通知，请升级至最新版完整安装包');
   if (await getNotificationPermissionStatus() !== 'granted') throw new Error('请先开启系统通知权限');
   await sendNotification('TransPaper', '测试通知发送成功。', 'general');
 }

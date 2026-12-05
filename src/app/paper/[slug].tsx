@@ -1,36 +1,55 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ChevronLeft, Ellipsis, Share2 } from 'lucide-react-native';
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Platform, Share, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Alert, Keyboard, Platform, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BASE_URL, fetchPaperDetail, type PaperSummary, type SamplePaper } from '@/api/tpaper';
-import { getPracticeChoiceScore } from '@/components/exam/choice-answers';
+import { getAnsweredChoiceScore } from '@/components/exam/choice-answers';
 import { ExamPortal } from '@/components/exam/ExamPortal';
 import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRunner';
 import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
+import { useAuth } from '@/context/AuthProvider';
+import { recordLocalCheckinToday } from '@/storage/checkin-helper';
 import { ExamStorageLimitError, getCachedPaperSync, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
-type RunnerEntry = { index: number; mode?: ExamMode; reviewIds?: number[]; overview?: boolean };
+type RunnerEntry = { index: number; mode?: ExamMode; reviewIds?: number[]; reviewKind?: 'wrong' | 'starred'; overview?: boolean };
 const sampleIds = new Set(['calculus-midterm', 'njupt-physics-exam', 'os-exam-b', 'physics-mechanics']);
 const pendingWrites = new Map<string, Promise<void>>();
 const enrichmentTimeoutMs = 120_000;
 
 export default function PaperRoute() {
-  const { slug, mode, start, resume, review } = useLocalSearchParams<{ slug: string; mode?: string; start?: string; resume?: string; review?: string }>();
+  const { slug, mode, start, resume, review, starred } = useLocalSearchParams<{
+    slug: string; mode?: string; start?: string; resume?: string; review?: string; starred?: string;
+  }>();
   const directMode = start === '1' || resume === '1' ? (mode === 'exam' ? 'exam' : 'practice') : undefined;
   const directReview = review === '1';
-  return <PaperScreen key={`${slug}:${directReview ? 'review' : directMode ?? ''}`} slug={slug} directMode={directMode} directReview={directReview} />;
+  const directStarred = starred === '1';
+  return (
+    <PaperScreen
+      key={`${slug}:${directReview ? 'review' : directStarred ? 'starred' : directMode ?? ''}`}
+      slug={slug}
+      directMode={directMode}
+      directReview={directReview}
+      directStarred={directStarred}
+    />
+  );
 }
 
-function PaperScreen({ slug, directMode, directReview }: { slug?: string; directMode?: ExamMode; directReview: boolean }) {
+function PaperScreen({
+  slug, directMode, directReview, directStarred,
+}: {
+  slug?: string; directMode?: ExamMode; directReview: boolean; directStarred: boolean;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
+  const { session: authSession } = useAuth();
+  const authUserId = authSession?.user.id;
   const [runner, setRunner] = useState<RunnerEntry>();
   const [paper, setPaper] = useState<SamplePaper | undefined>(() => (slug ? getCachedPaperSync(slug) ?? undefined : undefined));
   const [examState, setExamState] = useState<ExamState>();
@@ -66,7 +85,15 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
       if (directReview) {
         const wrong = new Set(saved.progress.wrongIds);
         const reviewIds = loaded.questions.filter((question) => !question.answerUnconfirmed && wrong.has(question.id)).map(({ id }) => id);
-        if (reviewIds.length > 0) openRunner(loaded, { index: loaded.questions.findIndex(({ id }) => id === reviewIds[0]), reviewIds });
+        if (reviewIds.length > 0) {
+          openRunner(loaded, { index: loaded.questions.findIndex(({ id }) => id === reviewIds[0]), reviewIds, reviewKind: 'wrong' });
+        }
+      } else if (directStarred) {
+        const starredSet = new Set(saved.progress.starred);
+        const reviewIds = loaded.questions.filter((question) => starredSet.has(question.id)).map(({ id }) => id);
+        if (reviewIds.length > 0) {
+          openRunner(loaded, { index: loaded.questions.findIndex(({ id }) => id === reviewIds[0]), reviewIds, reviewKind: 'starred' });
+        }
       } else if (directMode) {
         const { progress, session } = saved;
         const index = directMode === 'exam'
@@ -79,7 +106,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
       if (active) setError(failure instanceof Error ? failure.message : '加载试卷失败，请重试');
     });
     return () => { active = false; };
-  }, [attempt, directMode, directReview, openRunner, showToast, slug]);
+  }, [attempt, directMode, directReview, directStarred, openRunner, showToast, slug]);
 
   const enriching = paper?.enriching;
   useEffect(() => {
@@ -165,18 +192,22 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     latestState.current = next;
     setExamState(next);
     clearDeferredSave();
+    const answeredSomething = next.progress.answers !== current.progress.answers
+      || next.session.exam?.answers !== current.session.exam?.answers;
     if (options?.defer) {
       const timer = setTimeout(() => {
         if (deferredSave.current?.timer === timer) deferredSave.current = null;
         void queueSave(slug, next).catch((failure: unknown) =>
           showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
+        if (answeredSomething) void recordLocalCheckinToday(authUserId).catch(() => {});
       }, 350);
       deferredSave.current = { timer, paperId: slug, state: next };
       return;
     }
     void queueSave(slug, next).catch((failure: unknown) =>
       showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
-  }, [clearDeferredSave, queueSave, showToast, slug]);
+    if (answeredSomething) void recordLocalCheckinToday(authUserId).catch(() => {});
+  }, [authUserId, clearDeferredSave, queueSave, showToast, slug]);
 
   const updateProgress = useCallback((update: (previous: ExamProgress) => ExamProgress, options?: { defer?: boolean }) => {
     updateExamState((current) => {
@@ -205,10 +236,11 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
       });
       latestState.current = next;
       setExamState(next);
+      void recordLocalCheckinToday(authUserId).catch(() => {});
     } finally {
       committingExam.current = false;
     }
-  }, [clearDeferredSave, queueSave, slug]);
+  }, [authUserId, clearDeferredSave, queueSave, slug]);
 
   async function shareLink() {
     if (!paper || !slug || shareInFlight.current) return;
@@ -254,12 +286,21 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     () => paper?.questions.findIndex((question) => wrongIds.has(question.id)) ?? -1,
     [paper, wrongIds],
   );
+  const starredIds = useMemo(() => new Set(progress?.starred), [progress?.starred]);
+  const starredIdList = useMemo(
+    () => (paper ? paper.questions.filter((question) => starredIds.has(question.id)).map(({ id }) => id) : []),
+    [paper, starredIds],
+  );
+  const starredIndex = useMemo(
+    () => (paper ? paper.questions.findIndex((question) => starredIds.has(question.id)) : -1),
+    [paper, starredIds],
+  );
   const practiceIndex = paper && progress
     ? getResumeQuestionIndex(paper.questions, progress.lastPracticeQuestionId, progress.answers)
     : 0;
   const exam = session?.exam;
   const choice = useMemo(() => paper && progress
-    ? getPracticeChoiceScore(paper.questions, progress.answers)
+    ? getAnsweredChoiceScore(paper.questions, progress.answers)
     : { score: 0, max: 0 }, [paper, progress]);
   const answeredCount = useMemo(
     () => (paper && progress ? paper.questions.filter((question) => progress.answers[question.id]?.trim()).length : 0),
@@ -269,6 +310,39 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     () => (paper ? paper.questions.filter((question) => wrongIds.has(question.id)).length : 0),
     [paper, wrongIds],
   );
+  const starredCount = starredIdList.length;
+
+  const handleResetProgress = useCallback(() => {
+    const applyReset = () => {
+      updateExamState((current) => ({
+        progress: {
+          ...current.progress,
+          answers: {},
+          pendingMultipleChoices: undefined,
+          lastPracticeQuestionId: undefined,
+        },
+        session: {
+          ...current.session,
+          practiceGrades: undefined,
+        },
+      }));
+      showToast('已重置刷题进度', 'success');
+    };
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm('确定要重置本卷刷题进度吗？将清空当前作答与批改记录，保留错题本、收藏和历史模拟考成绩。')) {
+        applyReset();
+      }
+      return;
+    }
+    Alert.alert(
+      '重置刷题进度',
+      '将清空本卷刷题作答与批改记录，保留错题本、收藏与历史模拟考成绩。',
+      [
+        { text: '取消', style: 'cancel' },
+        { text: '确认重置', style: 'destructive', onPress: applyReset },
+      ],
+    );
+  }, [showToast, updateExamState]);
 
   const showRunnerToolbar = !!runner || (!paper && !!directMode);
   const portalReady = !!paper && !!progress && !!session;
@@ -321,6 +395,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
               initialIndex={runner.index}
               initialMode={runner.mode ?? 'practice'}
               reviewIds={runner.reviewIds}
+              reviewKind={runner.reviewKind}
               openOverview={Boolean(runner.overview)}
               onExit={exitRunner}
               updateProgress={updateProgress}
@@ -335,6 +410,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
               choiceScore={choice.score}
               choiceMax={choice.max}
               wrongCount={wrongCount}
+              starredCount={starredCount}
               history={progress.history}
               resumeNumber={progress.lastPracticeQuestionId !== undefined || Object.values(progress.answers).some((answer) => answer.trim())
                 ? practiceIndex + 1 : undefined}
@@ -343,7 +419,9 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
               onExam={() => openRunner(paper, {
                 index: getResumeQuestionIndex(paper.questions, exam?.lastQuestionId, exam?.answers ?? {}), mode: 'exam',
               })}
-              onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: wrongIdList }); }}
+              onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: wrongIdList, reviewKind: 'wrong' }); }}
+              onStarredReview={() => { if (starredIndex >= 0) openRunner(paper, { index: starredIndex, reviewIds: starredIdList, reviewKind: 'starred' }); }}
+              onResetProgress={handleResetProgress}
               onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
               onSection={(index) => openRunner(paper, { index })}
               onMock={() => setMockOpen(true)}

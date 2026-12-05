@@ -41,6 +41,8 @@ export class ExamStorageLimitError extends Error {
 const ACTIVE_JOB_KEY = '@tpaper/active-job';
 const RECENT_PAPERS_KEY = '@tpaper/recent-papers';
 const LAST_STUDIED_PAPER_KEY = '@tpaper/last-studied-paper';
+const PAPERS_CATALOG_CACHE_KEY = '@tpaper/papers-catalog';
+const MY_PAPERS_KEY = '@tpaper/my-paper-ids';
 const EXAM_PROGRESS_PREFIX = '@tpaper/progress/';
 const LEGACY_SESSION_PREFIX = '@tpaper/native-session/';
 // Leave room in Android's SQLite CursorWindow for the key and row metadata.
@@ -56,12 +58,15 @@ export type PaperLanguage = 'bi' | 'en' | 'zh';
 
 const RECENT_PAPERS_LIMIT = 20;
 let recentWrite = Promise.resolve();
+let myPapersWrite = Promise.resolve();
 
-type ProgressSummaryItem = { answered: number; wrong: number; lastExamAt?: number };
+type ProgressSummaryItem = { answered: number; wrong: number; lastExamAt?: number; starred?: number };
 const memoryPaperCache = new Map<string, SamplePaper>();
 const progressSummaryCache = new Map<string, { raw: string | null; summary: ProgressSummaryItem }>();
 let recentPapersCache: { raw: string | null; value: PaperSummary[] } | null = null;
 let lastStudiedCache: { raw: string | null; value: PaperSummary | null } | null = null;
+let papersCatalogCache: { raw: string | null; value: PaperSummary[] } | null = null;
+let myPaperIdsCache: { raw: string | null; value: string[] } | null = null;
 
 function setMemoryPaper(slug: string, paper: SamplePaper): SamplePaper {
   if (memoryPaperCache.has(slug)) memoryPaperCache.delete(slug);
@@ -133,15 +138,16 @@ export function getResumeQuestionIndex(
 
 export async function loadPaperProgressSummary(
   paperIds: string[],
-  { includeExamDates = false }: { includeExamDates?: boolean } = {},
+  { includeExamDates = false, includeStarred = false }: { includeExamDates?: boolean; includeStarred?: boolean } = {},
 ): Promise<Record<string, ProgressSummaryItem>> {
   if (!paperIds.length) return {};
 
   const entries = await AsyncStorage.multiGet(paperIds.map((id) => EXAM_PROGRESS_PREFIX + id));
   const dateFlag = includeExamDates ? ':1' : ':0';
+  const starredFlag = includeStarred ? ':1' : ':0';
   return Object.fromEntries(entries.map(([key, raw]) => {
     const id = key.slice(EXAM_PROGRESS_PREFIX.length);
-    const cacheKey = id + dateFlag;
+    const cacheKey = id + dateFlag + starredFlag;
     const cached = progressSummaryCache.get(cacheKey);
     if (cached && cached.raw === raw) {
       progressSummaryCache.delete(cacheKey);
@@ -153,10 +159,14 @@ export async function loadPaperProgressSummary(
     const lastExamAt = includeExamDates && Array.isArray(progress?.history)
       ? progress.history.reduce((latest, item) => Math.max(latest, Date.parse(item?.date ?? '') || 0), 0)
       : 0;
+    const starred = includeStarred
+      ? (Array.isArray(progress?.starred) ? progress.starred.length : 0)
+      : undefined;
     const summary: ProgressSummaryItem = {
       answered: Object.values(progress?.answers ?? {}).filter((answer) => typeof answer === 'string' && answer.trim()).length,
       wrong: Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0,
       ...(lastExamAt > 0 && { lastExamAt }),
+      ...(includeStarred && { starred }),
     };
     if (progressSummaryCache.has(cacheKey)) progressSummaryCache.delete(cacheKey);
     progressSummaryCache.set(cacheKey, { raw, summary });
@@ -223,6 +233,44 @@ export function clearRecentPapers(): Promise<void> {
   recentPapersCache = null;
   const write = recentWrite.then(() => AsyncStorage.removeItem(RECENT_PAPERS_KEY));
   recentWrite = write.catch(() => undefined);
+  return write;
+}
+
+export function saveCachedPapersCatalog(papers: PaperSummary[]): Promise<void> {
+  const serialized = JSON.stringify(papers);
+  papersCatalogCache = { raw: serialized, value: papers };
+  return AsyncStorage.setItem(PAPERS_CATALOG_CACHE_KEY, serialized);
+}
+
+export async function loadCachedPapersCatalog(): Promise<PaperSummary[]> {
+  const raw = await AsyncStorage.getItem(PAPERS_CATALOG_CACHE_KEY);
+  if (papersCatalogCache && papersCatalogCache.raw === raw) return papersCatalogCache.value;
+  const parsed = parseJson<PaperSummary[]>(raw);
+  const value = Array.isArray(parsed) ? parsed : [];
+  papersCatalogCache = { raw, value };
+  return value;
+}
+
+export async function loadMyPaperIds(): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(MY_PAPERS_KEY);
+  if (myPaperIdsCache && myPaperIdsCache.raw === raw) return myPaperIdsCache.value;
+  const parsed = parseJson<unknown[]>(raw);
+  const value = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  myPaperIdsCache = { raw, value };
+  return value;
+}
+
+export function recordMyPaperId(id: string): Promise<void> {
+  const trimmed = id.trim();
+  if (!trimmed) return Promise.resolve();
+  const write = myPapersWrite.then(async () => {
+    const existing = await loadMyPaperIds();
+    const updated = [trimmed, ...existing.filter((item) => item !== trimmed)];
+    const serialized = JSON.stringify(updated);
+    myPaperIdsCache = { raw: serialized, value: updated };
+    await AsyncStorage.setItem(MY_PAPERS_KEY, serialized);
+  });
+  myPapersWrite = write.catch(() => undefined);
   return write;
 }
 
