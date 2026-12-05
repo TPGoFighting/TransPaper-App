@@ -1,5 +1,7 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
@@ -8,6 +10,9 @@ import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { authClient } from '@/lib/auth-client';
+import { useTheme } from '@/theme/ThemeProvider';
+
+const authHero = require('@/assets/brand3d/b07-auth-sheets.jpg');
 
 const modes = [{ key: 'login', label: '登录' }, { key: 'register', label: '注册' }] as const;
 type Mode = typeof modes[number]['key'];
@@ -16,6 +21,7 @@ const minPasswordLength = 8;
 const maxPasswordLength = 128;
 
 export default function AuthScreen() {
+  const { colors, isDark } = useTheme();
   const { showToast } = useToast();
   const { providers, updateProfile } = useAuth();
   const [mode, setMode] = useState<Mode>('login');
@@ -113,6 +119,10 @@ export default function AuthScreen() {
 
   return (
     <AccountScreen title="账号" keyboardAvoiding>
+      <View style={[styles.heroFrame, { borderColor: colors.glassBorder }]}>
+        <Image source={authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
+        {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
+      </View>
       <Card className="rounded-3xl p-3.5 shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
           if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
@@ -145,3 +155,12 @@ export default function AuthScreen() {
     </AccountScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  heroFrame: {
+    width: '100%', aspectRatio: 16 / 9, maxHeight: 164, borderRadius: 24,
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#EAEDF6',
+  },
+  heroImage: { width: '100%', height: '100%' },
+  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.16)' },
+});

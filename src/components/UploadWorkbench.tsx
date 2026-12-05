@@ -51,7 +51,7 @@ const difficultyLabels: Record<MockDifficulty, string> = { easy: '基础', stand
 const scaleLabels: Record<MockScale, string> = { quiz: '10 题', standard: '20 题', match: '与原卷一致' };
 type MockSource = 'mock-material' | 'mock-paper' | 'existing-paper';
 
-export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, children }: {
+export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, bare = false, children }: {
   workMode: WorkMode;
   onWorkModeChange: (mode: WorkMode) => void;
   onPaperReady: () => void;
@@ -59,6 +59,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
   workshopOpen?: boolean;
   onWorkshopOpenChange?: (open: boolean) => void;
+  bare?: boolean;
   children?: ReactNode;
 }) {
   const { colors } = useTheme();
@@ -398,7 +399,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
 
   return (
     <>
-      <Animated.View layout={layout} style={styles.heroBody}>
+      <Animated.View layout={layout} style={bare ? undefined : styles.heroBody}>
         <Animated.View key={showStatus ? 'status' : 'paper'} entering={entering}>
           {showStatus ? (
             <View className="gap-3">

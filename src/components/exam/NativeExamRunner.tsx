@@ -31,6 +31,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
 export type ExamMode = 'practice' | 'exam';
+const resultMedallion = require('@/assets/brand3d/b06-result-medallion.jpg');
 
 type Props = {
   paper: SamplePaper;
@@ -812,7 +813,12 @@ export function NativeExamRunner({
       </View>
       {result && (
         <View style={styles.result}>
-          <Text accessibilityRole="header" style={styles.heading}>成绩 {result.score} / {result.total ?? paper.totalPoints} 分</Text>
+          <View style={styles.resultTitleGroup}>
+            <View style={styles.resultMedallionFrame}>
+              <Image source={resultMedallion} style={styles.medallionImage} contentFit="cover" accessible={false} />
+            </View>
+            <Text accessibilityRole="header" style={styles.heading}>成绩 {result.score} / {result.total ?? paper.totalPoints} 分</Text>
+          </View>
           <PressableScale style={styles.mode} onPress={() => {
             updateSession((current) => ({
               ...current, exam: { answers: {}, startedAt: Date.now(), lastQuestionId: questions[0].id },
@@ -1013,6 +1019,9 @@ export function NativeExamRunner({
         <Animated.View style={styles.submitBackdrop} entering={reduceMotion ? undefined : modalIn}
           exiting={reduceMotion ? undefined : modalOut}>
           <View accessibilityViewIsModal style={styles.submitPanel}>
+            <View style={styles.submitMedallionFrame}>
+              <Image source={resultMedallion} style={styles.medallionImage} contentFit="cover" accessible={false} />
+            </View>
             <Text accessibilityRole="header" style={styles.heading}>确认交卷</Text>
             <Text style={styles.submitCount}>已答 {answered} / {questions.length} 题</Text>
             {!!submitError && <Text accessibilityRole="alert" style={styles.wrongText}>{submitError}</Text>}
@@ -1134,6 +1143,10 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   correctStamp: { borderColor: colors.greenBorder, color: colors.greenText, backgroundColor: colors.greenSoft },
   wrongStamp: { borderColor: colors.redBorder, color: colors.redText, backgroundColor: colors.redSoft },
   result: { marginHorizontal: 20, marginTop: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, backgroundColor: colors.blueSoft, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  resultTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
+  resultMedallionFrame: { width: 38, height: 38, borderRadius: 19, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, backgroundColor: '#F6F7FC' },
+  submitMedallionFrame: { width: 64, height: 64, borderRadius: 32, alignSelf: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, backgroundColor: '#F6F7FC' },
+  medallionImage: { width: '100%', height: '100%' },
   footer: { flexDirection: 'row', paddingHorizontal: 20, paddingTop: 10, gap: 10, backgroundColor: colors.canvas, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   submitBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16, backgroundColor: colors.overlay },
   submitPanel: { width: '100%', maxWidth: 420, padding: 20, gap: 12, borderRadius: 22, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder },

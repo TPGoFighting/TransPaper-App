@@ -1,11 +1,11 @@
+import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { Clock } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
-import { Alert, Platform, View } from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
-import { EmptyLibraryArt } from '@/components/illustrations/AcademicArtwork';
 import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
@@ -14,6 +14,8 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { clearRecentPapers, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+
+const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
 
 export default function HistoryScreen() {
   const { colors } = useTheme();
@@ -84,7 +86,9 @@ export default function HistoryScreen() {
       )}
       {!failed && papers?.length === 0 && (
         <Card className="items-center rounded-3xl p-3.5">
-          <EmptyLibraryArt size={112} />
+          <View style={[styles.emptyArtFrame, { borderColor: colors.glassBorder }]}>
+            <Image source={emptyStylus} style={styles.emptyArtImage} contentFit="cover" accessible={false} />
+          </View>
           <View className="gap-1">
             <CardTitle className="text-center">暂无浏览记录</CardTitle>
             <CardDescription className="text-center">看过的试卷会出现在这里。</CardDescription>
@@ -114,3 +118,11 @@ export default function HistoryScreen() {
     </AccountScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  emptyArtFrame: {
+    width: 112, height: 112, borderRadius: 28,
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
+  },
+  emptyArtImage: { width: '100%', height: '100%' },
+});

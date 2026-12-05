@@ -42,7 +42,7 @@ const byName = (a: string, b: string) => a.localeCompare(b, 'zh-CN');
 const paperKey = (paper: PaperSummary) => paper.id;
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 
-const sculpture = require('@/assets/brand3d/b01-sculpture.jpg');
+const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
 const firstRows = Array.from({ length: 8 }, (_, index) => FadeInDown.delay(index * 28).duration(220));
 
 const skeletonPulse = {
@@ -283,7 +283,7 @@ export default function LibraryScreen() {
           ListHeaderComponent={listHeader}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
             <View className="items-center gap-3 py-8">
-              <Image source={sculpture} contentFit="cover" style={styles.emptyArt} accessible={false} />
+              <Image source={emptyStylus} contentFit="cover" style={[styles.emptyArt, { borderColor: colors.glassBorder }]} accessible={false} />
               <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
                 {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
               </Text>
@@ -320,5 +320,5 @@ export default function LibraryScreen() {
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
   utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  emptyArt: { width: 136, height: 92, borderRadius: 16 },
+  emptyArt: { width: 112, height: 112, borderRadius: 28, borderWidth: StyleSheet.hairlineWidth },
 });

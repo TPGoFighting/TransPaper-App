@@ -1,6 +1,7 @@
-import { ArrowRight, Check, ChevronDown, ChevronUp, FileCheck2, ScanLine } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { ArrowRight, Check, ChevronDown, ChevronUp, ScanLine } from 'lucide-react-native';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 
 import type { JobState } from '@/api/tpaper';
@@ -14,6 +15,8 @@ import { useTheme } from '@/theme/ThemeProvider';
 const layout = LinearTransition.springify().damping(18);
 const reveal = FadeIn.duration(180);
 const hide = FadeOut.duration(140);
+const pipelineScan = require('@/assets/brand3d/b09-pipeline-scan.jpg');
+const resultMedallion = require('@/assets/brand3d/b06-result-medallion.jpg');
 const transcribeStages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
 const mockStages = ['分析资料', '规划蓝图', '生成模拟题', '校验模拟卷', '模拟卷就绪'];
 const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
@@ -35,7 +38,7 @@ type PipelineProgressCardProps = {
 };
 
 export function PipelineProgressCard({ job, isMock = false, paused = false, onStart }: PipelineProgressCardProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const mockMode = isMock || job?.mode === 'mock-material' || job?.mode === 'mock-paper';
   const stages = mockMode ? mockStages : transcribeStages;
@@ -51,16 +54,27 @@ export function PipelineProgressCard({ job, isMock = false, paused = false, onSt
     : failed
       ? (mockMode ? '模拟卷生成失败' : '试卷生成失败')
       : paused ? '进度查询已暂停' : stageLabel;
-  const StatusIcon = ready ? FileCheck2 : ScanLine;
   const DetailsIcon = expanded ? ChevronUp : ChevronDown;
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
   return (
     <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
-      <View className="flex-row items-center gap-2.5">
-        <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
-          <StatusIcon color={statusColor} size={19} />
+      {!ready && !failed && (
+        <View style={[styles.bannerFrame, { borderColor: colors.glassBorder }]}>
+          <Image source={pipelineScan} style={styles.fillImage} contentFit="cover" accessible={false} />
+          {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
         </View>
+      )}
+      <View className="flex-row items-center gap-2.5">
+        {ready ? (
+          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder }]}>
+            <Image source={resultMedallion} style={styles.fillImage} contentFit="cover" accessible={false} />
+          </View>
+        ) : (
+          <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
+            <ScanLine color={statusColor} size={19} />
+          </View>
+        )}
         <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-bold">{title}</Text>
         {!ready && !failed && (
           <Text className="text-xs font-semibold text-text-secondary tabular-nums">{Math.round(percent)}%</Text>
@@ -111,3 +125,16 @@ export function PipelineProgressCard({ job, isMock = false, paused = false, onSt
     </Animated.View>
   );
 }
+
+const styles = StyleSheet.create({
+  bannerFrame: {
+    width: '100%', height: 112, borderRadius: 18,
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#EDF1F9',
+  },
+  medallionFrame: {
+    width: 40, height: 40, borderRadius: 20,
+    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#F6F7FC',
+  },
+  fillImage: { width: '100%', height: '100%' },
+  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.16)' },
+});
