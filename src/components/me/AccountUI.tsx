@@ -62,6 +62,7 @@ export function AccountScrollView({ children, contentContainerClassName, keyboar
 }) {
   const scrollView = (
     <ScrollView
+      showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerClassName={contentContainerClassName}

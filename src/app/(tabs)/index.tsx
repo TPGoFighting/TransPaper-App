@@ -226,7 +226,7 @@ export default function WorkbenchScreen() {
               <Image source={boy} style={StyleSheet.absoluteFill} contentFit="cover"
                 contentPosition={{ left: '50%', top: '18%' }} />
             </Animated.View>
-            <Svg width="100%" height={76} style={styles.heroFade} accessible={false}>
+            <Svg width="100%" height={76} style={styles.heroFade}>
               <Defs>
                 <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
                   <Stop offset="0%" stopColor={colors.surfaceSubtle} stopOpacity={0} />

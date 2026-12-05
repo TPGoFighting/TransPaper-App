@@ -276,6 +276,7 @@ export default function LibraryScreen() {
           data={visiblePapers}
           keyExtractor={paperKey}
           renderItem={renderPaper}
+          showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.content, { paddingBottom: 120 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={refresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}

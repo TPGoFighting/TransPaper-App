@@ -14,7 +14,7 @@ export function EmptyLibraryArt({ size = 156 }: ArtworkProps) {
   const { colors } = useTheme();
 
   return (
-    <Svg width={size} height={size * (108 / 156)} viewBox="0 0 156 108" accessible={false}>
+    <Svg width={size} height={size * (108 / 156)} viewBox="0 0 156 108" aria-hidden>
       <Rect x={18} y={14} width={116} height={80} rx={26} fill={colors.blueSoft} />
       <Path d="M20 96h12m8 0h76m8 0h12" stroke={colors.blueBorder} strokeWidth={1.5} {...outline} />
       <Circle cx={26} cy={40} r={2.5} fill={colors.blueBorder} />
@@ -50,7 +50,7 @@ export function WorkbenchHeroArt({ size = 120 }: ArtworkProps) {
   const { colors } = useTheme();
 
   return (
-    <Svg width={size} height={size * 0.8} viewBox="0 0 120 96" accessible={false}>
+    <Svg width={size} height={size * 0.8} viewBox="0 0 120 96" aria-hidden>
       <Rect x={16} y={6} width={88} height={84} rx={22} fill={colors.blueSoft} />
       <Path
         d="M22 30h76m-76 18h76m-76 18h76M42 12v72m18 -72v72m18 -72v72"
@@ -123,7 +123,7 @@ export function SubjectEmblem({ subject = 'general', size = 40 }: ArtworkProps &
   const accent = colors[ink];
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 48 48" accessible={false}>
+    <Svg width={size} height={size} viewBox="0 0 48 48" aria-hidden>
       <Rect x={2} y={2} width={44} height={44} rx={14} fill={colors[tint]} />
       <Rect x={6} y={6} width={36} height={36} rx={11} fill={colors.surface} stroke={accent} strokeOpacity={0.22} />
       <G transform="translate(12 12)" fill="none" stroke={accent} strokeWidth={1.75} {...outline}>
@@ -137,7 +137,7 @@ export function SparkFlameArt({ size = 64 }: ArtworkProps) {
   const { colors } = useTheme();
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 64 64" accessible={false}>
+    <Svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
       <Circle cx={32} cy={32} r={27} fill={colors.orangeSoft} />
       <Circle cx={32} cy={32} r={23} fill="none" stroke={colors.orangeBorder} />
       <G transform="translate(10.4 10) scale(1.8)" stroke={colors.orange} strokeWidth={0.9} {...outline}>

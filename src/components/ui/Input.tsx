@@ -39,7 +39,7 @@ export function Input({
       className={cn(
         'min-h-[42px] rounded-xl border border-input-border bg-input-fill px-3 py-1.5 text-sm text-ink disabled:opacity-50',
         className,
-        canReveal && 'pe-11',
+        canReveal && 'pr-12',
       )}
       style={[style, (focused || error) && {
         borderColor: error ? colors.redText : colors.blueText,
@@ -55,7 +55,7 @@ export function Input({
       <Button
         variant="ghost"
         size="icon"
-        className="absolute end-0"
+        className="absolute right-1"
         disabled={editable === false}
         accessibilityLabel={revealed ? '隐藏密码' : '显示密码'}
         onPress={() => setRevealed(!revealed)}>

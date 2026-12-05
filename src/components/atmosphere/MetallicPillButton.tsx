@@ -11,7 +11,7 @@ export function NavyGradient({ orb = false }: { orb?: boolean }) {
   const id = useId();
   return (
     <View pointerEvents="none" style={styles.gradient}>
-      <Svg width="100%" height="100%" accessible={false}>
+      <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id={id + '-base'} x1="12%" y1="100%" x2="88%" y2="0%">
             <Stop offset="0%" stopColor="#0E2036" />

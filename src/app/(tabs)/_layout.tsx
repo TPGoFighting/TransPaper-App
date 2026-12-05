@@ -63,7 +63,7 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   return (
     <>
       <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 118 + bottom }, motion]}>
-        <Svg width="100%" height="100%" accessible={false}>
+        <Svg width="100%" height="100%">
           <Defs>
             <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
               <Stop offset="0%" stopColor={colors.canvas} stopOpacity={0} />
