@@ -19,11 +19,12 @@ type Props<T extends string> = {
   onChange: (key: T) => void;
   variant?: 'navy' | 'soft';
   disabled?: boolean;
+  compact?: boolean;
 };
 
 const spring = { duration: 280, dampingRatio: 0.96 };
 
-export function SegmentedControl<T extends string>({ options, value, onChange, disabled }: Props<T>) {
+export function SegmentedControl<T extends string>({ options, value, onChange, disabled, compact = false }: Props<T>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [layouts, setLayouts] = useState(() => new Map<T, SegmentLayout>());
@@ -57,8 +58,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, d
   }));
 
   return (
-    <View accessibilityRole="tablist" style={styles.track}>
-      <Animated.View pointerEvents="none" style={[styles.slider, sliderStyle]} />
+    <View accessibilityRole="tablist" style={[styles.track, compact && styles.trackCompact]}>
+      <Animated.View pointerEvents="none" style={[styles.slider, compact && styles.sliderCompact, sliderStyle]} />
       {segments.map(({ key, label }) => {
         const selected = key === value;
         return (
@@ -67,7 +68,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, d
             accessibilityRole="tab"
             accessibilityState={{ selected, disabled }}
             disabled={disabled}
-            style={[styles.segment, selected && !active && { backgroundColor: colors.surface }]}
+            style={[styles.segment, compact && styles.segmentCompact, selected && !active && { backgroundColor: colors.surface }]}
             onLayout={({ nativeEvent: { layout: { x, width: segmentWidth } } }) => {
               setLayouts((previous) => {
                 const current = previous.get(key);
@@ -81,7 +82,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, d
               onChange(key);
             }}
           >
-            <Text numberOfLines={2} style={[styles.label, selected && { color: colors.ink, fontWeight: '600' }]}>{label}</Text>
+            <Text numberOfLines={2} style={[styles.label, compact && styles.labelCompact, selected && { color: colors.ink, fontWeight: '600' }]}>{label}</Text>
           </Pressable>
         );
       })}
@@ -125,4 +126,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13, fontWeight: '500' },
+  trackCompact: { padding: 2 },
+  sliderCompact: { top: 2, bottom: 2 },
+  segmentCompact: { minHeight: 34, paddingHorizontal: 4 },
+  labelCompact: { fontSize: 12.5 },
 });

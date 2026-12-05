@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
 
-import { cachePaper, loadCachedPaper } from '@/storage/exam-store';
+import { cachePaper, getCachedPaperSync, loadCachedPaper } from '@/storage/exam-store';
 
 export const BASE_URL = 'https://tpaper.tpgofighting.top';
 export const UPLOAD_BASE_URL = 'https://tpaper-up.tpgofighting.top:8443';
@@ -293,9 +293,39 @@ async function uploadChunkedPaper(
   );
 }
 
-export async function fetchPapers(): Promise<PaperSummary[]> {
-  const { papers } = await request<{ papers: PaperSummary[] }>('', '加载试卷列表');
-  return papers;
+const PAPERS_CACHE_TTL_MS = 15_000;
+let papersCache: { data: PaperSummary[]; fetchedAt: number; signature: string } | null = null;
+let papersInFlight: Promise<PaperSummary[]> | null = null;
+const paperDetailInFlight = new Map<string, Promise<PaperDetail>>();
+
+export function getCachedPapersSync(): PaperSummary[] | null {
+  return papersCache?.data ?? null;
+}
+
+export async function fetchPapers({ forceRefresh = false }: { forceRefresh?: boolean } = {}): Promise<PaperSummary[]> {
+  if (!forceRefresh && papersCache && Date.now() - papersCache.fetchedAt < PAPERS_CACHE_TTL_MS) {
+    return papersCache.data;
+  }
+  if (!forceRefresh && papersInFlight) {
+    return papersInFlight;
+  }
+
+  const run = request<{ papers: PaperSummary[] }>('', '加载试卷列表')
+    .then(({ papers }) => {
+      const signature = JSON.stringify(papers);
+      if (papersCache && papersCache.signature === signature) {
+        papersCache = { ...papersCache, fetchedAt: Date.now() };
+        return papersCache.data;
+      }
+      papersCache = { data: papers, fetchedAt: Date.now(), signature };
+      return papers;
+    })
+    .finally(() => {
+      if (papersInFlight === run) papersInFlight = null;
+    });
+
+  if (!forceRefresh) papersInFlight = run;
+  return run;
 }
 
 export async function uploadPaperFile({
@@ -414,10 +444,6 @@ export function generateMockPaper(payload: {
   return request<JobReceipt>('/mock', '启动模拟卷生成', jsonPost(payload), 25_000);
 }
 
-export function startSampleJob(paperId: string, fileName: string): Promise<JobReceipt> {
-  return request<JobReceipt>('/generate', '启动样卷生成', jsonPost({ paperId, fileName }));
-}
-
 export async function fetchJobStatus(jobId: string): Promise<JobState> {
   const { job } = await request<{ job: JobState }>(`/status/${encodeURIComponent(jobId)}`, '查询生成进度', undefined, 25_000);
   return job;
@@ -431,17 +457,38 @@ function requestPaperDetail(path: string) {
 
 export async function fetchPaperDetail(id: string, { forceRefresh = false } = {}): Promise<PaperDetail> {
   if (!forceRefresh) {
-    const paper = await loadCachedPaper(id).catch(() => null);
-    if (paper?.id === id && Array.isArray(paper.questions) && paper.questions.length) return { paper };
+    const mem = getCachedPaperSync(id);
+    if (mem?.id === id && Array.isArray(mem.questions) && mem.questions.length) {
+      return { paper: mem };
+    }
+    const inflight = paperDetailInFlight.get(id);
+    if (inflight) return inflight;
   }
 
-  const path = `/${encodeURIComponent(id)}`;
-  let result = await requestPaperDetail(`${path}?slim=1`);
-  if (!result.paper.questions?.length && !result.html) result = await requestPaperDetail(path);
+  const task = (async (): Promise<PaperDetail> => {
+    if (!forceRefresh) {
+      const paper = await loadCachedPaper(id).catch(() => null);
+      if (paper?.id === id && Array.isArray(paper.questions) && paper.questions.length) return { paper };
+    }
 
-  const paper = enrichPaperFromHtml(result.paper, result.html);
-  if (paper.questions.length) await cachePaper(id, paper).catch(() => {});
-  return { paper };
+    const path = `/${encodeURIComponent(id)}`;
+    let result = await requestPaperDetail(`${path}?slim=1`);
+    if (!result.paper.questions?.length && !result.html) result = await requestPaperDetail(path);
+
+    const paper = enrichPaperFromHtml(result.paper, result.html);
+    if (paper.questions.length) await cachePaper(id, paper).catch(() => {});
+    return { paper };
+  })().finally(() => {
+    if (paperDetailInFlight.get(id) === task) paperDetailInFlight.delete(id);
+  });
+
+  if (!forceRefresh) paperDetailInFlight.set(id, task);
+  return task;
+}
+
+export function prefetchPaperDetail(id: string): void {
+  if (!id || getCachedPaperSync(id) || paperDetailInFlight.has(id)) return;
+  void fetchPaperDetail(id).catch(() => {});
 }
 
 export async function gradeSubjectiveAnswer(payload: SubjectiveGradePayload): Promise<SubjectiveGrade> {

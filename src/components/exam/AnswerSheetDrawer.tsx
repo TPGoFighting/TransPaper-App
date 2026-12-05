@@ -1,9 +1,8 @@
 import { Check, X } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { DragSheet } from '@/components/motion/DragSheet';
-import { PressableScale } from '@/components/motion/PressableScale';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
@@ -17,22 +16,79 @@ type Props = {
   onSelect: (index: number) => void;
 };
 
+type DrawerStyles = ReturnType<typeof createStyles>;
+
 const labels = { unanswered: '未答', answered: '已答', correct: '正确', wrong: '错误' };
 const gap = 8;
 const tileHeight = 44;
 const minimumTileWidth = 44;
 
+const AnswerTile = memo(function AnswerTile({
+  index,
+  starred,
+  status,
+  current,
+  width,
+  colors,
+  styles,
+  onPressIndex,
+}: {
+  index: number;
+  starred: boolean;
+  status: AnswerStatus;
+  current: boolean;
+  width: number;
+  colors: ThemeColors;
+  styles: DrawerStyles;
+  onPressIndex: (index: number) => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`第 ${index + 1} 题，${labels[status]}${starred ? '，已收藏' : ''}`}
+      accessibilityState={{ selected: current }}
+      onPress={() => onPressIndex(index)}
+      style={({ pressed }) => [
+        styles.tile,
+        styles[status],
+        current && styles.current,
+        { width },
+        pressed && styles.tilePressed,
+      ]}>
+      <Text numberOfLines={1} style={[styles.number, status === 'answered' && styles.answeredNumber]}>{index + 1}</Text>
+      {status === 'correct' && <Check size={12} color={colors.greenText} />}
+      {status === 'wrong' && <X size={12} color={colors.redText} />}
+      {starred && <View style={[styles.marker, styles.star]} />}
+    </Pressable>
+  );
+});
+
 export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSelect }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const { width: windowWidth } = useWindowDimensions();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const [grid, setGrid] = useState({ width: 0, y: 0 });
+  const initialWidth = Math.max(minimumTileWidth, Math.min(windowWidth, 640) - 48);
+  const [grid, setGrid] = useState({ width: initialWidth, y: 0 });
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const columns = Math.max(1, Math.floor((grid.width + gap) / (minimumTileWidth + gap)));
   const tileWidth = Math.max(minimumTileWidth, Math.floor((grid.width - (columns - 1) * gap) / columns));
   const rowOffset = grid.y + Math.floor(currentIndex / columns) * (tileHeight + gap);
-  const statuses = new Set(tiles.map(({ status }) => status));
+  const { statuses, hasStarred } = useMemo(() => {
+    const next = new Set<AnswerStatus>();
+    let starredAny = false;
+    for (const tile of tiles) {
+      next.add(tile.status);
+      if (tile.starred) starredAny = true;
+    }
+    return { statuses: next, hasStarred: starredAny };
+  }, [tiles]);
+
+  const handleSelect = useCallback((index: number) => {
+    onSelect(index);
+    onClose();
+  }, [onClose, onSelect]);
 
   useEffect(() => {
     if (!visible || !grid.width || !viewportHeight || contentHeight <= viewportHeight) return;
@@ -61,29 +117,25 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
               </View>
             );
           })}
-          {tiles.some(({ starred }) => starred) && (
+          {hasStarred && (
             <View style={styles.legendItem}><View style={styles.marker} /><Text style={styles.legendLabel}>标记</Text></View>
           )}
         </View>
         <View style={styles.grid} onLayout={({ nativeEvent: { layout: { width, y } } }) => {
           setGrid((current) => current.width === width && current.y === y ? current : { width, y });
         }}>
-          {grid.width > 0 && tiles.map(({ id, starred, status }, index) => (
-            <PressableScale
+          {tiles.map(({ id, starred, status }, index) => (
+            <AnswerTile
               key={id}
-              accessibilityLabel={`第 ${index + 1} 题，${labels[status]}${starred ? '，已收藏' : ''}`}
-              accessibilityState={{ selected: index === currentIndex }}
-              onPress={() => {
-                onSelect(index);
-                onClose();
-              }}
-              style={[styles.tile, styles[status], index === currentIndex && styles.current, { width: tileWidth }]}>
-              <Text numberOfLines={1} adjustsFontSizeToFit
-                style={[styles.number, status === 'answered' && styles.answeredNumber]}>{index + 1}</Text>
-              {status === 'correct' && <Check size={12} color={colors.greenText} />}
-              {status === 'wrong' && <X size={12} color={colors.redText} />}
-              {starred && <View style={[styles.marker, styles.star]} />}
-            </PressableScale>
+              index={index}
+              starred={starred}
+              status={status}
+              current={index === currentIndex}
+              width={tileWidth}
+              colors={colors}
+              styles={styles}
+              onPressIndex={handleSelect}
+            />
           ))}
         </View>
       </ScrollView>
@@ -102,6 +154,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     minWidth: minimumTileWidth, minHeight: tileHeight, height: tileHeight, borderRadius: 12, borderWidth: 1,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, overflow: 'hidden',
   },
+  tilePressed: { opacity: 0.72, transform: [{ scale: 0.96 }] },
   unanswered: { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
   answered: { backgroundColor: colors.primary, borderColor: colors.primary },
   correct: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },

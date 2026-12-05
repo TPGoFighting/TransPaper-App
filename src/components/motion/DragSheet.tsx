@@ -45,6 +45,31 @@ function SheetScrollView({ className = '', contentContainerClassName = '', style
   return <Animated.ScrollView {...props} style={[resolvedStyle, style]} contentContainerStyle={[resolvedContentStyle, contentContainerStyle]} />;
 }
 
+// Existing drawers pass a vertical ScrollView directly or inside a layout View.
+function connectScrollView(
+  nodes: ReactNode,
+  scrollGesture: ReturnType<typeof Gesture.Exclusive>,
+  onSheetScroll: ReturnType<typeof useAnimatedScrollHandler>,
+): ReactNode[] | undefined {
+  const siblings = Children.toArray(nodes);
+  for (const [index, child] of siblings.entries()) {
+    if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+    const replace = (replacement: ReactNode) =>
+      siblings.map((sibling, siblingIndex) => siblingIndex === index ? replacement : sibling);
+    if (child.type === View || child.type === Fragment) {
+      const nested = connectScrollView(child.props.children, scrollGesture, onSheetScroll);
+      if (nested) return replace(cloneElement(child, {}, nested));
+    }
+    if (!isValidElement<ScrollProps>(child) || child.type !== ScrollView || child.props.horizontal || child.props.onScroll) continue;
+    return replace(
+      <GestureDetector key={child.key} gesture={scrollGesture} touchAction="pan-y">
+        <SheetScrollView {...child.props} scrollEventThrottle={16} onScroll={onSheetScroll} />
+      </GestureDetector>
+    );
+  }
+  return undefined;
+}
+
 function playSettleHaptic() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 }
@@ -212,26 +237,10 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
     scrollOffset.set(event.contentOffset.y + (event.contentInset?.top ?? 0));
   });
 
-  // Existing drawers pass a vertical ScrollView directly or inside a layout View.
-  function connectScrollView(nodes: ReactNode): ReactNode[] | undefined {
-    const siblings = Children.toArray(nodes);
-    for (const [index, child] of siblings.entries()) {
-      if (!isValidElement<{ children?: ReactNode }>(child)) continue;
-      const replace = (replacement: ReactNode) =>
-        siblings.map((sibling, siblingIndex) => siblingIndex === index ? replacement : sibling);
-      if (child.type === View || child.type === Fragment) {
-        const nested = connectScrollView(child.props.children);
-        if (nested) return replace(cloneElement(child, {}, nested));
-      }
-      if (!isValidElement<ScrollProps>(child) || child.type !== ScrollView || child.props.horizontal || child.props.onScroll) continue;
-      return replace(
-        <GestureDetector key={child.key} gesture={scrollGesture} touchAction="pan-y">
-          <SheetScrollView {...child.props} scrollEventThrottle={16} onScroll={onSheetScroll} />
-        </GestureDetector>
-      );
-    }
-    return undefined;
-  }
+  const connectedChildren = useMemo(
+    () => connectScrollView(children, scrollGesture, onSheetScroll) ?? children,
+    [children, onSheetScroll, scrollGesture],
+  );
 
   const sheetNode = (
     <Animated.View accessibilityViewIsModal style={[styles.sheet, { height: collapsedHeight + expandDistance }, sheetStyle]}>
@@ -258,7 +267,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
             <Animated.View pointerEvents="none" style={[styles.divider, dividerStyle]} />
           </View>
         </GestureDetector>
-        <View style={styles.body}>{connectScrollView(children) ?? children}</View>
+        <View style={styles.body}>{connectedChildren}</View>
       </View>
     </Animated.View>
   );

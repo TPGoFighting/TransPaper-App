@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 import { Uniwind } from 'uniwind';
 
@@ -30,17 +30,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => { active = false; };
   }, []);
 
-  async function setMode(next: ThemeMode) {
+  const setMode = useCallback(async (next: ThemeMode) => {
     Uniwind.setTheme(next);
     setModeState(next);
     await AsyncStorage.setItem(key, next);
-  }
+  }, []);
 
-  if (mode === null) return null;
   const isDark = mode === 'dark' || (mode === 'system' && system === 'dark');
+  const value = useMemo(() => mode === null ? null : ({
+    mode,
+    isDark,
+    colors: isDark ? darkColors : lightColors,
+    setMode,
+  }), [isDark, mode, setMode]);
+
+  if (value === null) return null;
 
   return (
-    <ThemeContext.Provider value={{ mode, isDark, colors: isDark ? darkColors : lightColors, setMode }}>
+    <ThemeContext.Provider value={value}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {children}
     </ThemeContext.Provider>

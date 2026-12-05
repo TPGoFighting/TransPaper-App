@@ -11,7 +11,7 @@ import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRun
 import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
-import { ExamStorageLimitError, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
+import { ExamStorageLimitError, getCachedPaperSync, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
@@ -32,7 +32,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
   const [runner, setRunner] = useState<RunnerEntry>();
-  const [paper, setPaper] = useState<SamplePaper>();
+  const [paper, setPaper] = useState<SamplePaper | undefined>(() => (slug ? getCachedPaperSync(slug) ?? undefined : undefined));
   const [examState, setExamState] = useState<ExamState>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -42,6 +42,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
   const shareInFlight = useRef(false);
   const latestState = useRef<ExamState | undefined>(undefined);
   const committingExam = useRef(false);
+  const deferredSave = useRef<{ timer: ReturnType<typeof setTimeout>; paperId: string; state: ExamState } | null>(null);
 
   const openRunner = useCallback((loaded: SamplePaper, entry: RunnerEntry) => {
     if (!slug || !loaded.questions.length) return;
@@ -112,22 +113,6 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     return stop;
   }, [enriching, slug]);
 
-  const exitRunner = useCallback(() => {
-    if (committingExam.current) return true;
-    if (runner) {
-      Keyboard.dismiss();
-      setRunner(undefined);
-      return true;
-    }
-    return false;
-  }, [runner]);
-
-  useFocusEffect(useCallback(() => {
-    if (Platform.OS !== 'android') return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', exitRunner);
-    return () => subscription.remove();
-  }, [exitRunner]));
-
   const queueSave = useCallback((paperId: string, state: ExamState) => {
     const write = (pendingWrites.get(paperId) ?? Promise.resolve())
       .then(() => saveExamState(paperId, state));
@@ -137,35 +122,81 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     return write;
   }, []);
 
-  const updateExamState = useCallback((update: (previous: ExamState) => ExamState) => {
+  const clearDeferredSave = useCallback(() => {
+    const pending = deferredSave.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    deferredSave.current = null;
+  }, []);
+
+  const flushDeferredSave = useCallback(() => {
+    const pending = deferredSave.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    deferredSave.current = null;
+    void queueSave(pending.paperId, pending.state).catch((failure: unknown) =>
+      showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
+  }, [queueSave, showToast]);
+
+  useEffect(() => () => flushDeferredSave(), [flushDeferredSave]);
+
+  const exitRunner = useCallback(() => {
+    if (committingExam.current) return true;
+    flushDeferredSave();
+    if (runner) {
+      Keyboard.dismiss();
+      setRunner(undefined);
+      return true;
+    }
+    return false;
+  }, [flushDeferredSave, runner]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', exitRunner);
+    return () => subscription.remove();
+  }, [exitRunner]));
+
+  const updateExamState = useCallback((update: (previous: ExamState) => ExamState, options?: { defer?: boolean }) => {
     const current = latestState.current;
     if (!slug || !current || committingExam.current) return;
     const next = update(current);
     if (next === current) return;
     latestState.current = next;
     setExamState(next);
+    clearDeferredSave();
+    if (options?.defer) {
+      const timer = setTimeout(() => {
+        if (deferredSave.current?.timer === timer) deferredSave.current = null;
+        void queueSave(slug, next).catch((failure: unknown) =>
+          showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
+      }, 350);
+      deferredSave.current = { timer, paperId: slug, state: next };
+      return;
+    }
     void queueSave(slug, next).catch((failure: unknown) =>
       showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
-  }, [queueSave, showToast, slug]);
+  }, [clearDeferredSave, queueSave, showToast, slug]);
 
-  const updateProgress = useCallback((update: (previous: ExamProgress) => ExamProgress) => {
+  const updateProgress = useCallback((update: (previous: ExamProgress) => ExamProgress, options?: { defer?: boolean }) => {
     updateExamState((current) => {
       const progress = update(current.progress);
       return progress === current.progress ? current : { ...current, progress };
-    });
+    }, options);
   }, [updateExamState]);
 
-  const updateSession = useCallback((update: (previous: NativeSession) => NativeSession) => {
+  const updateSession = useCallback((update: (previous: NativeSession) => NativeSession, options?: { defer?: boolean }) => {
     updateExamState((current) => {
       const session = update(current.session);
       return session === current.session ? current : { ...current, session };
-    });
+    }, options);
   }, [updateExamState]);
 
   const commitExamState = useCallback(async (update: (previous: ExamState) => ExamState) => {
     const current = latestState.current;
     if (!slug || !current || committingExam.current) throw new Error('成绩暂时无法保存，请重试');
     committingExam.current = true;
+    clearDeferredSave();
     try {
       const next = update(current);
       await queueSave(slug, next).catch((failure: unknown) => {
@@ -177,7 +208,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
     } finally {
       committingExam.current = false;
     }
-  }, [queueSave, slug]);
+  }, [clearDeferredSave, queueSave, slug]);
 
   async function shareLink() {
     if (!paper || !slug || shareInFlight.current) return;
@@ -211,11 +242,18 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
 
   const progress = examState?.progress;
   const session = examState?.session;
-  const wrongIds = new Set(progress?.wrongIds);
-  paper?.questions.forEach((question) => {
-    if (question.answerUnconfirmed) wrongIds.delete(question.id);
-  });
-  const reviewIndex = paper?.questions.findIndex((question) => wrongIds.has(question.id)) ?? -1;
+  const wrongIds = useMemo(() => {
+    const next = new Set(progress?.wrongIds);
+    paper?.questions.forEach((question) => {
+      if (question.answerUnconfirmed) next.delete(question.id);
+    });
+    return next;
+  }, [paper, progress?.wrongIds]);
+  const wrongIdList = useMemo(() => [...wrongIds], [wrongIds]);
+  const reviewIndex = useMemo(
+    () => paper?.questions.findIndex((question) => wrongIds.has(question.id)) ?? -1,
+    [paper, wrongIds],
+  );
   const practiceIndex = paper && progress
     ? getResumeQuestionIndex(paper.questions, progress.lastPracticeQuestionId, progress.answers)
     : 0;
@@ -223,6 +261,14 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
   const choice = useMemo(() => paper && progress
     ? getPracticeChoiceScore(paper.questions, progress.answers)
     : { score: 0, max: 0 }, [paper, progress]);
+  const answeredCount = useMemo(
+    () => (paper && progress ? paper.questions.filter((question) => progress.answers[question.id]?.trim()).length : 0),
+    [paper, progress],
+  );
+  const wrongCount = useMemo(
+    () => (paper ? paper.questions.filter((question) => wrongIds.has(question.id)).length : 0),
+    [paper, wrongIds],
+  );
 
   const showRunnerToolbar = !!runner || (!paper && !!directMode);
   const portalReady = !!paper && !!progress && !!session;
@@ -285,10 +331,10 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
           ) : (
             <ExamPortal
               paper={paper}
-              answered={paper.questions.filter((question) => progress.answers[question.id]?.trim()).length}
+              answered={answeredCount}
               choiceScore={choice.score}
               choiceMax={choice.max}
-              wrongCount={paper.questions.filter((question) => wrongIds.has(question.id)).length}
+              wrongCount={wrongCount}
               history={progress.history}
               resumeNumber={progress.lastPracticeQuestionId !== undefined || Object.values(progress.answers).some((answer) => answer.trim())
                 ? practiceIndex + 1 : undefined}
@@ -297,7 +343,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
               onExam={() => openRunner(paper, {
                 index: getResumeQuestionIndex(paper.questions, exam?.lastQuestionId, exam?.answers ?? {}), mode: 'exam',
               })}
-              onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: [...wrongIds] }); }}
+              onReview={() => { if (reviewIndex >= 0) openRunner(paper, { index: reviewIndex, reviewIds: wrongIdList }); }}
               onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
               onSection={(index) => openRunner(paper, { index })}
               onMock={() => setMockOpen(true)}
@@ -314,7 +360,7 @@ function PaperScreen({ slug, directMode, directReview }: { slug?: string; direct
           visible={mockOpen}
           onClose={() => setMockOpen(false)}
           paper={paper}
-          wrongIds={[...wrongIds]}
+          wrongIds={wrongIdList}
           navigateToWorkbench
         />
       )}

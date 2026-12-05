@@ -1,15 +1,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ChevronRight, Download, RefreshCw, Trash2 } from 'lucide-react-native';
-import { useCallback, useContext, useRef, useState } from 'react';
-import { AppState, Linking, Platform, Switch, View } from 'react-native';
+import {
+  Bell, ChevronRight, Download, FileText, Flame, Globe, RefreshCw, Send, SlidersHorizontal, Sun, Trash2,
+  type LucideIcon,
+} from 'lucide-react-native';
+import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { AppState, Linking, StyleSheet, Switch, View } from 'react-native';
 
-import { AccountScreen, AccountSection, ActionButton } from '@/components/me/AccountUI';
+import { AccountScreen } from '@/components/me/AccountUI';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { useToast } from '@/components/motion/ToastHost';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
 import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
@@ -25,20 +30,48 @@ const version = Constants.expoConfig?.version ?? '1.3.0';
 const appearances = [
   { key: 'light', label: '日间' }, { key: 'dark', label: '夜间' }, { key: 'system', label: '跟随系统' },
 ] as const;
-const languages = [{ key: 'bi', label: '双语' }, { key: 'en', label: '英文' }, { key: 'zh', label: '中文' }] as const;
+const languages = [{ key: 'bi', label: '双语' }, { key: 'en', label: 'EN' }, { key: 'zh', label: '中' }] as const;
 const times = [{ hour: 8, minute: 0 }, { hour: 12, minute: 0 }, { hour: 20, minute: 0 }, { hour: 21, minute: 30 }, { hour: 22, minute: 0 }];
 type Permission = Awaited<ReturnType<typeof getNotificationPermissionStatus>>;
 const permissionLabels: Record<Permission, string> = {
   granted: '已允许', denied: '已拒绝', undetermined: '尚未请求', unavailable: '不可用',
 };
 
-function SettingSwitch({ label, value, onChange, disabled }: {
-  label: string; value: boolean; onChange: (next: boolean) => void; disabled?: boolean;
+function SettingsGroup({ icon: Icon, title, right, children }: {
+  icon: LucideIcon; title: string; right?: ReactNode; children: ReactNode;
 }) {
   const { colors } = useTheme();
   return (
-    <View className="min-h-11 flex-row items-center gap-2">
-      <Text className={disabled ? 'flex-1 text-sm font-semibold text-text-muted' : 'flex-1 text-sm font-semibold'}>{label}</Text>
+    <View className="gap-2.5">
+      <View className="flex-row items-center justify-between gap-2 px-1">
+        <View className="flex-row items-center gap-2">
+          <Icon size={18} color={colors.ink} />
+          <Text accessibilityRole="header" className="text-[15.5px] font-semibold">{title}</Text>
+        </View>
+        {right}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function SettingIconTile({ icon: Icon, color }: { icon: LucideIcon; color?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View className="size-9 items-center justify-center rounded-xl bg-surface-subtle">
+      <Icon size={17} color={color ?? colors.ink} />
+    </View>
+  );
+}
+
+function SettingSwitch({ icon, label, value, onChange, disabled }: {
+  icon: LucideIcon; label: string; value: boolean; onChange: (next: boolean) => void; disabled?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View className="min-h-[52px] flex-row items-center gap-3 py-1">
+      <SettingIconTile icon={icon} color={disabled ? colors.textMuted : colors.ink} />
+      <Text className={disabled ? 'flex-1 text-[14.5px] font-medium text-text-muted' : 'flex-1 text-[14.5px] font-medium'}>{label}</Text>
       <Switch accessibilityLabel={label} disabled={disabled} value={value} onValueChange={onChange}
         trackColor={{ false: colors.border, true: colors.blueAccent }} />
     </View>
@@ -150,105 +183,134 @@ export default function SettingsScreen() {
   const notificationsActive = loaded && prefs.enabled && permission === 'granted';
   const remindersDisabled = disabled || !notificationsActive;
   const dailyReminderActive = notificationsActive && prefs.dailyReminderEnabled;
+  const permissionBadge = permission && permission !== 'unavailable' ? (
+    <Badge variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
+      <Text>{permissionLabels[permission]}</Text>
+    </Badge>
+  ) : undefined;
+
   const notificationSettings = (
-    <AccountSection title="通知">
-      {permission === 'unavailable' ? (
-        <Text className="text-sm text-text-secondary">移动端 App 支持系统通知与每日提醒。</Text>
-      ) : (
-        <>
-          {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-            <View className="gap-2 rounded-xl bg-surface-subtle px-3 py-2">
-              <View className="flex-row flex-wrap items-center justify-between gap-2">
-                <Text className="text-sm text-text-secondary">系统通知权限</Text>
-                <Badge className="self-center" variant={permission === 'granted' ? 'green' : permission === 'denied' ? 'red' : 'outline'}>
-                  <Text>{permission ? permissionLabels[permission] : '未获取'}</Text>
-                </Badge>
+    <SettingsGroup icon={Bell} title="通知" right={permissionBadge}>
+      <Card className="gap-1 p-4">
+        {permission === 'unavailable' ? (
+          <Text className="py-1 text-sm text-text-secondary">移动端 App 支持系统通知与每日提醒。</Text>
+        ) : (
+          <>
+            {permission === 'denied' && (
+              <View className="mb-1.5 gap-2 rounded-2xl bg-surface-subtle p-3">
+                <Text className="text-sm text-text-secondary">系统权限关闭，提醒已暂停</Text>
+                <Button variant="outline" className="min-h-10 rounded-full py-1.5"
+                  onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
+                  <Text>打开系统设置</Text>
+                </Button>
               </View>
-              {permission === 'denied' && (
-                <>
-                  <Text className="text-sm text-text-secondary">系统权限关闭，提醒已暂停</Text>
-                  <Button variant="outline" className="min-h-10 py-1.5" onPress={() => void Linking.openSettings().catch(() => showToast('无法打开系统设置', 'error'))}>
-                    <Text>打开系统设置</Text>
-                  </Button>
-                </>
-              )}
-            </View>
-          )}
-          <View>
-            <SettingSwitch label="允许通知" value={prefs.enabled} disabled={disabled} onChange={(enabled) => void updatePrefs({ enabled })} />
+            )}
+            <SettingSwitch icon={Bell} label="允许通知" value={prefs.enabled} disabled={disabled}
+              onChange={(enabled) => void updatePrefs({ enabled })} />
             <Separator />
-            <SettingSwitch label="每日续火花提醒" value={dailyReminderActive} disabled={remindersDisabled}
+            <SettingSwitch icon={Flame} label="每日续火花提醒" value={dailyReminderActive} disabled={remindersDisabled}
               onChange={(dailyReminderEnabled) => void updatePrefs({ dailyReminderEnabled })} />
             {dailyReminderActive && (
-              <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row flex-wrap gap-1.5 pb-3">
+              <View accessibilityRole="radiogroup" accessibilityLabel="提醒时间" className="flex-row gap-1.5 pt-0.5 pb-2.5">
                 {times.map(({ hour, minute }) => {
                   const label = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
                   const selected = prefs.reminderHour === hour && prefs.reminderMinute === minute;
                   return (
-                    <Button key={label} variant={selected ? 'secondary' : 'outline'} size="xs" className="min-h-10 rounded-full py-1"
-                      disabled={remindersDisabled} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                    <PressableScale
+                      key={label}
+                      disabled={remindersDisabled}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected, disabled: remindersDisabled }}
+                      accessibilityLabel={label}
+                      style={[
+                        styles.timePill,
+                        {
+                          backgroundColor: selected ? colors.blueSoft : colors.surfaceSubtle,
+                          borderColor: selected ? colors.blueBorder : 'transparent',
+                        },
+                      ]}
                       onPress={() => void updatePrefs({ reminderHour: hour, reminderMinute: minute })}>
-                      <Text className="tabular-nums">{label}</Text>
-                    </Button>
+                      <Text
+                        className="text-[12px] font-medium tabular-nums"
+                        style={{ color: selected ? colors.blueText : colors.textSecondary }}>
+                        {label}
+                      </Text>
+                    </PressableScale>
                   );
                 })}
               </View>
             )}
             <Separator />
-            <SettingSwitch label="试卷生成完成提醒" value={notificationsActive && prefs.paperReadyEnabled} disabled={remindersDisabled}
-              onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
-          </View>
-          <ActionButton label="发送测试通知" secondary disabled={remindersDisabled}
-            onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))} />
-        </>
-      )}
-    </AccountSection>
+            <SettingSwitch icon={FileText} label="试卷生成完成提醒" value={notificationsActive && prefs.paperReadyEnabled}
+              disabled={remindersDisabled} onChange={(paperReadyEnabled) => void updatePrefs({ paperReadyEnabled })} />
+            <Button variant="secondary" className="mt-2 min-h-11 rounded-full" disabled={remindersDisabled}
+              onPress={() => void sendTestNotification().catch(() => showToast('发送测试通知失败', 'error'))}>
+              <Send size={15} color={remindersDisabled ? colors.textMuted : colors.blueText} />
+              <Text className={remindersDisabled ? 'font-semibold text-text-muted' : 'font-semibold text-blue-text'}>发送测试通知</Text>
+            </Button>
+          </>
+        )}
+      </Card>
+    </SettingsGroup>
   );
 
   const appearanceSettings = (
-    <AccountSection title="外观">
-      <SegmentedControl options={appearances} value={mode}
-        onChange={(next) => void setMode(next).catch(() => showToast('无法保存外观偏好', 'error'))} />
-    </AccountSection>
+    <SettingsGroup icon={Sun} title="外观">
+      <Card className="p-2.5">
+        <SegmentedControl options={appearances} value={mode}
+          onChange={(next) => void setMode(next).catch(() => showToast('无法保存外观偏好', 'error'))} />
+      </Card>
+    </SettingsGroup>
   );
 
   return (
     <AccountScreen title={section === 'notifications' ? '通知管理' : '应用设置'}>
       {section === 'notifications' ? <>{notificationSettings}{appearanceSettings}</> : <>{appearanceSettings}{notificationSettings}</>}
-      <AccountSection title="通用">
-        <View className="gap-2">
-          <Text className="text-xs font-medium text-text-secondary">默认题目语言</Text>
-          <SegmentedControl options={languages} value={language} onChange={(next) => {
-            if (!loaded) return;
-            setLanguage(next);
-            void AsyncStorage.setItem(languagePreferenceKey, next).catch(() => showToast('无法保存语言偏好', 'error'));
-          }} />
-        </View>
-        <View>
+      <SettingsGroup icon={SlidersHorizontal} title="通用">
+        <Card className="gap-1 p-4">
+          <View className="min-h-[52px] flex-row items-center gap-3 py-1">
+            <SettingIconTile icon={Globe} />
+            <Text className="min-w-0 flex-1 text-[14.5px] font-medium" numberOfLines={1}>默认题目语言</Text>
+            <View style={styles.languageSegmented}>
+              <SegmentedControl compact options={languages} value={language} onChange={(next) => {
+                if (!loaded) return;
+                setLanguage(next);
+                void AsyncStorage.setItem(languagePreferenceKey, next).catch(() => showToast('无法保存语言偏好', 'error'));
+              }} />
+            </View>
+          </View>
           <Separator />
-          <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" disabled={clearing} onPress={() => void clearCache()}>
-            <Trash2 size={18} color={colors.textSecondary} />
-            <Text className="flex-1 text-sm">{clearing ? '清理中…' : '清理离线缓存'}</Text>
+          <Button variant="ghost" className="min-h-[52px] justify-start gap-3 px-0 py-1" disabled={clearing} onPress={() => void clearCache()}>
+            <SettingIconTile icon={Trash2} color={colors.textSecondary} />
+            <Text className="flex-1 text-[14.5px] font-medium">{clearing ? '清理中…' : '清理离线缓存'}</Text>
             <ChevronRight size={16} color={colors.textMuted} />
           </Button>
           <Separator />
-          <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" disabled={!updates || checking} onPress={() => void checkUpdate()}>
-            <RefreshCw size={18} color={colors.blueAccent} />
-            <Text className="flex-1 text-sm">{checking ? '检查中…' : '检查更新'}</Text>
+          <Button variant="ghost" className="min-h-[52px] justify-start gap-3 px-0 py-1" disabled={!updates || checking} onPress={() => void checkUpdate()}>
+            <SettingIconTile icon={RefreshCw} color={colors.blueAccent} />
+            <Text className="flex-1 text-[14.5px] font-medium">{checking ? '检查中…' : '检查更新'}</Text>
             <Badge variant="outline" className="self-center"><Text>v{version}</Text></Badge>
           </Button>
           {updates?.apkRelease && (
             <>
               <Separator />
-              <Button variant="ghost" className="min-h-10 justify-start px-0 py-1.5" onPress={updates.reopenApk}>
-                <Download size={18} color={colors.blueAccent} />
-                <Text className="flex-1 text-sm">下载 v{updates.apkRelease.latestVersion} 安装包</Text>
+              <Button variant="ghost" className="min-h-[52px] justify-start gap-3 px-0 py-1" onPress={updates.reopenApk}>
+                <SettingIconTile icon={Download} color={colors.blueAccent} />
+                <Text className="flex-1 text-[14.5px] font-medium">下载 v{updates.apkRelease.latestVersion} 安装包</Text>
                 <ChevronRight size={16} color={colors.textMuted} />
               </Button>
             </>
           )}
-        </View>
-      </AccountSection>
+        </Card>
+      </SettingsGroup>
     </AccountScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  timePill: {
+    flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
+  },
+  languageSegmented: { width: 152 },
+});

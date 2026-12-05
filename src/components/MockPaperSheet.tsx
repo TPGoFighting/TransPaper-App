@@ -20,7 +20,6 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
-import { saveActiveJob } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type Props = {
@@ -43,7 +42,7 @@ function MockPaperSheetBody({
 }: Omit<Props, 'visible'>) {
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const { activeJob, setActiveJob, setGenerating, restoring, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
+  const { activeJob, activateJob, restoring, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [difficulty, setDifficulty] = useState<MockDifficulty>('standard');
   const [scale, setScale] = useState<MockScale>('match');
   const [focusNote, setFocusNote] = useState('');
@@ -122,9 +121,7 @@ function MockPaperSheetBody({
         fileName: receipt.fileName || `${paper?.title ?? '模拟试卷'}`,
         mode: 'mock-paper' as const,
       };
-      await saveActiveJob(nextJob).catch(() => {});
-      setActiveJob(nextJob);
-      setGenerating(true);
+      await activateJob(nextJob);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onClose();
       if (navigateToWorkbench) {

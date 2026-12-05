@@ -1,12 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 
-import { loadActiveJob, type ActiveJob } from '@/storage/exam-store';
+import { loadActiveJob, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
 
 const ActiveGenerationContext = createContext<{
   activeJob: ActiveJob | null;
   setActiveJob: Dispatch<SetStateAction<ActiveJob | null>>;
   generating: boolean;
   setGenerating: Dispatch<SetStateAction<boolean>>;
+  activateJob: (job: ActiveJob) => Promise<boolean>;
   restoring: boolean;
   submitting: boolean;
   beginSubmission: () => boolean;
@@ -32,6 +33,13 @@ export function ActiveGenerationProvider({ children }: { children: ReactNode }) 
     submission.current = false;
     setSubmitting(false);
   }, []);
+  const activateJob = useCallback(async (job: ActiveJob) => {
+    let persisted = true;
+    try { await saveActiveJob(job); } catch { persisted = false; }
+    setActiveJob(job);
+    setGenerating(true);
+    return persisted;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -48,8 +56,12 @@ export function ActiveGenerationProvider({ children }: { children: ReactNode }) 
     return () => { active = false; };
   }, []);
 
+  const value = useMemo(() => ({
+    activeJob, setActiveJob, generating, setGenerating, activateJob, restoring, restoreFailed, submitting, beginSubmission, endSubmission,
+  }), [activateJob, activeJob, beginSubmission, endSubmission, generating, restoreFailed, restoring, submitting]);
+
   return (
-    <ActiveGenerationContext.Provider value={{ activeJob, setActiveJob, generating, setGenerating, restoring, restoreFailed, submitting, beginSubmission, endSubmission }}>
+    <ActiveGenerationContext.Provider value={value}>
       {children}
     </ActiveGenerationContext.Provider>
   );

@@ -1,13 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions,
-  type LayoutChangeEvent, type StyleProp, type TextProps, type TextStyle, type ViewStyle,
-} from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 
 import { BASE_URL } from '@/api/tpaper';
 import { useTheme } from '@/theme/ThemeProvider';
 
+import { AutoSizeWebView } from './AutoSizeWebView';
 import { CodeCard } from './VisualBlock';
 import { codeCssVariables, KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup, splitRichCode } from './math-html';
 
@@ -25,20 +22,16 @@ type SurfaceProps = {
   interactive?: boolean;
 };
 
-export function MathFormula({ latex }: { latex: string }) {
+export const MathFormula = memo(function MathFormula({ latex }: { latex: string }) {
   const { colors } = useTheme();
-  return (
-    <MathSurface
-      interactive
-      document={{
-        content: latex, mode: 'formula', textColor: colors.ink, fontSize: 16, lineHeight: 22,
-        backgroundColor: 'transparent', paddingX: 10, paddingY: 4,
-      }}
-    />
-  );
-}
+  const document = useMemo(() => ({
+    content: latex, mode: 'formula' as const, textColor: colors.ink, fontSize: 16, lineHeight: 22,
+    backgroundColor: 'transparent', paddingX: 10, paddingY: 4,
+  }), [colors.ink, latex]);
+  return <MathSurface interactive document={document} />;
+});
 
-export function MathRichText(props: MathRichTextProps) {
+export const MathRichText = memo(function MathRichText(props: MathRichTextProps) {
   const { text, style, accessibilityRole } = props;
   const parts = useMemo(() => splitRichCode(text), [text]);
   if (!parts.some((part) => part.type === 'block')) return <RichTextFragment {...props} />;
@@ -55,13 +48,16 @@ export function MathRichText(props: MathRichTextProps) {
       })}
     </View>
   );
-}
+});
 
 function RichTextFragment({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
   const { colors } = useTheme();
   const inline = useMemo(() => parseNativeInline(text), [text]);
+  const codeStyle = useMemo(
+    () => ({ ...styles.inlineCode, backgroundColor: colors.surfaceSubtle }),
+    [colors.surfaceSubtle],
+  );
   if (inline !== null) {
-    const codeStyle = { ...styles.inlineCode, backgroundColor: colors.surfaceSubtle };
     const standalone = inline.length === 1 && inline[0].type === 'inline' ? inline[0] : undefined;
     return (
       <Text
@@ -124,8 +120,6 @@ function MathSurface(props: SurfaceProps) {
 function NativeMath({ document, containerStyle, accessibilityRole, interactive = false }: SurfaceProps) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const [height, setHeight] = useState<number>();
-  const [contentWidth, setContentWidth] = useState<number>();
   const { content, mode, textColor, fontSize, lineHeight, fontWeight, backgroundColor, cssVariables, paddingX, paddingY } = document;
   const source = useMemo(() => ({
     html: renderMathDocument({
@@ -134,87 +128,30 @@ function NativeMath({ document, containerStyle, accessibilityRole, interactive =
     }),
     baseUrl: BASE_URL + '/',
   }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, backgroundColor, cssVariables, paddingX, paddingY]);
-  const charsPerLine = Math.max(1, Math.floor((width || windowWidth - 32) / (fontSize * fontScale * 0.7)));
-  // LaTeX source length and line breaks substantially overstate the initial display height.
-  const estimatedLines = mode === 'formula' ? 1 : content
-    .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^\n$]+\$/g, ' x ')
-    .split(/\r\n?|\n/)
-    .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
-  const estimatedHeight = estimatedLines * lineHeight * fontScale + 2 * (paddingY ?? 0);
-
-  function onLayout({ nativeEvent: { layout } }: LayoutChangeEvent) {
-    if (Math.abs(layout.width - width) < 1) return;
-    setWidth(layout.width);
-    if (width > 0) {
-      setHeight(undefined);
-      setContentWidth(undefined);
-    }
-  }
-
-  function onMessage({ nativeEvent: { data } }: WebViewMessageEvent) {
-    let measuredHeight = Number(data);
-    let measuredWidth: number | undefined;
-    if (!Number.isFinite(measuredHeight)) {
-      try {
-        const parsed = JSON.parse(data) as { height?: unknown; width?: unknown };
-        measuredHeight = Number(parsed.height);
-        const w = Number(parsed.width);
-        if (Number.isFinite(w) && w > 0) measuredWidth = w;
-      } catch {
-        return;
-      }
-    }
-    if (Number.isFinite(measuredHeight) && measuredHeight > 0) {
-      setHeight((previous) => previous !== undefined && Math.abs(previous - measuredHeight) < 1 ? previous : measuredHeight);
-    }
-    if (measuredWidth !== undefined) {
-      setContentWidth((previous) => previous !== undefined && Math.abs(previous - measuredWidth) < 1 ? previous : measuredWidth);
-    }
-  }
-
-  const resolvedHeight = height ?? Math.ceil(estimatedHeight);
-  const needsHorizontalScroll = interactive && width > 0 && contentWidth !== undefined && contentWidth > width + 4;
-  const webViewSurface = (
-    <View
-      pointerEvents="none"
-      style={[
-        styles.surface,
-        { height: resolvedHeight, width: needsHorizontalScroll ? contentWidth : '100%' },
-      ]}
-    >
-      <WebView
-        accessible={false}
-        originWhitelist={['*']}
-        source={source}
-        onMessage={onMessage}
-        scrollEnabled={false}
-        nestedScrollEnabled={false}
-        showsVerticalScrollIndicator={false}
-        showsHorizontalScrollIndicator={false}
-        overScrollMode="never"
-        androidLayerType="hardware"
-        style={styles.webView}
-      />
-    </View>
-  );
+  const estimatedHeight = useMemo(() => {
+    const charsPerLine = Math.max(1, Math.floor((width || windowWidth - 32) / (fontSize * fontScale * 0.7)));
+    // LaTeX source length and line breaks substantially overstate the initial display height.
+    const estimatedLines = mode === 'formula' ? 1 : content
+      .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^\n$]+\$/g, ' x ')
+      .split(/\r\n?|\n/)
+      .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+    return Math.ceil(estimatedLines * lineHeight * fontScale + 2 * (paddingY ?? 0));
+  }, [content, fontScale, fontSize, lineHeight, mode, paddingY, width, windowWidth]);
 
   return (
-    <View
+    <AutoSizeWebView
+      source={source}
+      initialHeight={estimatedHeight}
+      allowHorizontalScroll={interactive}
+      onWidthChange={setWidth}
+      androidLayerType="hardware"
+      pointerEvents={interactive ? 'auto' : 'none'}
       accessible={!interactive}
       accessibilityLabel={interactive ? undefined : content}
       accessibilityRole={accessibilityRole}
-      pointerEvents={interactive ? 'auto' : 'none'}
-      onLayout={onLayout}
-      style={[styles.container, containerStyle, { height: resolvedHeight }]}
-    >
-      {needsHorizontalScroll ? (
-        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator overScrollMode="never">
-          {webViewSurface}
-        </ScrollView>
-      ) : (
-        webViewSurface
-      )}
-    </View>
+      containerStyle={containerStyle}
+      webViewAccessible={false}
+    />
   );
 }
 
@@ -290,6 +227,4 @@ const styles = StyleSheet.create({
   bold: { fontWeight: 'bold' },
   italic: { fontStyle: 'italic' },
   container: { minWidth: 0, overflow: 'hidden' },
-  surface: { minWidth: '100%' },
-  webView: { backgroundColor: 'transparent' },
 });

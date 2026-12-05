@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
 import { BASE_URL } from '@/api/tpaper';
@@ -79,7 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, []);
 
-  async function updateProfile(details: ProfileDetails, accountId = userId) {
+  const updateProfile = useCallback(async (details: ProfileDetails, accountId = userId) => {
     const init = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(details),
@@ -92,20 +92,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       request.current += 1;
       setProfile({ userId: accountId, data: payload?.profile ?? details });
     }
-  }
+  }, [userId]);
 
-  async function signOut() {
+  const signOut = useCallback(async () => {
     const result = await authClient.signOut();
     if (result.error) throw new Error('退出登录失败');
     request.current += 1;
     setProfile(null);
-  }
+  }, []);
+
+  const profile = useMemo(() => (storedProfile?.userId === userId ? storedProfile?.data ?? null : null), [storedProfile, userId]);
+  const value = useMemo(() => ({
+    session: session ?? null,
+    pending,
+    profile,
+    providers,
+    refreshProfile,
+    updateProfile,
+    signOut,
+    authedFetch,
+  }), [pending, profile, providers, refreshProfile, session, signOut, updateProfile]);
 
   return (
-    <AuthContext.Provider value={{
-      session: session ?? null, pending, profile: storedProfile?.userId === userId ? storedProfile?.data ?? null : null,
-      providers, refreshProfile, updateProfile, signOut, authedFetch,
-    }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

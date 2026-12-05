@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react-native';
-import { Fragment, useState } from 'react';
+import { Fragment, memo, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import type { PaperPassage, PassageHighlight } from '@/api/tpaper';
@@ -28,7 +28,7 @@ export function keepSlashTermsTogether(text: string) {
     word.length <= 24 ? word.replaceAll('/', '\u2060/\u2060') : word);
 }
 
-export function PassageCard({ passage, highlights, mode, language = 'bi' }: Props) {
+export const PassageCard = memo(function PassageCard({ passage, highlights, mode, language = 'bi' }: Props) {
   const { colors, isDark } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const original = typeof passage === 'string' ? passage : passage.content;
@@ -106,7 +106,7 @@ export function PassageCard({ passage, highlights, mode, language = 'bi' }: Prop
       {!!translation && <Text style={[styles.passage, { color: colors.textSecondary }]}>{keepSlashTermsTogether(translation)}</Text>}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 12 },

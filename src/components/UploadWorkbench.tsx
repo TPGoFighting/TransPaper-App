@@ -51,7 +51,7 @@ const difficultyLabels: Record<MockDifficulty, string> = { easy: '基础', stand
 const scaleLabels: Record<MockScale, string> = { quiz: '10 题', standard: '20 题', match: '与原卷一致' };
 type MockSource = 'mock-material' | 'mock-paper' | 'existing-paper';
 
-export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, bare = false, children }: {
+export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, children }: {
   workMode: WorkMode;
   onWorkModeChange: (mode: WorkMode) => void;
   onPaperReady: () => void;
@@ -59,7 +59,6 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
   workshopOpen?: boolean;
   onWorkshopOpenChange?: (open: boolean) => void;
-  bare?: boolean;
   children?: ReactNode;
 }) {
   const { colors } = useTheme();
@@ -82,7 +81,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const [importStatus, setImportStatus] = useState<'selecting' | 'uploading' | 'submittingText'>();
   const [pendingFile, setPendingFile] = useState<PickedWorkbenchFile>();
   const [textSubmitFailed, setTextSubmitFailed] = useState(false);
-  const { activeJob, setActiveJob, setGenerating, restoring, restoreFailed, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
+  const { activeJob, setActiveJob, setGenerating, activateJob, restoring, restoreFailed, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [job, setJob] = useState<JobState | null>(null);
   const [readyId, setReadyId] = useState<string>();
   const [paused, setPaused] = useState(false);
@@ -260,14 +259,8 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
     try {
       const next = await select();
       if (next) {
-        try {
-          await saveActiveJob(next);
-        } catch {
-          setError('无法保存任务，关闭应用后可能无法恢复');
-        }
+        if (!await activateJob(next)) setError('无法保存任务，关闭应用后可能无法恢复');
         setPendingFile(undefined);
-        setActiveJob(next);
-        setGenerating(true);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '提交失败，请重试');
@@ -399,7 +392,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
 
   return (
     <>
-      <Animated.View layout={layout} style={bare ? undefined : styles.heroBody}>
+      <Animated.View layout={layout}>
         <Animated.View key={showStatus ? 'status' : 'paper'} entering={entering}>
           {showStatus ? (
             <View className="gap-3">
@@ -644,7 +637,6 @@ function WorkshopOrb({ active }: { active: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  heroBody: { paddingHorizontal: 24, paddingTop: 4, paddingBottom: 24 },
   scroll: { flex: 1 },
   sheetContent: { gap: 14, paddingHorizontal: 24, paddingBottom: 24 },
   controls: { gap: 10 },

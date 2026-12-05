@@ -48,12 +48,38 @@ const ANDROID_EXAM_RECORD_LIMIT = 2 * 1024 * 1024 - 8 * 1024;
 const PAPER_CACHE_PREFIX = '@tpaper/paper-cache/';
 const PAPER_CACHE_INDEX = '@tpaper/paper-cache-index';
 const PAPER_CACHE_LIMIT = 10;
+const PAPER_MEMORY_LIMIT = 12;
+const PROGRESS_SUMMARY_CACHE_LIMIT = 256;
 let cacheWrite = Promise.resolve();
 export const languagePreferenceKey = '@tpaper/lang-pref';
 export type PaperLanguage = 'bi' | 'en' | 'zh';
 
 const RECENT_PAPERS_LIMIT = 20;
 let recentWrite = Promise.resolve();
+
+type ProgressSummaryItem = { answered: number; wrong: number; lastExamAt?: number };
+const memoryPaperCache = new Map<string, SamplePaper>();
+const progressSummaryCache = new Map<string, { raw: string | null; summary: ProgressSummaryItem }>();
+let recentPapersCache: { raw: string | null; value: PaperSummary[] } | null = null;
+let lastStudiedCache: { raw: string | null; value: PaperSummary | null } | null = null;
+
+function setMemoryPaper(slug: string, paper: SamplePaper): SamplePaper {
+  if (memoryPaperCache.has(slug)) memoryPaperCache.delete(slug);
+  memoryPaperCache.set(slug, paper);
+  if (memoryPaperCache.size > PAPER_MEMORY_LIMIT) {
+    const oldest = memoryPaperCache.keys().next().value;
+    if (oldest !== undefined) memoryPaperCache.delete(oldest);
+  }
+  return paper;
+}
+
+export function getCachedPaperSync(slug: string): SamplePaper | null {
+  const cached = memoryPaperCache.get(slug);
+  if (!cached) return null;
+  memoryPaperCache.delete(slug);
+  memoryPaperCache.set(slug, cached);
+  return cached;
+}
 
 async function readJson<T>(key: string): Promise<T | null> {
   return parseJson<T>(await AsyncStorage.getItem(key));
@@ -108,20 +134,37 @@ export function getResumeQuestionIndex(
 export async function loadPaperProgressSummary(
   paperIds: string[],
   { includeExamDates = false }: { includeExamDates?: boolean } = {},
-): Promise<Record<string, { answered: number; wrong: number; lastExamAt?: number }>> {
+): Promise<Record<string, ProgressSummaryItem>> {
   if (!paperIds.length) return {};
 
   const entries = await AsyncStorage.multiGet(paperIds.map((id) => EXAM_PROGRESS_PREFIX + id));
+  const dateFlag = includeExamDates ? ':1' : ':0';
   return Object.fromEntries(entries.map(([key, raw]) => {
+    const id = key.slice(EXAM_PROGRESS_PREFIX.length);
+    const cacheKey = id + dateFlag;
+    const cached = progressSummaryCache.get(cacheKey);
+    if (cached && cached.raw === raw) {
+      progressSummaryCache.delete(cacheKey);
+      progressSummaryCache.set(cacheKey, cached);
+      return [id, cached.summary];
+    }
+
     const progress = parseJson<Partial<ExamProgress>>(raw);
     const lastExamAt = includeExamDates && Array.isArray(progress?.history)
       ? progress.history.reduce((latest, item) => Math.max(latest, Date.parse(item?.date ?? '') || 0), 0)
       : 0;
-    return [key.slice(EXAM_PROGRESS_PREFIX.length), {
+    const summary: ProgressSummaryItem = {
       answered: Object.values(progress?.answers ?? {}).filter((answer) => typeof answer === 'string' && answer.trim()).length,
       wrong: Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0,
       ...(lastExamAt > 0 && { lastExamAt }),
-    }];
+    };
+    if (progressSummaryCache.has(cacheKey)) progressSummaryCache.delete(cacheKey);
+    progressSummaryCache.set(cacheKey, { raw, summary });
+    if (progressSummaryCache.size > PROGRESS_SUMMARY_CACHE_LIMIT) {
+      const oldest = progressSummaryCache.keys().next().value;
+      if (oldest !== undefined) progressSummaryCache.delete(oldest);
+    }
+    return [id, summary];
   }));
 }
 
@@ -142,7 +185,11 @@ export async function saveExamState(paperId: string, { progress, session }: Exam
 }
 
 export async function loadRecentPapers(): Promise<PaperSummary[]> {
-  return (await readJson<PaperSummary[]>(RECENT_PAPERS_KEY)) ?? [];
+  const raw = await AsyncStorage.getItem(RECENT_PAPERS_KEY);
+  if (recentPapersCache && recentPapersCache.raw === raw) return recentPapersCache.value;
+  const value = parseJson<PaperSummary[]>(raw) ?? [];
+  recentPapersCache = { raw, value };
+  return value;
 }
 
 export function recordRecentPaper(summary: PaperSummary): Promise<void> {
@@ -150,28 +197,41 @@ export function recordRecentPaper(summary: PaperSummary): Promise<void> {
     const recent = await loadRecentPapers();
     const updated = [{ ...summary, viewedAt: new Date().toISOString() }, ...recent.filter((paper) => paper.id !== summary.id)]
       .slice(0, RECENT_PAPERS_LIMIT);
-    await AsyncStorage.setItem(RECENT_PAPERS_KEY, JSON.stringify(updated));
+    const serialized = JSON.stringify(updated);
+    recentPapersCache = { raw: serialized, value: updated };
+    await AsyncStorage.setItem(RECENT_PAPERS_KEY, serialized);
   });
   recentWrite = write.catch(() => undefined);
   return write;
 }
 
-export function loadLastStudiedPaper(): Promise<PaperSummary | null> {
-  return readJson<PaperSummary>(LAST_STUDIED_PAPER_KEY);
+export async function loadLastStudiedPaper(): Promise<PaperSummary | null> {
+  const raw = await AsyncStorage.getItem(LAST_STUDIED_PAPER_KEY);
+  if (lastStudiedCache && lastStudiedCache.raw === raw) return lastStudiedCache.value;
+  const value = parseJson<PaperSummary>(raw);
+  lastStudiedCache = { raw, value };
+  return value;
 }
 
 export function saveLastStudiedPaper(paper: PaperSummary): Promise<void> {
-  return AsyncStorage.setItem(LAST_STUDIED_PAPER_KEY, JSON.stringify(paper));
+  const serialized = JSON.stringify(paper);
+  lastStudiedCache = { raw: serialized, value: paper };
+  return AsyncStorage.setItem(LAST_STUDIED_PAPER_KEY, serialized);
 }
 
 export function clearRecentPapers(): Promise<void> {
+  recentPapersCache = null;
   const write = recentWrite.then(() => AsyncStorage.removeItem(RECENT_PAPERS_KEY));
   recentWrite = write.catch(() => undefined);
   return write;
 }
 
-export function loadCachedPaper(slug: string): Promise<SamplePaper | null> {
-  return readJson<SamplePaper>(PAPER_CACHE_PREFIX + slug);
+export async function loadCachedPaper(slug: string): Promise<SamplePaper | null> {
+  const mem = getCachedPaperSync(slug);
+  if (mem) return mem;
+  const loaded = await readJson<SamplePaper>(PAPER_CACHE_PREFIX + slug);
+  if (loaded) setMemoryPaper(slug, loaded);
+  return loaded;
 }
 
 function enqueueCacheWrite(operation: () => Promise<void>) {
@@ -181,6 +241,7 @@ function enqueueCacheWrite(operation: () => Promise<void>) {
 }
 
 export function cachePaper(slug: string, paper: SamplePaper): Promise<void> {
+  setMemoryPaper(slug, paper);
   return enqueueCacheWrite(async () => {
     const index = (await readJson<string[]>(PAPER_CACHE_INDEX)) ?? [];
     const ordered = [slug, ...index.filter((id) => id !== slug)];
@@ -194,6 +255,7 @@ export function cachePaper(slug: string, paper: SamplePaper): Promise<void> {
 }
 
 export function clearPaperCache(): Promise<void> {
+  memoryPaperCache.clear();
   return enqueueCacheWrite(async () => {
     const keys = await AsyncStorage.getAllKeys();
     const cached = keys.filter((key) => key === PAPER_CACHE_INDEX || key.startsWith(PAPER_CACHE_PREFIX));

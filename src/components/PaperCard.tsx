@@ -1,10 +1,11 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useCallback, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import type { PaperSummary } from '@/api/tpaper';
+import { prefetchPaperDetail, type PaperSummary } from '@/api/tpaper';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Text } from '@/components/ui/Text';
+import { getPaperSchool } from '@/lib/paper-view';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type PaperCardProps = {
@@ -15,12 +16,16 @@ type PaperCardProps = {
   footer?: ReactNode;
 };
 
-export function getPaperSchool(paper: Partial<Pick<PaperSummary, 'id' | 'school'>>) {
-  return paper.school?.trim() || (paper.id?.startsWith('njupt-') ? '南京邮电大学' : '通用');
-}
+export { getPaperSchool };
 
 export const PaperCard = memo(function PaperCard({ paper, onPress, progress, showSource = true, footer }: PaperCardProps) {
   const { colors } = useTheme();
+  const handlePressIn = useCallback(() => {
+    prefetchPaperDetail(paper.id);
+  }, [paper.id]);
+  const handlePress = useCallback(() => {
+    onPress(paper.id);
+  }, [onPress, paper.id]);
   const total = Math.max(0, paper.questionCount ?? 0);
   const answered = Math.min(Math.max(progress?.answered ?? 0, 0), total);
   const wrong = progress?.wrong ?? 0;
@@ -29,7 +34,7 @@ export const PaperCard = memo(function PaperCard({ paper, onPress, progress, sho
   const count = answered > 0 ? `${answered}/${total}` : total > 0 ? `${total} 题` : '';
 
   return (
-    <PressableScale onPress={() => onPress(paper.id)}
+    <PressableScale onPressIn={handlePressIn} onPress={handlePress}
       accessibilityLabel={[paper.title, source, count, wrong > 0 && `错 ${wrong} 题`].filter(Boolean).join('，')}
       style={[styles.row, { borderBottomColor: colors.border }]}>
       <View className="flex-row items-center gap-3">

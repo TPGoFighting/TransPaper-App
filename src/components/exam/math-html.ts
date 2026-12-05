@@ -3,6 +3,45 @@ import katex from 'katex';
 export const KATEX_STYLESHEET = 'https://tpaper.tpgofighting.top/katex/katex.min.css';
 
 const KATEX_MACROS = { '\\oiint': '\\bigcirc\\!\\!\\!\\!\\!\\!\\!\\!\\iint' };
+
+class LruCache<V> {
+  private readonly map = new Map<string, V>();
+  private readonly maxSize: number;
+
+  constructor(maxSize: number) {
+    this.maxSize = maxSize;
+  }
+
+  has(key: string): boolean {
+    return this.map.has(key);
+  }
+
+  get(key: string): V | undefined {
+    const value = this.map.get(key);
+    if (value !== undefined || this.map.has(key)) {
+      this.map.delete(key);
+      this.map.set(key, value as V);
+    }
+    return value;
+  }
+
+  set(key: string, value: V): V {
+    if (this.map.has(key)) this.map.delete(key);
+    this.map.set(key, value);
+    if (this.map.size > this.maxSize) {
+      const oldest = this.map.keys().next().value;
+      if (oldest !== undefined) this.map.delete(oldest);
+    }
+    return value;
+  }
+}
+
+const texCache = new LruCache<string>(512);
+const splitRichCodeCache = new LruCache<(CodeBlock | Extract<InlinePart, { type: 'text' }>)[]>(256);
+const hasMathCache = new LruCache<boolean>(256);
+const nativeInlineCache = new LruCache<NativeInlinePart[] | null>(256);
+const highlightCache = new LruCache<CodeToken[]>(128);
+const mathMarkupCache = new LruCache<string>(256);
 const closingDelimiter: Record<string, string> = { '$$': '$$', '\\[': '\\]', '\\(': '\\)' };
 const currency = /^\d+(?:[.,]\d+)*(?:[ \t]+[a-zA-Z](?!$)|[ \t]*\||[,:!?]$)|^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2})$/;
 const php = /^\$|^_(?:POST|GET|SESSION)\b|\$_|->|;|\b(?:echo|mysqli\w*)\b|\b(?:array|print)\s*\(/i;
@@ -69,13 +108,17 @@ function escapeHtml(text: string) {
 }
 
 function renderTex(tex: string, displayMode: boolean) {
-  return katex.renderToString(tex.trim(), {
+  const normalized = tex.trim();
+  const key = (displayMode ? 'D:' : 'I:') + normalized;
+  const cached = texCache.get(key);
+  if (cached !== undefined) return cached;
+  return texCache.set(key, katex.renderToString(normalized, {
     displayMode,
     throwOnError: false,
     strict: 'ignore',
     output: 'htmlAndMathml',
     macros: { ...KATEX_MACROS },
-  });
+  }));
 }
 
 const sectionHeading = /^(【[^】\n]+】|\[(?:Topic|Key Concept|Step-by-Step(?: Analysis)?|Trace|Design Points|Common Pitfalls?|Conclusion)\])/i;
@@ -146,10 +189,14 @@ export function splitVisualCode(text: string) {
 }
 
 export function splitRichCode(text: string) {
+  const cached = splitRichCodeCache.get(text);
+  if (cached !== undefined) return cached;
   const normalized = text.replace(/\r\n?/g, '\n');
   const parts = [...splitCodeBlocks(normalized, richBlockCode)];
-  if (parts.some((part) => part.type === 'block') || !isLikelyCodeBlock(normalized)) return parts;
-  return [{ type: 'block', body: normalized.replace(/\n$/, ''), lang: codeLanguage(normalized) }] satisfies CodeBlock[];
+  const result = (parts.some((part) => part.type === 'block') || !isLikelyCodeBlock(normalized))
+    ? parts
+    : ([{ type: 'block', body: normalized.replace(/\n$/, ''), lang: codeLanguage(normalized) }] satisfies CodeBlock[]);
+  return splitRichCodeCache.set(text, result);
 }
 
 function* inlineParts(text: string): Generator<InlinePart> {
@@ -170,11 +217,13 @@ function* richParts(text: string): Generator<InlinePart | CodeBlock> {
 }
 
 export function hasMathSyntax(text: string): boolean {
-  if (isLikelyCodeBlock(text) || !/[$\\]/.test(text)) return false;
+  const cached = hasMathCache.get(text);
+  if (cached !== undefined) return cached;
+  if (isLikelyCodeBlock(text) || !/[$\\]/.test(text)) return hasMathCache.set(text, false);
   for (const part of richParts(text.replace(/\r\n?/g, '\n'))) {
-    if (part.type === 'text' && !mathSegments(part.body).next().done) return true;
+    if (part.type === 'text' && !mathSegments(part.body).next().done) return hasMathCache.set(text, true);
   }
-  return false;
+  return hasMathCache.set(text, false);
 }
 
 function parseInlineEmphasis(text: string): NativeInlinePart[] {
@@ -198,12 +247,13 @@ function parseInlineEmphasis(text: string): NativeInlinePart[] {
 }
 
 export function parseNativeInline(text: string): NativeInlinePart[] | null {
+  if (nativeInlineCache.has(text)) return nativeInlineCache.get(text) ?? null;
   const normalized = text.replace(/\r\n?/g, '\n');
   if (/<pre\b|^ {0,3}(?:`{3,}|~{3,})/im.test(normalized) || isLikelyCodeBlock(normalized)
     || normalized.split('\n').some((line) => tableRow.test(line)) || hasMathSyntax(normalized)) {
-    return null;
+    return nativeInlineCache.set(text, null);
   }
-  return parseInlineEmphasis(normalized);
+  return nativeInlineCache.set(text, parseInlineEmphasis(normalized));
 }
 
 export function isLikelyCodeBlock(text: string): boolean {
@@ -250,13 +300,21 @@ const syntaxColors = {
 type SyntaxKind = keyof typeof syntaxColors;
 type CodeToken = { text: string; kind?: SyntaxKind };
 
+const LIGHT_CODE_PALETTE = Object.freeze({
+  ink: '#24292F',
+  surface: '#F6F8FA',
+  border: '#D0D7DE',
+  secondary: '#57606A',
+});
+const DARK_CODE_PALETTE = Object.freeze({
+  ink: '#E6EDF3',
+  surface: '#161B22',
+  border: '#30363D',
+  secondary: '#ADB9C6',
+});
+
 export function codePalette(isDark: boolean) {
-  return {
-    ink: isDark ? '#E6EDF3' : '#24292F',
-    surface: isDark ? '#161B22' : '#F6F8FA',
-    border: isDark ? '#30363D' : '#D0D7DE',
-    secondary: isDark ? '#ADB9C6' : '#57606A',
-  };
+  return isDark ? DARK_CODE_PALETTE : LIGHT_CODE_PALETTE;
 }
 
 export function syntaxColor(kind: SyntaxKind, isDark: boolean) {
@@ -284,8 +342,22 @@ function highlightTag(tokens: CodeToken[], tag: string) {
   appendToken(tokens, tag.slice(end));
 }
 
-export function highlightCode(code: string, language?: string): CodeToken[] {
-  const lang = language?.trim().toLowerCase() ?? '';
+type HighlightSpec = {
+  enabledRules: [SyntaxKind | 'word', string, boolean?][];
+  pattern: RegExp;
+  markup: boolean;
+  css: boolean;
+  python: boolean;
+  sql: boolean;
+  json: boolean;
+  generic: boolean;
+};
+
+const highlightSpecCache = new Map<string, HighlightSpec>();
+
+function getHighlightSpec(lang: string): HighlightSpec {
+  const cached = highlightSpecCache.get(lang);
+  if (cached) return cached;
   const markup = /^(?:html|xml|svg|xhtml|vue)$/.test(lang);
   const css = /^(?:css|scss|less)$/.test(lang);
   const python = /^(?:py|python|python3)$/.test(lang);
@@ -310,8 +382,22 @@ export function highlightCode(code: string, language?: string): CodeToken[] {
     ['operator', /[+\-*/%&|^~!=<>?:]+/.source],
   ];
   const enabledRules = rules.filter(([, , enabled]) => enabled !== false);
-  const pattern = new RegExp(enabledRules.map(([, source]) => '(' + source + ')').join('|'), 'gm');
+  const spec: HighlightSpec = {
+    enabledRules,
+    pattern: new RegExp(enabledRules.map(([, source]) => '(' + source + ')').join('|'), 'gm'),
+    markup, css, python, sql, json, generic,
+  };
+  highlightSpecCache.set(lang, spec);
+  return spec;
+}
 
+export function highlightCode(code: string, language?: string): CodeToken[] {
+  const lang = language?.trim().toLowerCase() ?? '';
+  const cacheKey = `${lang}\0${code}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const { enabledRules, pattern, markup, css, python, sql, json, generic } = getHighlightSpec(lang);
   const tokens: CodeToken[] = [];
   const nextCharacter = /\s*(.)/y;
   let end = 0;
@@ -340,7 +426,7 @@ export function highlightCode(code: string, language?: string): CodeToken[] {
     appendToken(tokens, value, kind);
   }
   appendToken(tokens, code.slice(end));
-  return tokens;
+  return highlightCache.set(cacheKey, tokens);
 }
 
 function codeMarkup(body: string, lang?: string) {
@@ -388,14 +474,18 @@ function renderMarkdown(text: string) {
 }
 
 export function renderMathMarkup(content: string, mode: Mode): string {
+  const cacheKey = `${mode}\0${content}`;
+  const cached = mathMarkupCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   if (mode === 'formula') {
     const tex = content.trim();
     for (const [open, close] of Object.entries({ ...closingDelimiter, $: '$' })) {
       if (tex.length >= open.length + close.length && tex.startsWith(open) && tex.endsWith(close)) {
-        return renderTex(tex.slice(open.length, -close.length), true);
+        return mathMarkupCache.set(cacheKey, renderTex(tex.slice(open.length, -close.length), true));
       }
     }
-    return renderTex(tex, true);
+    return mathMarkupCache.set(cacheKey, renderTex(tex, true));
   }
 
   const text = content.replace(/\r\n?/g, '\n');
@@ -419,7 +509,8 @@ export function renderMathMarkup(content: string, mode: Mode): string {
     else if (part.type === 'inline') output += store('<code>' + escapeHtml(part.body) + '</code>');
     else output += store(codeMarkup(part.body, part.lang));
   }
-  return renderMarkdown(output).replace(new RegExp(prefix + '(\\d+)\\u0002', 'g'), (_, index: string) => tokens[Number(index)]);
+  const rendered = renderMarkdown(output).replace(new RegExp(prefix + '(\\d+)\\u0002', 'g'), (_, index: string) => tokens[Number(index)]);
+  return mathMarkupCache.set(cacheKey, rendered);
 }
 
 export const MATH_LAYOUT_CSS = `
@@ -451,11 +542,15 @@ export const MATH_LAYOUT_CSS = `
   .tpaper-math .katex-display[data-overflow] { text-align: left; overflow-x: auto; overflow-y: hidden; }
 `;
 
+const buildCodeCssVariables = (isDark: boolean) => Object.freeze(Object.fromEntries([
+  ...Object.entries(codePalette(isDark)).map(([name, color]) => ['--tp-code-' + name, color]),
+  ...Object.entries(syntaxColors).map(([name, colors]) => ['--tp-syntax-' + name, colors[isDark ? 1 : 0]]),
+]));
+const LIGHT_CODE_CSS_VARS = buildCodeCssVariables(false);
+const DARK_CODE_CSS_VARS = buildCodeCssVariables(true);
+
 export function codeCssVariables(isDark: boolean) {
-  return Object.fromEntries([
-    ...Object.entries(codePalette(isDark)).map(([name, color]) => ['--tp-code-' + name, color]),
-    ...Object.entries(syntaxColors).map(([name, colors]) => ['--tp-syntax-' + name, colors[isDark ? 1 : 0]]),
-  ]);
+  return isDark ? DARK_CODE_CSS_VARS : LIGHT_CODE_CSS_VARS;
 }
 
 const resizeScript = `

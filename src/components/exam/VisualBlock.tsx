@@ -1,15 +1,15 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Platform, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { WebView } from 'react-native-webview';
 
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
 
+import { AutoSizeWebView } from './AutoSizeWebView';
 import { codeLanguage, codePalette, highlightCode, splitVisualCode, syntaxColor } from './math-html';
 import { sanitizeVisualHtml, VISUAL_CSS } from './visual-html';
 
-export function VisualBlock({ html }: { html: string }) {
+export const VisualBlock = memo(function VisualBlock({ html }: { html: string }) {
   const parts = useMemo(() => splitVisualCode(html), [html]);
   if (parts.some((part) => part.type === 'block')) {
     return (
@@ -21,7 +21,7 @@ export function VisualBlock({ html }: { html: string }) {
     );
   }
   return <VisualFragment html={html} />;
-}
+});
 
 function VisualFragment({ html }: { html: string }) {
   const markup = useMemo(() => sanitizeVisualHtml(html), [html]);
@@ -53,9 +53,6 @@ function VisualSurface({ markup }: { markup: string }) {
 
 function NativeVisual({ markup, className, paletteCss }: { markup: string; className: string; paletteCss: string }) {
   const { fontScale } = useWindowDimensions();
-  const [width, setWidth] = useState(0);
-  const [height, setHeight] = useState(120);
-  const [contentWidth, setContentWidth] = useState<number>();
   const source = useMemo(() => ({
     html: `<!doctype html>
 <html><head><meta charset="utf-8">
@@ -83,57 +80,17 @@ report();
 </script></body></html>`,
   }), [className, fontScale, markup, paletteCss]);
 
-  const needsHorizontalScroll = width > 0 && contentWidth !== undefined && contentWidth > width + 4;
-  const webViewSurface = (
-    <View
-      pointerEvents="none"
-      style={{ height, width: needsHorizontalScroll ? contentWidth : '100%', minWidth: '100%' }}
-    >
-      <WebView
-        originWhitelist={['*']}
-        onShouldStartLoadWithRequest={({ url }) => url === 'about:blank'}
-        source={source}
-        onMessage={({ nativeEvent }) => {
-          try {
-            const parsed = JSON.parse(nativeEvent.data) as { height?: unknown; width?: unknown };
-            const h = Number(parsed.height);
-            const w = Number(parsed.width);
-            if (Number.isFinite(h) && h > 0) setHeight((prev) => Math.abs(prev - h) < 1 ? prev : h);
-            if (Number.isFinite(w) && w > 0) setContentWidth((prev) => prev !== undefined && Math.abs(prev - w) < 1 ? prev : w);
-          } catch {
-            const measured = Number(nativeEvent.data);
-            if (Number.isFinite(measured) && measured > 0) setHeight(measured);
-          }
-        }}
-        scrollEnabled={false}
-        nestedScrollEnabled={false}
-        showsVerticalScrollIndicator={false}
-        showsHorizontalScrollIndicator={false}
-        overScrollMode="never"
-        style={{ backgroundColor: 'transparent' }}
-      />
-    </View>
-  );
-
   return (
-    <View
-      onLayout={({ nativeEvent: { layout } }) => {
-        if (Math.abs(layout.width - width) >= 1) setWidth(layout.width);
-      }}
-      style={{ height, overflow: 'hidden' }}
-    >
-      {needsHorizontalScroll ? (
-        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator overScrollMode="never">
-          {webViewSurface}
-        </ScrollView>
-      ) : (
-        webViewSurface
-      )}
-    </View>
+    <AutoSizeWebView
+      source={source}
+      initialHeight={120}
+      allowHorizontalScroll
+      onShouldStartLoadWithRequest={({ url }) => url === 'about:blank'}
+    />
   );
 }
 
-export function CodeCard({ code, lang, showAction = true }: { code: string; lang?: string; showAction?: boolean }) {
+export const CodeCard = memo(function CodeCard({ code, lang, showAction = true }: { code: string; lang?: string; showAction?: boolean }) {
   const { colors, isDark } = useTheme();
   const palette = useMemo(() => codePalette(isDark), [isDark]);
   const styles = useMemo(() => createStyles(palette, colors.blueAccent), [palette, colors.blueAccent]);
@@ -183,7 +140,7 @@ export function CodeCard({ code, lang, showAction = true }: { code: string; lang
       {!!feedback && <Text accessibilityLiveRegion="polite" style={styles.feedback}>{feedback}</Text>}
     </View>
   );
-}
+});
 
 const visualStyles = StyleSheet.create({ flow: { minWidth: 0, gap: 6 } });
 const codeTypography = { fontSize: 12, lineHeight: 18, paddingVertical: 10, paddingHorizontal: 12 } as const;

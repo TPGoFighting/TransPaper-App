@@ -36,19 +36,8 @@ export const lightColors = {
   green: '#059669',
   greenSoft: '#ECFDF5',
   greenBorder: '#A7F3D0',
-  gridLine: 'rgba(17, 19, 24, 0.045)',
-  heroStart: '#FFFFFF',
-  heroMid: '#FFFFFF',
-  heroEnd: '#FFFFFF',
-  heroInk: '#111318',
-  heroInkMuted: '#636A77',
   navyDeep: '#111318',
-  navyMid: '#1E232D',
-  navyGlow: '#1D4ED8',
   onNavy: '#FFFFFF',
-  aiGlowStart: '#E3ECFC',
-  aiGlowMid: '#EEF4FF',
-  aiGlowEnd: '#FFFFFF',
   glassFill: 'rgba(255, 255, 255, 0.94)',
   glassBorder: 'rgba(17, 19, 24, 0.08)',
   heroGlass: '#F3F5F9',
@@ -95,26 +84,13 @@ export const darkColors: ThemeColors = {
   green: '#6EE7B7',
   greenSoft: '#14332F',
   greenBorder: '#286052',
-  gridLine: 'rgba(255, 255, 255, 0.08)',
-  heroStart: '#0A0B0E',
-  heroMid: '#0A0B0E',
-  heroEnd: '#0A0B0E',
-  heroInk: '#F5F7FA',
-  heroInkMuted: '#9AA2B1',
   navyDeep: '#F5F7FA',
-  navyMid: '#E2E6EE',
-  navyGlow: '#5C8EFF',
   onNavy: '#0A0B0E',
-  aiGlowStart: '#1B2A4A',
-  aiGlowMid: '#15213A',
-  aiGlowEnd: '#12141A',
   glassFill: 'rgba(18, 20, 26, 0.94)',
   glassBorder: 'rgba(255, 255, 255, 0.10)',
   heroGlass: '#171A22',
   heroGlassBorder: 'rgba(255, 255, 255, 0.08)',
 };
-
-export const gridSize = 24;
 
 export const radii = {
   sm: 8,
@@ -142,12 +118,3 @@ export const typography = {
   metric: { fontSize: 22, lineHeight: 28, fontWeight: '600' as const, letterSpacing: -0.5, fontVariant: ['tabular-nums' as const] },
   stem: { fontSize: 17, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.2 },
 };
-
-export function getSubjectAccent(colors: ThemeColors, subject = ''): string {
-  if (/物理|力学|电磁|光学/i.test(subject)) return colors.blueAccent;
-  if (/数学|微积分|高数|线代|概率/i.test(subject)) return colors.ink;
-  if (/web|前端|html|css|js|javascript|php|程序/i.test(subject)) return colors.green;
-  if (/操作系统|计算机|os|网络|架构/i.test(subject)) return colors.orange;
-  if (/概论|政治|思政|历史|马/i.test(subject)) return colors.yellow;
-  return colors.textSecondary;
-}

@@ -1,12 +1,12 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { Search, SlidersHorizontal, X } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Keyboard, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Keyboard, Platform, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fetchPapers, type PaperSummary } from '@/api/tpaper';
+import { fetchPapers, getCachedPapersSync, type PaperSummary } from '@/api/tpaper';
 import { getPaperSchool, PaperCard } from '@/components/PaperCard';
 import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -18,6 +18,14 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { useWorkbenchAction } from '@/context/WorkbenchActionContext';
 import { useAuth } from '@/context/AuthProvider';
+import {
+  ALL_SCHOOLS,
+  ALL_SUBJECTS,
+  countActiveLibraryFilters,
+  filterAndSortLibraryPapers,
+  type LibrarySort,
+  type LibrarySource,
+} from '@/lib/paper-view';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
@@ -33,15 +41,35 @@ const sortOptions = [
   { key: 'progress', label: '最近有进度' },
   { key: 'questions', label: '题量最多' },
 ] as const;
-type Source = (typeof sourceOptions)[number]['key'];
-type Sort = (typeof sortOptions)[number]['key'];
-const allSchools = '全部学校';
-const allSubjects = '全部学科';
+type Source = LibrarySource;
+type Sort = LibrarySort;
+const allSchools = ALL_SCHOOLS;
+const allSubjects = ALL_SUBJECTS;
 const byName = (a: string, b: string) => a.localeCompare(b, 'zh-CN');
 const paperKey = (paper: PaperSummary) => paper.id;
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 
 const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
+
+type ProgressMap = Awaited<ReturnType<typeof loadPaperProgressSummary>>;
+
+function sameProgressMap(a: ProgressMap, b: ProgressMap): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 const skeletonPulse = {
   animationName: { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.65 } },
@@ -112,8 +140,8 @@ export default function LibraryScreen() {
   }, [request]);
   const { profile } = useAuth();
   const profileSchool = profile?.school?.trim();
-  const [papers, setPapers] = useState<PaperSummary[]>([]);
-  const [progressMap, setProgressMap] = useState<Awaited<ReturnType<typeof loadPaperProgressSummary>>>({});
+  const [papers, setPapers] = useState<PaperSummary[]>(() => getCachedPapersSync() ?? []);
+  const [progressMap, setProgressMap] = useState<ProgressMap>({});
   const [recentOrder, setRecentOrder] = useState<string[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
   const closeFilters = useCallback(() => setFilterOpen(false), []);
@@ -123,17 +151,22 @@ export default function LibraryScreen() {
   const [sort, setSort] = useState<Sort>('default');
   const [wrongOnly, setWrongOnly] = useState(false);
   const [query, setQuery] = useState('');
-  const [refreshing, setRefreshing] = useState(true);
+  const [refreshing, setRefreshing] = useState(() => !getCachedPapersSync());
   const [failed, setFailed] = useState(false);
   const loading = useRef(false);
+  const hasPapersRef = useRef(papers.length > 0);
+  useEffect(() => {
+    hasPapersRef.current = papers.length > 0;
+  }, [papers.length]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ force = false, silent = false }: { force?: boolean; silent?: boolean } = {}) => {
     if (loading.current) return;
     loading.current = true;
-    setRefreshing(true);
+    if (!silent || !hasPapersRef.current) setRefreshing(true);
     setFailed(false);
     try {
-      setPapers(await fetchPapers());
+      const next = await fetchPapers({ forceRefresh: force });
+      setPapers((prev) => (prev === next ? prev : next));
     } catch {
       setFailed(true);
     } finally {
@@ -142,14 +175,18 @@ export default function LibraryScreen() {
     }
   }, []);
 
+  const forceRefresh = useCallback(() => {
+    void refresh({ force: true });
+  }, [refresh]);
+
   useFocusEffect(useCallback(() => {
-    void refresh();
+    void refresh({ silent: true });
   }, [refresh]));
 
   useFocusEffect(useCallback(() => {
     let active = true;
     void loadPaperProgressSummary(papers.map(({ id }) => id)).then((progress) => {
-      if (active) setProgressMap(progress);
+      if (active) setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
     }).catch(() => {});
     return () => { active = false; };
   }, [papers]));
@@ -157,7 +194,9 @@ export default function LibraryScreen() {
   useFocusEffect(useCallback(() => {
     let active = true;
     void Promise.all([loadLastStudiedPaper(), loadRecentPapers()]).then(([last, recent]) => {
-      if (active) setRecentOrder(last ? [last.id, ...recent.filter(({ id }) => id !== last.id).map(({ id }) => id)] : recent.map(({ id }) => id));
+      if (!active) return;
+      const nextOrder = last ? [last.id, ...recent.filter(({ id }) => id !== last.id).map(({ id }) => id)] : recent.map(({ id }) => id);
+      setRecentOrder((prev) => (sameStringArray(prev, nextOrder) ? prev : nextOrder));
     }).catch(() => {});
     return () => { active = false; };
   }, []));
@@ -168,7 +207,7 @@ export default function LibraryScreen() {
   const subjects = useMemo(() => [allSubjects, ...new Set(papers.map((paper) => paper.subject?.trim()).filter(Boolean).sort(byName))], [papers]);
   const activeSchool = schools.includes(school) ? school : allSchools;
   const activeSubject = subjects.includes(subject) ? subject : allSubjects;
-  const activeFilterCount = Number(activeSchool !== allSchools) + Number(activeSubject !== allSubjects) + Number(sort !== 'default') + Number(wrongOnly);
+  const activeFilterCount = countActiveLibraryFilters({ school: activeSchool, subject: activeSubject, sort, wrongOnly });
   const hasFilters = !!query.trim() || source !== 'all' || activeFilterCount > 0;
 
   function resetDetails() {
@@ -184,30 +223,17 @@ export default function LibraryScreen() {
     resetDetails();
   }
 
-  const visiblePapers = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    const matches = papers.filter((paper) => {
-      const paperSchool = getPaperSchool(paper);
-      if (activeSchool !== allSchools && activeSchool !== paperSchool) return false;
-      if (activeSubject !== allSubjects && activeSubject !== paper.subject?.trim()) return false;
-      const isMock = paper.generationKind === 'mock-material' || paper.generationKind === 'mock-paper';
-      if (source === 'sample' && !paper.isSample) return false;
-      if (source === 'generated' && !!paper.isSample) return false;
-      if (source === 'mock' && !isMock) return false;
-      if (wrongOnly && (progressMap[paper.id]?.wrong ?? 0) <= 0) return false;
-      return !keyword || [paper.title, paper.subject, paperSchool, paper.grade].some((value) => value?.toLowerCase().includes(keyword));
-    });
-
-    if (sort === 'questions') return matches.sort((a, b) => (b.questionCount ?? 0) - (a.questionCount ?? 0));
-    if (sort === 'progress') {
-      const recentRanks = new Map(recentOrder.map((id, index) => [id, index]));
-      const rank = (paper: PaperSummary) => recentRanks.get(paper.id) ?? recentOrder.length;
-      const date = (paper: PaperSummary) => Date.parse(paper.viewedAt ?? '') || 0;
-      const hasProgress = (paper: PaperSummary) => Number((progressMap[paper.id]?.answered ?? 0) > 0);
-      return matches.sort((a, b) => hasProgress(b) - hasProgress(a) || rank(a) - rank(b) || date(b) - date(a));
-    }
-    return matches;
-  }, [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source, wrongOnly]);
+  const visiblePapers = useMemo(() => filterAndSortLibraryPapers({
+    papers,
+    progressMap,
+    recentOrder,
+    school: activeSchool,
+    subject: activeSubject,
+    source,
+    sort,
+    wrongOnly,
+    query,
+  }), [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source, wrongOnly]);
 
   const studyingCount = visiblePapers.filter(({ id, questionCount }) => {
     const answered = progressMap[id]?.answered ?? 0;
@@ -252,11 +278,11 @@ export default function LibraryScreen() {
       {failed && visiblePapers.length > 0 && (
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
-          <Button variant="outline" size="sm" onPress={refresh}><Text>重新加载</Text></Button>
+          <Button variant="outline" size="sm" onPress={forceRefresh}><Text>重新加载</Text></Button>
         </View>
       )}
     </View>
-  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, query, refresh, source, visiblePapers.length]);
+  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, query, source, visiblePapers.length]);
 
   return (
     <View className="flex-1 bg-canvas">
@@ -265,10 +291,15 @@ export default function LibraryScreen() {
           data={visiblePapers}
           keyExtractor={paperKey}
           renderItem={renderPaper}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          updateCellsBatchingPeriod={30}
+          removeClippedSubviews={Platform.OS === 'android'}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.content, { paddingBottom: 120 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={refresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
+          refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={forceRefresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
             <View className="items-center gap-3 py-8">
@@ -276,13 +307,13 @@ export default function LibraryScreen() {
                 borderColor: colors.glassBorder,
                 backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
               }]}>
-                <Image source={emptyStylus} contentFit="cover" style={styles.emptyArtImage} accessible={false} />
+                <Image source={emptyStylus} cachePolicy="memory-disk" contentFit="cover" style={styles.emptyArtImage} accessible={false} />
                 {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
               </View>
               <Text accessibilityRole={failed ? 'alert' : undefined} className={failed ? 'text-center font-semibold text-red-text' : 'text-center font-semibold'}>
                 {failed ? '试卷加载失败' : hasFilters ? '没有符合条件的试卷' : '试卷库暂无试卷'}
               </Text>
-              <Button size="sm" className="rounded-full" onPress={failed ? refresh : hasFilters ? resetFilters : openWorkshop}>
+              <Button size="sm" className="rounded-full" onPress={failed ? forceRefresh : hasFilters ? resetFilters : openWorkshop}>
                 <Text>{failed ? '重新加载' : hasFilters ? '重置筛选' : '去工作台导入'}</Text>
               </Button>
             </View>

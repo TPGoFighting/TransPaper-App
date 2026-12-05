@@ -44,7 +44,3 @@ export function CardDescription({ className, ...props }: TextProps) {
 export function CardContent(props: ViewProps) {
   return <View {...props} />;
 }
-
-export function CardFooter({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn('flex-row items-center gap-2', className)} />;
-}

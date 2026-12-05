@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -12,7 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { scheduleOnUI } from 'react-native-worklets';
 
-import { fetchPapers, type PaperSummary } from '@/api/tpaper';
+import { fetchPapers, getCachedPapersSync, prefetchPaperDetail, type PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
 import { UploadWorkbench, type WorkMode } from '@/components/UploadWorkbench';
 import { DragSheet } from '@/components/motion/DragSheet';
@@ -20,6 +20,7 @@ import { PressableScale } from '@/components/motion/PressableScale';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
+import { computeHeroMetrics } from '@/lib/paper-view';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
@@ -40,17 +41,17 @@ const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', param
 const startPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id, start: '1' } });
 const brandFamily = Platform.select({ ios: 'Georgia', android: 'serif', web: 'Georgia, "Times New Roman", serif' });
 
-function splitHeroTitle(raw: string): [string, string?] {
-  const trimmed = raw.trim();
-  const book = /^(《[^》]{1,14}》)\s*(.+)$/.exec(trimmed);
-  if (book) return [book[1], book[2]];
-  const paren = /^(.{3,12}?[（(][^）)]{1,6}[）)])\s*(.+)$/.exec(trimmed);
-  if (paren) return [paren[1], paren[2]];
-  if (trimmed.length > 11) {
-    const keyword = /^(.{4,11}?)(期中|期末|综合|模拟|强化|真题)(.*)$/.exec(trimmed);
-    if (keyword) return [keyword[1], keyword[2] + keyword[3]];
+type ProgressMap = Awaited<ReturnType<typeof loadPaperProgressSummary>>;
+
+function sameProgressMap(a: ProgressMap | null, b: ProgressMap): boolean {
+  if (!a) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
   }
-  return [trimmed];
+  return true;
 }
 
 export default function WorkbenchScreen() {
@@ -108,17 +109,17 @@ export default function WorkbenchScreen() {
   });
 
   const [workMode, setWorkMode] = useState<WorkMode>('transcribe');
-  const [papers, setPapers] = useState<PaperSummary[] | null>(null);
+  const [papers, setPapers] = useState<PaperSummary[] | null>(() => getCachedPapersSync());
   const [recent, setRecent] = useState<PaperSummary[]>([]);
   const [lastStudied, setLastStudied] = useState<PaperSummary | null>(null);
-  const [progressMap, setProgressMap] = useState<Awaited<ReturnType<typeof loadPaperProgressSummary>> | null>(null);
+  const [progressMap, setProgressMap] = useState<ProgressMap | null>(null);
   const latestRequest = useRef(0);
   const catalogRequest = useRef(0);
 
-  const refreshCatalog = useCallback(() => {
+  const refreshCatalog = useCallback((forceRefresh = false) => {
     const request = ++catalogRequest.current;
-    void fetchPapers().then((list) => {
-      if (request === catalogRequest.current) setPapers(list);
+    void fetchPapers({ forceRefresh }).then((list) => {
+      if (request === catalogRequest.current) setPapers((prev) => (prev === list ? prev : list));
     }).catch(() => {});
   }, []);
 
@@ -126,8 +127,8 @@ export default function WorkbenchScreen() {
     const request = ++latestRequest.current;
     void Promise.all([loadRecentPapers(), loadLastStudiedPaper()]).then(([list, studied]) => {
       if (request !== latestRequest.current) return;
-      setRecent(list);
-      setLastStudied(studied);
+      setRecent((prev) => (prev === list ? prev : list));
+      setLastStudied((prev) => (prev === studied ? prev : studied));
     }).catch(() => {});
   }, []);
 
@@ -147,14 +148,14 @@ export default function WorkbenchScreen() {
   useFocusEffect(useCallback(() => {
     let active = true;
     void loadPaperProgressSummary(progressIds, { includeExamDates: true }).then((progress) => {
-      if (active) setProgressMap(progress);
+      if (active) setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
     }).catch(() => {});
     return () => { active = false; };
   }, [progressIds]));
 
   const onPaperReady = useCallback(() => {
     refreshRecent();
-    refreshCatalog();
+    refreshCatalog(true);
   }, [refreshCatalog, refreshRecent]);
 
   const revealWorkbench = useCallback(() => {
@@ -177,18 +178,34 @@ export default function WorkbenchScreen() {
     ? knownPapers.get(latest.id) ?? latest
     : paperStats.find((paper) => paper.isSample && /web/i.test(paper.subject || paper.title))
       ?? knownPapers.get(featured[0].id) ?? paperStats.find((paper) => paper.isSample) ?? featured[0];
-  const heroTotal = Math.max(0, heroPaper.questionCount ?? 0);
-  const heroAnswered = Math.min(progressMap?.[heroPaper.id]?.answered ?? 0, heroTotal || 0);
-  const heroPercent = heroTotal > 0 ? Math.round((heroAnswered / heroTotal) * 100) : 0;
-  const isContinuing = heroAnswered > 0;
+  const {
+    total: heroTotal,
+    answered: heroAnswered,
+    percent: heroPercent,
+    isContinuing,
+    line1: heroLine1,
+    line2: heroLine2,
+    hangingIndent,
+  } = computeHeroMetrics(heroPaper, progressMap?.[heroPaper.id]);
   const progress = Object.values(progressMap ?? {});
   const wrong = progress.reduce((sum, item) => sum + item.wrong, 0);
   const reviewPaper = [latest, ...knownPapers.values()].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
+  const heroPaperId = heroPaper.id;
+  const reviewPaperId = reviewPaper?.id;
+  useEffect(() => {
+    if (heroPaperId) prefetchPaperDetail(heroPaperId);
+    if (reviewPaperId && reviewPaperId !== heroPaperId) prefetchPaperDetail(reviewPaperId);
+  }, [heroPaperId, reviewPaperId]);
+
+  const closeQuickPapers = useCallback(() => setQuickPapersOpen(false), []);
+  const onQuickPaperPress = useCallback((id: string) => {
+    setQuickPapersOpen(false);
+    openPaper(id);
+  }, []);
   const dockBottom = Math.max(insets.bottom, 10);
   const studioTone = isDark ? '#000000' : '#E6E9F0';
   const deckBg = isDark ? colors.surface : '#F7F8FB';
   const tileBg = isDark ? colors.surfaceSubtle : '#FFFFFF';
-  const [heroLine1, heroLine2] = splitHeroTitle(heroPaper.title);
 
   const main = (
     <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16}
@@ -208,7 +225,7 @@ export default function WorkbenchScreen() {
           <View pointerEvents="none" style={styles.heroSlot}>
             <Animated.View style={[styles.heroArtworkBox, heroMotion]}>
               <View style={styles.heroArtworkInner}>
-                <Image source={isDark ? boyDark : boy} style={styles.heroArtwork} contentFit="cover"
+                <Image source={isDark ? boyDark : boy} cachePolicy="memory-disk" style={styles.heroArtwork} contentFit="cover"
                   contentPosition={{ left: '50%', top: isDark ? '12%' : '20%' }} />
                 {!isDark && (
                   <Svg width="100%" height={40} style={styles.edgeTop}>
@@ -274,7 +291,7 @@ export default function WorkbenchScreen() {
               </Text>
               <View accessibilityRole="header">
                 <Text numberOfLines={heroLine2 ? 1 : 2}
-                  style={[styles.giantTitle, { color: colors.ink, marginLeft: heroLine1.startsWith('《') ? -5 : 0 }]}>
+                  style={[styles.giantTitle, { color: colors.ink, marginLeft: hangingIndent }]}>
                   {heroLine1}
                 </Text>
                 {!!heroLine2 && (
@@ -302,7 +319,7 @@ export default function WorkbenchScreen() {
           backgroundColor: deckBg,
           borderColor: colors.glassBorder,
         }]}>
-          <UploadWorkbench bare workMode={workMode} onWorkModeChange={setWorkMode}
+          <UploadWorkbench workMode={workMode} onWorkModeChange={setWorkMode}
             onPaperReady={onPaperReady} scrollRef={scrollRef} onReveal={revealWorkbench}
             workshopOpen={workshopOpen} onWorkshopOpenChange={setWorkshopOpen}>
             <View style={styles.deckControls}>
@@ -319,7 +336,7 @@ export default function WorkbenchScreen() {
                     borderColor: colors.glassBorder,
                     backgroundColor: isDark ? '#0D1017' : '#EEF2FA',
                   }]}>
-                    <Image source={isDark ? prismDark : prism} style={styles.tileJewelImage} contentFit="cover" />
+                    <Image source={isDark ? prismDark : prism} cachePolicy="memory-disk" style={styles.tileJewelImage} contentFit="cover" />
                     {!isDark && <View style={styles.tileJewelVeil} />}
                   </View>
                   <Text style={styles.tileKicker} className="text-blue-text">原卷转录</Text>
@@ -332,7 +349,7 @@ export default function WorkbenchScreen() {
                     borderColor: colors.glassBorder,
                     backgroundColor: isDark ? '#111622' : '#EEF2FA',
                   }]}>
-                    <Image source={orb} style={styles.orbZoom} contentFit="cover" />
+                    <Image source={orb} cachePolicy="memory-disk" style={styles.orbZoom} contentFit="cover" />
                     {isDark ? <View style={styles.orbDarkTint} /> : <View style={styles.tileJewelVeil} />}
                   </View>
                   <Text style={styles.tileKicker} className="text-blue-text">AI 出题</Text>
@@ -367,26 +384,20 @@ export default function WorkbenchScreen() {
   return (
     <SafeAreaView edges={['left', 'right']} style={[styles.screen, { backgroundColor: colors.canvas }]}>
       {Platform.OS === 'android' && !reduced ? <GestureDetector gesture={pullGesture}>{main}</GestureDetector> : main}
-      <DragSheet visible={quickPapersOpen} title="快捷试卷" height={460} allowExpand onClose={() => setQuickPapersOpen(false)}>
+      <DragSheet visible={quickPapersOpen} title="快捷试卷" height={460} allowExpand onClose={closeQuickPapers}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
           <Text style={typography.eyebrow} className="text-text-secondary">精选样例</Text>
           {featured.map((sample) => (
             <PaperCard key={sample.id} paper={knownPapers.get(sample.id) ?? { ...sample, isSample: true }}
               progress={progressMap?.[sample.id]}
-              onPress={(id) => {
-                setQuickPapersOpen(false);
-                openPaper(id);
-              }} />
+              onPress={onQuickPaperPress} />
           ))}
           {generated.length > 0 && (
             <>
               <Text style={typography.eyebrow} className="pt-3 text-text-secondary">最近生成</Text>
               {generated.map((paper) => (
                 <PaperCard key={paper.id} paper={paper} progress={progressMap?.[paper.id]} showSource={false}
-                  onPress={(id) => {
-                    setQuickPapersOpen(false);
-                    openPaper(id);
-                  }} />
+                  onPress={onQuickPaperPress} />
               ))}
             </>
           )}
