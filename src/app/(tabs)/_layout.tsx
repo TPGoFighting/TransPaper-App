@@ -62,13 +62,13 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   const bottom = Math.max(insets.bottom, 10);
   return (
     <>
-      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 112 + bottom }, motion]}>
+      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 118 + bottom }, motion]}>
         <Svg width="100%" height="100%" accessible={false}>
           <Defs>
             <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
               <Stop offset="0%" stopColor={colors.canvas} stopOpacity={0} />
-              <Stop offset="34%" stopColor={colors.canvas} stopOpacity={0.55} />
-              <Stop offset="66%" stopColor={colors.canvas} stopOpacity={0.92} />
+              <Stop offset="28%" stopColor={colors.canvas} stopOpacity={0.72} />
+              <Stop offset="52%" stopColor={colors.canvas} stopOpacity={0.98} />
               <Stop offset="100%" stopColor={colors.canvas} stopOpacity={1} />
             </LinearGradient>
           </Defs>
@@ -125,7 +125,7 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
 const styles = StyleSheet.create({
   scrim: { position: 'absolute', zIndex: 19, bottom: 0, left: 0, right: 0 },
   floating: { position: 'absolute', zIndex: 20, alignItems: 'center' },
-  row: { width: '100%', maxWidth: 376, paddingHorizontal: 20 },
+  row: { width: '100%', maxWidth: 404, paddingHorizontal: 24 },
   dock: { height: 54, flexDirection: 'row', alignItems: 'center', padding: 4, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
   indicator: {
     position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,

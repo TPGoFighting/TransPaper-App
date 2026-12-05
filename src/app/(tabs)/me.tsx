@@ -91,7 +91,7 @@ export default function MeScreen() {
           <ActivityIndicator accessibilityLabel="正在加载账号" color={colors.blueAccent} />
         </View>
       ) : user ? (
-        <View style={[styles.account, { backgroundColor: colors.surfaceSubtle }]}>
+        <View style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}>
           {avatar}
           <View className="min-w-0 flex-1 gap-1">
             <Text className="text-base leading-[21px] font-semibold">{displayName || 'TransPaper 用户'}</Text>
@@ -113,7 +113,7 @@ export default function MeScreen() {
           </Button>
         </View>
       ) : (
-        <PressableScale style={[styles.account, { backgroundColor: colors.surfaceSubtle }]}
+        <PressableScale style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}
           accessibilityLabel="访客，登录账号" onPress={() => router.push('/auth')}>
           {avatar}
           <View className="min-w-0 flex-1 gap-1">
@@ -159,6 +159,9 @@ export default function MeScreen() {
 }
 
 const styles = StyleSheet.create({
-  account: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 22 },
+  account: {
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
+  },
   avatar: { width: 62, height: 62, borderRadius: 31 },
 });
