@@ -62,7 +62,7 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   const bottom = Math.max(insets.bottom, 10);
   return (
     <>
-      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 118 + bottom }, motion]}>
+      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 76 + bottom }, motion]}>
         <Svg width="100%" height="100%">
           <Defs>
             <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">

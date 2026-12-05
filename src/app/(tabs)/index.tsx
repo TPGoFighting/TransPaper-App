@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, Easing, Extrapolation, interpolate, scrollTo, useAnimatedRef, useAnimatedScrollHandler,
@@ -38,6 +38,7 @@ const prismDark = require('@/assets/brand3d/b03-prism-dark.jpg');
 
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 const startPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id, start: '1' } });
+const brandFamily = Platform.select({ ios: 'Georgia', android: 'serif', web: 'Georgia, "Times New Roman", serif' });
 
 function splitHeroTitle(raw: string): [string, string?] {
   const trimmed = raw.trim();
@@ -55,7 +56,6 @@ function splitHeroTitle(raw: string): [string, string?] {
 export default function WorkbenchScreen() {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const fade = useId();
   const stageTopFade = useId();
   const stageBottomFade = useId();
@@ -184,7 +184,7 @@ export default function WorkbenchScreen() {
   const progress = Object.values(progressMap ?? {});
   const wrong = progress.reduce((sum, item) => sum + item.wrong, 0);
   const reviewPaper = [latest, ...knownPapers.values()].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
-  const stageHeight = Math.max(296, Math.min(358, Math.round(height * 0.39))) + insets.top;
+  const dockBottom = Math.max(insets.bottom, 10);
   const studioTone = isDark ? '#000000' : '#E6E9F0';
   const deckBg = isDark ? colors.surface : '#F7F8FB';
   const tileBg = isDark ? colors.surfaceSubtle : '#FFFFFF';
@@ -193,58 +193,65 @@ export default function WorkbenchScreen() {
   const main = (
     <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16}
       alwaysBounceVertical showsVerticalScrollIndicator={false}
-      contentContainerStyle={[styles.scrollContent, { paddingBottom: 112 + insets.bottom }]}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: 74 + dockBottom }]}
       keyboardShouldPersistTaps="handled">
       <View style={styles.firstView}>
         {/* Full-Bleed Upper Stage with Scaled-Back 1B White-Porcelain Boy */}
-        <View style={[styles.stage, { height: stageHeight, backgroundColor: studioTone }]}>
-          <Animated.View pointerEvents="none" style={[styles.heroArtworkBox, {
-            top: insets.top + 36,
-          }, heroMotion]}>
-            <View style={styles.heroArtworkInner}>
-              <Image source={isDark ? boyDark : boy} style={styles.heroArtwork} contentFit="cover"
-                contentPosition={{ left: '50%', top: isDark ? '12%' : '20%' }} />
-              {!isDark && (
-                <Svg width="100%" height={40} style={styles.edgeTop}>
+        <View style={[styles.stage, { minHeight: 336 + insets.top, backgroundColor: studioTone }]}>
+          {/* Frameless Editorial Masthead */}
+          <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
+            <Text accessibilityRole="header" style={[styles.brandWordmark, { color: colors.ink }]}>
+              Trans<Text style={[styles.brandWordmarkItalic, { color: colors.ink }]}>Paper</Text>
+            </Text>
+          </View>
+
+          <View pointerEvents="none" style={styles.heroSlot}>
+            <Animated.View style={[styles.heroArtworkBox, heroMotion]}>
+              <View style={styles.heroArtworkInner}>
+                <Image source={isDark ? boyDark : boy} style={styles.heroArtwork} contentFit="cover"
+                  contentPosition={{ left: '50%', top: isDark ? '12%' : '20%' }} />
+                {!isDark && (
+                  <Svg width="100%" height={40} style={styles.edgeTop}>
+                    <Defs>
+                      <LinearGradient id={stageTopFade} x1="0%" y1="0%" x2="0%" y2="100%">
+                        <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
+                        <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect width="100%" height="100%" fill={'url(#' + stageTopFade + ')'} />
+                  </Svg>
+                )}
+                <Svg width="100%" height={64} style={styles.edgeBottom}>
                   <Defs>
-                    <LinearGradient id={stageTopFade} x1="0%" y1="0%" x2="0%" y2="100%">
+                    <LinearGradient id={stageBottomFade} x1="0%" y1="0%" x2="0%" y2="100%">
+                      <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
+                      <Stop offset="68%" stopColor={studioTone} stopOpacity={0.9} />
+                      <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" fill={'url(#' + stageBottomFade + ')'} />
+                </Svg>
+                <Svg width={44} height="100%" style={styles.edgeLeft}>
+                  <Defs>
+                    <LinearGradient id={edgeLeftFade} x1="0%" y1="0%" x2="100%" y2="0%">
                       <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
                       <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
                     </LinearGradient>
                   </Defs>
-                  <Rect width="100%" height="100%" fill={'url(#' + stageTopFade + ')'} />
+                  <Rect width="100%" height="100%" fill={'url(#' + edgeLeftFade + ')'} />
                 </Svg>
-              )}
-              <Svg width="100%" height={64} style={styles.edgeBottom}>
-                <Defs>
-                  <LinearGradient id={stageBottomFade} x1="0%" y1="0%" x2="0%" y2="100%">
-                    <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
-                    <Stop offset="68%" stopColor={studioTone} stopOpacity={0.9} />
-                    <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill={'url(#' + stageBottomFade + ')'} />
-              </Svg>
-              <Svg width={44} height="100%" style={styles.edgeLeft}>
-                <Defs>
-                  <LinearGradient id={edgeLeftFade} x1="0%" y1="0%" x2="100%" y2="0%">
-                    <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
-                    <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill={'url(#' + edgeLeftFade + ')'} />
-              </Svg>
-              <Svg width={44} height="100%" style={styles.edgeRight}>
-                <Defs>
-                  <LinearGradient id={edgeRightFade} x1="0%" y1="0%" x2="100%" y2="0%">
-                    <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
-                    <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill={'url(#' + edgeRightFade + ')'} />
-              </Svg>
-            </View>
-          </Animated.View>
+                <Svg width={44} height="100%" style={styles.edgeRight}>
+                  <Defs>
+                    <LinearGradient id={edgeRightFade} x1="0%" y1="0%" x2="100%" y2="0%">
+                      <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
+                      <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" fill={'url(#' + edgeRightFade + ')'} />
+                </Svg>
+              </View>
+            </Animated.View>
+          </View>
 
           {/* Multi-stop Bottom Optical Veil merging into Monumental Type & Canvas */}
           <Svg width="100%" height={154} style={styles.stageVeil}>
@@ -258,16 +265,6 @@ export default function WorkbenchScreen() {
             </Defs>
             <Rect width="100%" height="100%" fill={'url(#' + fade + ')'} />
           </Svg>
-
-          {/* Floating Quiet Top Bar (Unique Brand Pill) */}
-          <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-            <View style={[styles.brandPill, {
-              backgroundColor: isDark ? 'rgba(18, 21, 28, 0.78)' : 'rgba(255, 255, 255, 0.88)',
-              borderColor: colors.glassBorder,
-            }]}>
-              <Text style={[styles.brandPillText, { color: colors.ink }]}>TransPaper</Text>
-            </View>
-          </View>
 
           {/* Monumental Split Editorial Typography */}
           <View style={styles.typeOverlay}>
@@ -401,10 +398,11 @@ export default function WorkbenchScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  scrollContent: { width: '100%', maxWidth: 640, alignSelf: 'center' },
-  firstView: { flexDirection: 'column' },
-  stage: { position: 'relative', overflow: 'hidden', justifyContent: 'space-between' },
-  heroArtworkBox: { position: 'absolute', left: '3%', right: '3%', alignItems: 'center' },
+  scrollContent: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1 },
+  firstView: { flex: 1, flexDirection: 'column', justifyContent: 'space-between' },
+  stage: { flex: 1, position: 'relative', overflow: 'hidden', justifyContent: 'space-between' },
+  heroSlot: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, marginTop: -6, marginBottom: -14 },
+  heroArtworkBox: { width: '100%', alignItems: 'center' },
   heroArtworkInner: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', position: 'relative' },
   heroArtwork: { width: '100%', height: '100%' },
   edgeTop: { position: 'absolute', left: 0, right: 0, top: 0 },
@@ -416,14 +414,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 24, zIndex: 10,
   },
-  brandPill: {
-    paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
+  brandWordmark: {
+    fontFamily: brandFamily, fontSize: 32, lineHeight: 38,
+    fontWeight: '700', letterSpacing: -0.9,
   },
-  brandPillText: { fontSize: 13, fontWeight: '600', letterSpacing: -0.15 },
+  brandWordmarkItalic: {
+    fontFamily: brandFamily, fontSize: 32, lineHeight: 38,
+    fontWeight: '400', fontStyle: 'italic', letterSpacing: -0.6,
+  },
   typeOverlay: {
     flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between',
-    gap: 12, paddingHorizontal: 24, paddingBottom: 14, zIndex: 10,
+    gap: 12, paddingHorizontal: 24, paddingBottom: 16, zIndex: 10,
   },
   titleCol: { flex: 1, minWidth: 0, gap: 3 },
   giantTitle: { fontSize: 21, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4 },
@@ -432,16 +433,16 @@ const styles = StyleSheet.create({
   giantPercent: { fontSize: 38, lineHeight: 40, fontWeight: '300', letterSpacing: -1.5, fontVariant: ['tabular-nums'] },
   percentUnit: { fontSize: 14, fontWeight: '500' },
   deck: {
-    marginHorizontal: 16, borderRadius: 28,
+    marginHorizontal: 24, borderRadius: 28,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 18, paddingTop: 16, paddingBottom: 16,
+    paddingHorizontal: 16, paddingTop: 18, paddingBottom: 16,
   },
-  deckControls: { gap: 12 },
+  deckControls: { gap: 13 },
   tileRow: { flexDirection: 'row', gap: 10 },
   sculptedTile: {
-    flex: 1, minWidth: 0, height: 94, borderRadius: 20,
+    flex: 1, minWidth: 0, height: 100, borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
-    paddingHorizontal: 14, paddingBottom: 12, paddingTop: 12,
+    paddingHorizontal: 13, paddingBottom: 12, paddingTop: 12,
     justifyContent: 'flex-end', gap: 3,
   },
   tileJewel: {
