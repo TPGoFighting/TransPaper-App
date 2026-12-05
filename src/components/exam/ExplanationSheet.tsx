@@ -106,7 +106,7 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
-  prose: { fontSize: 14, lineHeight: 21 },
-  reference: { flexShrink: 1, textAlign: 'right', fontWeight: '800' },
+  content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
+  prose: { fontSize: 15, lineHeight: 23 },
+  reference: { flexShrink: 1, textAlign: 'right', fontWeight: '700' },
 });

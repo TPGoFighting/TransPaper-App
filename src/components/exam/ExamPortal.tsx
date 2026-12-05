@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   Extrapolation, FadeIn, interpolate, LinearTransition, useAnimatedScrollHandler, useAnimatedStyle,
@@ -17,6 +17,7 @@ import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
 import type { ExamProgress } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { typography } from '@/theme/tokens';
 
 type Props = {
   paper: SamplePaper;
@@ -134,26 +135,30 @@ export function ExamPortal({
     <View className="flex-1">
       <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: bottom + 24 }]}>
-        <View style={styles.prism} accessible={false} aria-hidden>
+        <View style={[styles.prism, { borderColor: colors.heroGlassBorder }]} accessible={false} aria-hidden>
           <Animated.View style={[styles.prismArt, prismMotion]}>
             <Image source={prism} style={StyleSheet.absoluteFill} contentFit="cover" />
           </Animated.View>
         </View>
 
         <View className="gap-2">
-          {!!paper.subject && <Text className="text-xs font-semibold text-blue-text">{paper.subject}</Text>}
-          <Text accessibilityRole="header" className="text-[23px] leading-[31px] font-semibold">{paper.title}</Text>
+          {!!paper.subject && <Text style={typography.eyebrow} className="text-blue-text">{paper.subject}</Text>}
+          <Text accessibilityRole="header" style={typography.portalTitle}>{paper.title}</Text>
           {!!paper.titleEn && paper.titleEn.trim() !== paper.title.trim() && (
             <Text className="text-sm leading-5 text-text-secondary">{paper.titleEn}</Text>
           )}
         </View>
 
-        <View className="flex-row rounded-[18px] bg-surface-subtle px-3 py-4">
-          {stats.map(({ label, value }) => (
-            <View key={label} accessible accessibilityLabel={`${label} ${value}`} className="min-w-0 flex-1 items-center gap-0.5">
-              <Text className="text-lg font-semibold tabular-nums">{value}</Text>
-              <Text className="text-xs text-text-secondary">{label}</Text>
-            </View>
+        <View className="flex-row items-center rounded-[20px] bg-surface-subtle px-2 py-4"
+          style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.heroGlassBorder }}>
+          {stats.map(({ label, value }, index) => (
+            <Fragment key={label}>
+              {index > 0 && <View style={{ width: StyleSheet.hairlineWidth, height: 26, backgroundColor: colors.border }} />}
+              <View accessible accessibilityLabel={`${label} ${value}`} className="min-w-0 flex-1 items-center gap-0.5">
+                <Text style={typography.metric}>{value}</Text>
+                <Text className="text-xs text-text-secondary">{label}</Text>
+              </View>
+            </Fragment>
           ))}
         </View>
 
@@ -213,7 +218,7 @@ export function ExamPortal({
 
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 12, gap: 23 },
-  prism: { height: 128, borderRadius: 20, overflow: 'hidden' },
+  prism: { height: 132, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   prismArt: { position: 'absolute', left: 0, right: 0, top: 0, bottom: -16 },
   scroll: { flex: 1 },
   sheetContent: { paddingHorizontal: 24, paddingBottom: 16 },

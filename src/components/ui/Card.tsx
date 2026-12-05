@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef } from 'react';
-import { View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -14,13 +14,16 @@ export function Card({ className, style, ...props }: ViewProps) {
   return (
     <View
       {...props}
-      className={cn('gap-2 rounded-[26px] bg-surface p-3', className)}
+      className={cn('gap-2.5 rounded-[24px] bg-surface p-4', className)}
       style={[{
-        shadowColor: colors.scrim,
-        shadowOpacity: isDark ? 0.12 : 0.06,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 1,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.glassBorder,
+        ...(Platform.OS !== 'android' && {
+          shadowColor: colors.scrim,
+          shadowOpacity: isDark ? 0.16 : 0.05,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 4 },
+        }),
       }, style]}
     />
   );

@@ -23,7 +23,7 @@ import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radii, spacing, type ThemeColors } from '@/theme/tokens';
 
-import { rubberband } from './worklets';
+import { project, rubberband } from './worklets';
 
 type Props = {
   visible: boolean;
@@ -36,7 +36,7 @@ type Props = {
   children: ReactNode;
 };
 
-const SPRING = { duration: 320, dampingRatio: 0.88, reduceMotion: ReduceMotion.System };
+const SPRING = { duration: 300, dampingRatio: 0.94, reduceMotion: ReduceMotion.System };
 type ScrollProps = ComponentPropsWithRef<typeof ScrollView>;
 
 function SheetScrollView({ className = '', contentContainerClassName = '', style, contentContainerStyle, ...props }: ScrollProps) {
@@ -54,7 +54,7 @@ export function DragSheet({ visible, ...props }: Props) {
 }
 
 function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false, showCloseButton = true, children }: Props) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -160,10 +160,10 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
         'worklet';
         const progress = position.get();
         const offset = progress * (progress > 0 && expandDistance > 0 ? expandDistance : collapsedHeight);
-        const projected = offset - velocityY * 0.16;
+        const projected = offset + project(-velocityY, 0.996);
         const target = !success ? (snap.get() === 1 ? 1 : 0)
-          : projected < -collapsedHeight * 0.33 ? -1
-            : expandDistance > 0 && projected > expandDistance * 0.5 ? 1 : 0;
+          : projected < -collapsedHeight * 0.3 ? -1
+            : expandDistance > 0 && projected > expandDistance * 0.45 ? 1 : 0;
         settle(target, success ? -velocityY / (target === 1 ? expandDistance : collapsedHeight) : 0);
       });
 
@@ -205,7 +205,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
     }] };
   });
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(position.get(), [-1, 0], [0, 0.42], Extrapolation.CLAMP),
+    opacity: interpolate(position.get(), [-1, 0], [0, isDark ? 0.62 : 0.44], Extrapolation.CLAMP),
   }));
   const dividerStyle = useAnimatedStyle(() => ({ opacity: scrollOffset.get() > 1 ? 1 : 0 }));
   const onSheetScroll = useAnimatedScrollHandler((event) => {
@@ -235,10 +235,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
 
   const sheetNode = (
     <Animated.View accessibilityViewIsModal style={[styles.sheet, { height: collapsedHeight + expandDistance }, sheetStyle]}>
-      <View style={{
-        height: expanded ? collapsedHeight + expandDistance : collapsedHeight,
-        paddingBottom: keyboardHeight > 0 ? Math.max(insets.bottom, 12) : insets.bottom,
-      }}>
+      <View style={[styles.inner, { paddingBottom: keyboardHeight > 0 ? Math.max(insets.bottom, 12) : insets.bottom }]}>
         <GestureDetector gesture={headerPan}>
           <View style={styles.header} collapsable={false}>
             <View style={styles.handle} />
@@ -246,14 +243,14 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
               <View style={styles.headerRow}>
                 {title ? <Text accessibilityRole="header" style={styles.title}>{title}</Text> : <View style={styles.body} />}
                 {expandDistance > 0 && (
-                  <Button variant="ghost" size="sm" accessibilityState={{ expanded }}
+                  <Button variant="ghost" size="sm" className="min-h-8 rounded-full px-2.5" accessibilityState={{ expanded }}
                     onPress={() => scheduleOnUI(settle, expanded ? 0 : 1)}>
-                    <Text>{expanded ? '收起' : '展开'}</Text>
+                    <Text className="text-xs text-text-secondary">{expanded ? '收起' : '展开'}</Text>
                   </Button>
                 )}
                 {showCloseButton && (
-                  <Button variant="ghost" size="icon" accessibilityLabel="关闭面板" onPress={dismiss}>
-                    <X size={18} color={colors.textSecondary} />
+                  <Button variant="ghost" size="icon" style={styles.closeButton} accessibilityLabel="关闭面板" onPress={dismiss}>
+                    <X size={16} color={colors.ink} />
                   </Button>
                 )}
               </View>
@@ -307,11 +304,24 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30 },
-  header: { minHeight: 48, paddingTop: 10, paddingHorizontal: spacing.lg },
-  handle: { alignSelf: 'center', width: 34, height: 4, borderRadius: radii.pill, backgroundColor: colors.border },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
+    overflow: 'hidden',
+  },
+  inner: { flex: 1 },
+  header: { minHeight: 52, paddingTop: 12, paddingBottom: 6, paddingHorizontal: spacing.xl },
+  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: radii.pill, backgroundColor: colors.border, marginBottom: 4 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 40 },
-  title: { flex: 1, color: colors.ink, fontSize: 16, fontWeight: '700' },
+  title: { flex: 1, color: colors.ink, fontSize: 17, fontWeight: '600', letterSpacing: -0.25 },
+  closeButton: {
+    width: 32, height: 32, minWidth: 32, minHeight: 32, borderRadius: 16,
+    backgroundColor: colors.surfaceSubtle, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+  },
   divider: { position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   body: { flex: 1 },
 });

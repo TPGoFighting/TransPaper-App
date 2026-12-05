@@ -335,10 +335,14 @@ function summarizePaper({ id, title, subject, grade, durationMinutes, totalPoint
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   fill: { flex: 1 },
-  toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, gap: 4, paddingHorizontal: 24 },
-  runnerToolbar: { paddingHorizontal: 12 },
-  title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 15, fontWeight: '600' },
-  icon: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.surfaceSubtle, alignItems: 'center', justifyContent: 'center' },
+  toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 50, gap: 4, paddingHorizontal: 24 },
+  runnerToolbar: { paddingHorizontal: 20 },
+  title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
+  icon: {
+    width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden',
+    backgroundColor: colors.surfaceSubtle, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    alignItems: 'center', justifyContent: 'center',
+  },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, padding: 16 },
   skeleton: { flex: 1, padding: 16, gap: 10 },
   skeletonBadge: { width: 72, height: 24, borderRadius: 6, backgroundColor: colors.blueSoft },

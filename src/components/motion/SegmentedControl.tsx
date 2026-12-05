@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useMemo, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -21,7 +21,7 @@ type Props<T extends string> = {
   disabled?: boolean;
 };
 
-const spring = { duration: 320, dampingRatio: 0.86 };
+const spring = { duration: 280, dampingRatio: 0.96 };
 
 export function SegmentedControl<T extends string>({ options, value, onChange, disabled }: Props<T>) {
   const { colors } = useTheme();
@@ -94,6 +94,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     padding: 3,
     borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
     backgroundColor: colors.surfaceSubtle,
   },
   slider: {
@@ -102,11 +104,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     top: 3,
     bottom: 3,
     backgroundColor: colors.surface,
-    shadowColor: colors.scrim,
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
+    ...(Platform.OS !== 'android' && {
+      shadowColor: colors.scrim,
+      shadowOpacity: 0.08,
+      shadowRadius: 4,
+      shadowOffset: { width: 0, height: 1 },
+    }),
     borderRadius: radii.pill,
   },
   segment: {

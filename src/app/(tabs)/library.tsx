@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { Plus, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Keyboard, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
+import { FlatList, Keyboard, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,6 +21,7 @@ import { useWorkbenchAction } from '@/context/WorkbenchActionContext';
 import { useAuth } from '@/context/AuthProvider';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { typography } from '@/theme/tokens';
 
 const sourceOptions = [
   { key: 'all', label: '全部' },
@@ -107,11 +108,11 @@ export default function LibraryScreen() {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { request } = useWorkbenchAction();
-  const openWorkshop = () => {
+  const openWorkshop = useCallback(() => {
     Keyboard.dismiss();
     request('open');
     router.navigate('/');
-  };
+  }, [request]);
   const { profile } = useAuth();
   const profileSchool = profile?.school?.trim();
   const [papers, setPapers] = useState<PaperSummary[]>([]);
@@ -222,60 +223,63 @@ export default function LibraryScreen() {
     </Animated.View>
   ), [hasFilters, progressMap, reduced, showSource]);
 
+  const listHeader = useMemo(() => (
+    <View className="gap-3 pt-3 pb-1">
+      <View className="min-h-11 flex-row items-center gap-2.5">
+        <Text accessibilityRole="header" style={typography.display} className="min-w-0 flex-1">试卷</Text>
+        <PressableScale
+          style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+          accessibilityLabel={activeFilterCount ? '筛选，已启用 ' + activeFilterCount + ' 项' : '筛选'}
+          accessibilityState={{ expanded: filterOpen }}
+          hitSlop={4} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
+          <SlidersHorizontal color={colors.ink} size={17} />
+          {activeFilterCount > 0 && <View className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-accent" />}
+        </PressableScale>
+        <PressableScale style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+          accessibilityLabel="导入资料或生成模拟卷" hitSlop={4} onPress={openWorkshop}>
+          <Plus color={colors.ink} size={18} />
+        </PressableScale>
+      </View>
+      <View className="relative justify-center rounded-full bg-surface-subtle"
+        style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder }}>
+        <Input accessibilityLabel="搜索试卷" placeholder="搜索试卷" placeholderTextColor={colors.placeholder}
+          value={query} onChangeText={setQuery} returnKeyType="search"
+          className={'min-h-11 rounded-full border-0 bg-transparent pl-10 ' + (query ? 'pr-12' : 'pr-4')} />
+        <View pointerEvents="none" className="absolute left-3.5">
+          <Search color={colors.textSecondary} size={17} />
+        </View>
+        {!!query && (
+          <Button variant="ghost" size="icon" className="absolute right-0.5 rounded-full"
+            accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
+            <X color={colors.textSecondary} size={17} />
+          </Button>
+        )}
+      </View>
+      <SegmentedControl options={sourceOptions} value={source} onChange={setSource} />
+      {reviewPaper && totalWrongCount > 0 && (
+        <DirectoryRow label="错题回顾" detail={`${totalWrongCount} 题`}
+          onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })} />
+      )}
+      {failed && visiblePapers.length > 0 && (
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
+          <Button variant="outline" size="sm" onPress={refresh}><Text>重新加载</Text></Button>
+        </View>
+      )}
+    </View>
+  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, openWorkshop, query, refresh, reviewPaper, source, totalWrongCount, visiblePapers.length]);
+
   return (
     <View className="flex-1 bg-canvas">
       <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
-        <Animated.FlatList
+        <FlatList
           data={visiblePapers}
           keyExtractor={paperKey}
           renderItem={renderPaper}
           contentContainerStyle={[styles.content, { paddingBottom: 120 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={refresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
-          ListHeaderComponent={(
-            <View className="gap-3 pt-3 pb-1">
-              <View className="min-h-11 flex-row items-center gap-2">
-                <Text accessibilityRole="header" className="min-w-0 flex-1 text-[30px] font-light">试卷</Text>
-                <PressableScale
-                  style={[styles.utility, { backgroundColor: colors.surfaceSubtle }]}
-                  accessibilityLabel={activeFilterCount ? '筛选，已启用 ' + activeFilterCount + ' 项' : '筛选'}
-                  accessibilityState={{ expanded: filterOpen }}
-                  hitSlop={4} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
-                  <SlidersHorizontal color={colors.ink} size={17} />
-                  {activeFilterCount > 0 && <View className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-accent" />}
-                </PressableScale>
-                <PressableScale style={[styles.utility, { backgroundColor: colors.surfaceSubtle }]}
-                  accessibilityLabel="导入资料或生成模拟卷" hitSlop={4} onPress={openWorkshop}>
-                  <Plus color={colors.ink} size={18} />
-                </PressableScale>
-              </View>
-              <View className="relative justify-center rounded-full bg-surface-subtle">
-                <Input accessibilityLabel="搜索试卷" placeholder="搜索试卷" placeholderTextColor={colors.placeholder}
-                  value={query} onChangeText={setQuery} returnKeyType="search"
-                  className={'min-h-11 rounded-full border-0 bg-transparent pl-10 ' + (query ? 'pr-12' : 'pr-4')} />
-                <View pointerEvents="none" className="absolute left-3.5">
-                  <Search color={colors.textSecondary} size={17} />
-                </View>
-                {!!query && (
-                  <Button variant="ghost" size="icon" className="absolute right-0.5 rounded-full"
-                    accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
-                    <X color={colors.textSecondary} size={17} />
-                  </Button>
-                )}
-              </View>
-              <SegmentedControl options={sourceOptions} value={source} onChange={setSource} />
-              {reviewPaper && totalWrongCount > 0 && (
-                <DirectoryRow label="错题回顾" detail={`${totalWrongCount} 题`}
-                  onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } })} />
-              )}
-              {failed && visiblePapers.length > 0 && (
-                <View className="flex-row flex-wrap items-center justify-between gap-2">
-                  <Text accessibilityRole="alert" className="text-sm text-red-text">试卷加载失败</Text>
-                  <Button variant="outline" size="sm" onPress={refresh}><Text>重新加载</Text></Button>
-                </View>
-              )}
-            </View>
-          )}
+          ListHeaderComponent={listHeader}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (
             <View className="items-center gap-3 py-8">
               <Image source={sculpture} contentFit="cover" style={styles.emptyArt} accessible={false} />
@@ -314,6 +318,6 @@ export default function LibraryScreen() {
 
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
-  utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   emptyArt: { width: 136, height: 92, borderRadius: 16 },
 });

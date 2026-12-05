@@ -133,6 +133,16 @@ export const spacing = {
   xxl: 32,
 } as const;
 
+export const typography = {
+  display: { fontSize: 31, lineHeight: 38, fontWeight: '400' as const, letterSpacing: -0.8 },
+  screenTitle: { fontSize: 18, lineHeight: 24, fontWeight: '600' as const, letterSpacing: -0.35 },
+  portalTitle: { fontSize: 23, lineHeight: 32, fontWeight: '600' as const, letterSpacing: -0.45 },
+  cardTitle: { fontSize: 18, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.3 },
+  eyebrow: { fontSize: 12, lineHeight: 16, fontWeight: '600' as const, letterSpacing: 0.35 },
+  metric: { fontSize: 22, lineHeight: 28, fontWeight: '600' as const, letterSpacing: -0.5, fontVariant: ['tabular-nums' as const] },
+  stem: { fontSize: 17, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.2 },
+};
+
 export function getSubjectAccent(colors: ThemeColors, subject = ''): string {
   if (/物理|力学|电磁|光学/i.test(subject)) return colors.blueAccent;
   if (/数学|微积分|高数|线代|概率/i.test(subject)) return colors.ink;

@@ -1,17 +1,17 @@
 import { router } from 'expo-router';
-import { ArrowLeft } from 'lucide-react-native';
+import { ChevronLeft } from 'lucide-react-native';
 import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PressableScale } from '@/components/motion/PressableScale';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
-import { Separator } from '@/components/ui/Separator';
 import { Text } from '@/components/ui/Text';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { ThemeColors } from '@/theme/tokens';
+import { typography, type ThemeColors } from '@/theme/tokens';
 
 export function useAccountStyles() {
   const { colors } = useTheme();
@@ -26,23 +26,29 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
   return (
     <View className="flex-1 bg-canvas">
       <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
-        <View className={cn('min-h-12 w-full max-w-[640px] flex-row items-center gap-2 self-center px-4 py-1', tab && 'min-h-[56px] px-6 pt-3 pb-2')}>
+        <View className={cn('min-h-12 w-full max-w-[640px] flex-row items-center gap-3 self-center px-6 py-2', tab && 'min-h-[56px] pt-3 pb-2')}>
           {!tab && (
-            <Button variant="ghost" size="icon" className="-ml-2" accessibilityLabel="返回" onPress={() => {
-              if (router.canGoBack()) router.back();
-              else router.replace('/me');
-            }}>
-              <ArrowLeft size={20} color={colors.ink} />
-            </Button>
+            <PressableScale accessibilityLabel="返回" hitSlop={4}
+              style={{
+                width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18,
+                overflow: 'hidden', backgroundColor: colors.surfaceSubtle,
+                borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+                alignItems: 'center', justifyContent: 'center',
+              }}
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace('/me');
+              }}>
+              <ChevronLeft size={21} color={colors.ink} />
+            </PressableScale>
           )}
-          <Text accessibilityRole="header"
-            className={tab ? 'min-w-0 flex-1 text-[30px] font-light' : 'min-w-0 flex-1 text-[21px] leading-7 font-extrabold'}>{title}</Text>
+          <Text accessibilityRole="header" style={tab ? typography.display : typography.screenTitle}
+            className="min-w-0 flex-1" numberOfLines={1}>{title}</Text>
           {action}
         </View>
-        {!tab && <View className="w-full max-w-[640px] self-center px-4"><Separator /></View>}
-        <AccountScrollView keyboardAvoiding={keyboardAvoiding} bottomPadding={tab ? 120 + insets.bottom : undefined}
+        <AccountScrollView keyboardAvoiding={keyboardAvoiding} bottomPadding={tab ? 120 + insets.bottom : 28}
           contentContainerClassName={cn(
-            'w-full max-w-[640px] gap-3.5 self-center px-4 pb-4 pt-2', tab && 'gap-6 px-6 pt-4',
+            'w-full max-w-[640px] gap-4 self-center px-6 pb-6 pt-3', tab && 'gap-6 pt-4',
           )}>
           {children}
         </AccountScrollView>

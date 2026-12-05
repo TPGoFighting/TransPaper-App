@@ -16,7 +16,7 @@ import { WorkbenchActionProvider } from '@/context/WorkbenchActionContext';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type TabLayout = { x: number; width: number };
-const dockSpring = { duration: 320, dampingRatio: 0.86 };
+const dockSpring = { duration: 280, dampingRatio: 0.96 };
 
 function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const { colors } = useTheme();
@@ -62,13 +62,14 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   const bottom = Math.max(insets.bottom, 10);
   return (
     <>
-      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 88 + bottom }, motion]}>
+      <Animated.View pointerEvents="none" aria-hidden style={[styles.scrim, { height: 112 + bottom }, motion]}>
         <Svg width="100%" height="100%" accessible={false}>
           <Defs>
             <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
               <Stop offset="0%" stopColor={colors.canvas} stopOpacity={0} />
-              <Stop offset="46%" stopColor={colors.canvas} stopOpacity={0.88} />
-              <Stop offset="82%" stopColor={colors.canvas} stopOpacity={1} />
+              <Stop offset="34%" stopColor={colors.canvas} stopOpacity={0.55} />
+              <Stop offset="66%" stopColor={colors.canvas} stopOpacity={0.92} />
+              <Stop offset="100%" stopColor={colors.canvas} stopOpacity={1} />
             </LinearGradient>
           </Defs>
           <Rect width="100%" height="100%" fill={'url(#' + fade + ')'} />
@@ -81,9 +82,9 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
         style={[styles.floating, { bottom, left: insets.left, right: insets.right }, motion]}>
         <View pointerEvents="box-none" style={styles.row}
           onLayout={({ nativeEvent: { layout } }) => reportTabBarHeight(layout.height + bottom - insets.bottom)}>
-          <View accessibilityRole="tablist" style={[styles.dock, { backgroundColor: colors.surfaceSubtle }]}>
+          <View accessibilityRole="tablist" style={[styles.dock, { backgroundColor: colors.surfaceSubtle, borderColor: colors.glassBorder }]}>
             <Animated.View pointerEvents="none" style={[
-              styles.indicator, { backgroundColor: colors.surface, shadowColor: colors.scrim }, indicator,
+              styles.indicator, { backgroundColor: colors.surface, borderColor: colors.glassBorder, shadowColor: colors.scrim }, indicator,
             ]} />
             {state.routes.map((route, index) => {
               const selected = state.index === index;
@@ -124,11 +125,11 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
 const styles = StyleSheet.create({
   scrim: { position: 'absolute', zIndex: 19, bottom: 0, left: 0, right: 0 },
   floating: { position: 'absolute', zIndex: 20, alignItems: 'center' },
-  row: { width: '100%', maxWidth: 376, paddingHorizontal: 16 },
-  dock: { height: 52, flexDirection: 'row', alignItems: 'center', padding: 4, borderRadius: 999 },
+  row: { width: '100%', maxWidth: 376, paddingHorizontal: 20 },
+  dock: { height: 54, flexDirection: 'row', alignItems: 'center', padding: 4, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
   indicator: {
-    position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999,
-    shadowOpacity: 0.09, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 1,
+    position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
+    ...(Platform.OS !== 'android' && { shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }),
   },
   tab: {
     flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 3, zIndex: 1,

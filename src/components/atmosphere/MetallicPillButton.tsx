@@ -1,5 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useResolveClassNames } from 'uniwind';
 
@@ -53,7 +53,7 @@ export function MetallicPillButton({
   const navy = variant === 'navy';
   const heroGlass = variant === 'heroGlass';
   const fill = heroGlass ? colors.heroGlass : colors.surface;
-  const border = heroGlass ? colors.heroGlassBorder : colors.border;
+  const border = heroGlass ? colors.heroGlassBorder : colors.glassBorder;
   const ink = navy ? colors.onNavy : colors.ink;
   return (
     <PressableScale
@@ -63,7 +63,7 @@ export function MetallicPillButton({
       style={[
         styles.pill,
         { backgroundColor: navy ? colors.navyDeep : fill, borderColor: border, borderWidth: navy ? 0 : StyleSheet.hairlineWidth },
-        variant === 'glass' && [styles.glassShadow, { shadowColor: colors.scrim }],
+        variant === 'glass' && Platform.OS !== 'android' && [styles.glassShadow, { shadowColor: colors.scrim }],
         disabled && { opacity: 0.55 },
         layout,
       ]}>
@@ -75,7 +75,7 @@ export function MetallicPillButton({
 
 const styles = StyleSheet.create({
   pill: { minHeight: 46, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 6 },
-  glassShadow: { shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 1 },
+  glassShadow: { shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
   foreground: { zIndex: 1 },
   gradient: { ...StyleSheet.absoluteFill, borderRadius: 999, overflow: 'hidden' },
   rim: { ...StyleSheet.absoluteFill, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.30)' },

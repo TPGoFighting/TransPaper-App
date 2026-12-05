@@ -25,6 +25,7 @@ import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { typography } from '@/theme/tokens';
 
 const featured: (Pick<PaperSummary, 'id' | 'title' | 'subject'> & Partial<PaperSummary>)[] = [
   { id: 'calculus-midterm', title: '微积分', subject: '微积分' },
@@ -205,31 +206,33 @@ export default function WorkbenchScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: 90 + insets.bottom }]}
       keyboardShouldPersistTaps="handled">
       <View style={[styles.firstView, { minHeight: Math.max(0, height - insets.top - 12) }]}>
-        <View className="min-h-11 flex-row items-center gap-2">
-          <Text accessibilityRole="header" className="min-w-0 flex-1 text-[30px] font-light" numberOfLines={2}>
+        <View className="min-h-11 flex-row items-center gap-2.5">
+          <Text accessibilityRole="header" style={typography.display} className="min-w-0 flex-1" numberOfLines={2}>
             {greeting}{name ? '，' + name : ''}
           </Text>
           <PressableScale accessibilityLabel="导入资料或生成模拟卷" accessibilityState={{ expanded: workshopOpen }}
-            style={[styles.utility, { backgroundColor: colors.surfaceSubtle }]} hitSlop={4} onPress={openWorkshop}>
+            style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]} hitSlop={4} onPress={openWorkshop}>
             <Plus size={18} color={colors.ink} />
           </PressableScale>
           <PressableScale accessibilityLabel="工作台更多操作" accessibilityState={{ expanded: menuOpen }}
-            style={[styles.utility, { backgroundColor: colors.surfaceSubtle }]} hitSlop={4} onPress={() => setMenuOpen(true)}>
+            style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]} hitSlop={4} onPress={() => setMenuOpen(true)}>
             <Ellipsis size={17} color={colors.ink} />
           </PressableScale>
         </View>
 
-        <View className="overflow-hidden rounded-[26px] bg-surface-subtle">
+        <View className="overflow-hidden rounded-[26px] bg-surface-subtle" style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.heroGlassBorder }}>
           <View pointerEvents="none" aria-hidden style={styles.heroArt}>
             <Animated.View style={[styles.heroImage, heroMotion]}>
               <Image source={boy} style={StyleSheet.absoluteFill} contentFit="cover"
                 contentPosition={{ left: '50%', top: '18%' }} />
             </Animated.View>
-            <Svg width="100%" height={58} style={styles.heroFade} accessible={false}>
+            <Svg width="100%" height={76} style={styles.heroFade} accessible={false}>
               <Defs>
                 <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
                   <Stop offset="0%" stopColor={colors.surfaceSubtle} stopOpacity={0} />
-                  <Stop offset="100%" stopColor={colors.surfaceSubtle} />
+                  <Stop offset="45%" stopColor={colors.surfaceSubtle} stopOpacity={0.42} />
+                  <Stop offset="85%" stopColor={colors.surfaceSubtle} stopOpacity={0.92} />
+                  <Stop offset="100%" stopColor={colors.surfaceSubtle} stopOpacity={1} />
                 </LinearGradient>
               </Defs>
               <Rect width="100%" height="100%" fill={'url(#' + fade + ')'} />
@@ -240,8 +243,8 @@ export default function WorkbenchScreen() {
             onPaperReady={onPaperReady} scrollRef={scrollRef} onReveal={revealWorkbench}
             workshopOpen={workshopOpen} onWorkshopOpenChange={setWorkshopOpen}>
             <View className="gap-3">
-              <Text className="text-xs font-semibold text-blue-text">{isContinuing ? '正在作答' : '推荐练习'}</Text>
-              <Text accessibilityRole="header" className="text-xl leading-7 font-semibold" numberOfLines={2}>{heroPaper.title}</Text>
+              <Text style={typography.eyebrow} className="text-blue-text">{isContinuing ? '正在作答' : '推荐练习'}</Text>
+              <Text accessibilityRole="header" style={typography.cardTitle} numberOfLines={2}>{heroPaper.title}</Text>
               {heroTotal > 0 && (
                 <View className="gap-2 pt-1">
                   <ProgressLine value={heroAnswered} total={heroTotal} height={3} />
@@ -255,8 +258,8 @@ export default function WorkbenchScreen() {
           </UploadWorkbench>
         </View>
 
-        <Button variant="outline" className="min-h-12 rounded-full border-border bg-surface"
-          style={[styles.importButton, { shadowColor: colors.scrim }]} onPress={openWorkshop}>
+        <Button variant="outline" className="min-h-12 rounded-full bg-surface"
+          style={[styles.importButton, { borderColor: colors.glassBorder, shadowColor: colors.scrim }]} onPress={openWorkshop}>
           <Plus size={16} color={colors.textSecondary} />
           <Text className="text-sm text-text-secondary">导入资料或生成模拟卷</Text>
         </Button>
@@ -306,9 +309,9 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', gap: 18, paddingHorizontal: 24, paddingTop: 12 },
   menuContent: { gap: 5, paddingHorizontal: 24, paddingBottom: 12 },
   firstView: { gap: 18, paddingBottom: 44 },
-  utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   heroArt: { height: 212, overflow: 'hidden' },
   heroImage: { position: 'absolute', left: 0, right: 0, top: 0, bottom: -21 },
   heroFade: { position: 'absolute', left: 0, bottom: 0 },
-  importButton: { shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 1 },
+  importButton: Platform.OS === 'android' ? {} : { shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
 });
