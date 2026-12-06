@@ -58,10 +58,8 @@ export default function WorkbenchScreen() {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const fade = useId();
-  const stageGlow = useId();
   const tabletGlow = useId();
   const headphoneGlow = useId();
-  const rimGlow = useId();
   const stageBottomFade = useId();
   const edgeLeftFade = useId();
   const edgeRightFade = useId();
@@ -207,7 +205,7 @@ export default function WorkbenchScreen() {
     openPaper(id);
   }, []);
   const dockBottom = Math.max(insets.bottom, 10);
-  const studioTone = isDark ? '#000000' : '#E6E9F2';
+  const studioTone = isDark ? '#000000' : '#E5E8F1';
   const deckBg = isDark ? colors.surface : '#F7F8FB';
   const tileBg = isDark ? colors.surfaceSubtle : '#FFFFFF';
 
@@ -219,19 +217,6 @@ export default function WorkbenchScreen() {
       <View style={styles.firstView}>
         {/* Full-Bleed Upper Stage with Scaled-Back 1B White-Porcelain Boy */}
         <View style={[styles.stage, { minHeight: 336 + insets.top, backgroundColor: studioTone }]}>
-          {!isDark && (
-            <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
-              <Defs>
-                <RadialGradient id={stageGlow} cx="50%" cy="46%" rx="58%" ry="46%">
-                  <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.22} />
-                  <Stop offset="45%" stopColor="#60A5FA" stopOpacity={0.11} />
-                  <Stop offset="78%" stopColor="#93C5FD" stopOpacity={0.03} />
-                  <Stop offset="100%" stopColor="#E6E9F2" stopOpacity={0} />
-                </RadialGradient>
-              </Defs>
-              <Rect width="100%" height="100%" fill={'url(#' + stageGlow + ')'} />
-            </Svg>
-          )}
           {/* Frameless Editorial Masthead */}
           <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
             <Text fixed accessibilityRole="header" allowFontScaling={false} style={[styles.brandWordmark, { color: colors.ink }]}>
@@ -257,15 +242,9 @@ export default function WorkbenchScreen() {
                         <Stop offset="55%" stopColor="#3B82F6" stopOpacity={0.14} />
                         <Stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
                       </RadialGradient>
-                      <RadialGradient id={rimGlow} cx="48%" cy="30%" rx="34%" ry="26%">
-                        <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.14} />
-                        <Stop offset="60%" stopColor="#60A5FA" stopOpacity={0.05} />
-                        <Stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
-                      </RadialGradient>
                     </Defs>
                     <Rect width="100%" height="100%" fill={'url(#' + tabletGlow + ')'} />
                     <Rect width="100%" height="100%" fill={'url(#' + headphoneGlow + ')'} />
-                    <Rect width="100%" height="100%" fill={'url(#' + rimGlow + ')'} />
                   </Svg>
                 )}
                 {isDark && (
