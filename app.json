@@ -15,6 +15,17 @@
     "scheme": "tpaper",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "top.tpgofighting.tpaper",
+      "buildNumber": "6",
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于拍摄纸质试卷以转录为交互式电子试卷",
+        "NSPhotoLibraryUsageDescription": "用于从相册选择试卷图片或学习资料",
+        "NSPhotoLibraryAddUsageDescription": "用于保存试卷相关图片到相册",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
     "android": {
       "package": "top.tpgofighting.tpaper",
       "versionCode": 6,

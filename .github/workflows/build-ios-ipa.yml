@@ -1,0 +1,103 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      attach_release_tag:
+        description: Optional GitHub Release tag to attach the built .ipa to (e.g. v1.4.0)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Selecting Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate iOS native project
+        run: npx expo prebuild --platform ios --non-interactive --clean
+
+      - name: Install CocoaPods
+        run: cd ios && LANG=en_US.UTF-8 pod install --repo-update
+
+      - name: Build unsigned Release app
+        run: |
+          WORKSPACE_PATH=$(ls -d ios/*.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE_PATH" .xcworkspace)
+          echo "Building scheme: $SCHEME ($WORKSPACE_PATH)"
+          xcodebuild \
+            -workspace "$WORKSPACE_PATH" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          ls -la "$APP_PATH"
+          BUNDLE_COUNT=$(find "$APP_PATH" -maxdepth 2 \( -name 'main.jsbundle' -o -name 'index.bundle' -o -name '*.jsbundle' \) | wc -l)
+          if [ "$BUNDLE_COUNT" -eq 0 ]; then
+            echo "Error: missing embedded JS bundle inside $APP_PATH" >&2
+            exit 1
+          fi
+          VERSION=$(node -p "require('./app.json').expo.version")
+          IPA_NAME="TransPaper-v${VERSION}-unsigned.ipa"
+          rm -rf dist-ipa
+          mkdir -p dist-ipa/Payload
+          cp -R "$APP_PATH" dist-ipa/Payload/
+          (cd dist-ipa && zip -qry "../${IPA_NAME}" Payload)
+          shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256"
+          cat "${IPA_NAME}.sha256"
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: |
+            ${{ steps.package.outputs.ipa_name }}
+            ${{ steps.package.outputs.ipa_name }}.sha256
+          retention-days: 30
+
+      - name: Attach IPA to GitHub Release
+        if: ${{ inputs.attach_release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.attach_release_tag }}" \
+            "${{ steps.package.outputs.ipa_name }}" \
+            "${{ steps.package.outputs.ipa_name }}.sha256" \
+            --clobber
