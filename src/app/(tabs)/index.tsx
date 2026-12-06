@@ -9,7 +9,7 @@ import Animated, {
   useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { scheduleOnUI } from 'react-native-worklets';
 
 import { fetchPapers, getCachedPapersSync, prefetchPaperDetail, type PaperSummary } from '@/api/tpaper';
@@ -58,7 +58,10 @@ export default function WorkbenchScreen() {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const fade = useId();
-  const stageTopFade = useId();
+  const stageGlow = useId();
+  const tabletGlow = useId();
+  const headphoneGlow = useId();
+  const rimGlow = useId();
   const stageBottomFade = useId();
   const edgeLeftFade = useId();
   const edgeRightFade = useId();
@@ -204,7 +207,7 @@ export default function WorkbenchScreen() {
     openPaper(id);
   }, []);
   const dockBottom = Math.max(insets.bottom, 10);
-  const studioTone = isDark ? '#000000' : '#E6E9F0';
+  const studioTone = isDark ? '#000000' : '#E6E9F2';
   const deckBg = isDark ? colors.surface : '#F7F8FB';
   const tileBg = isDark ? colors.surfaceSubtle : '#FFFFFF';
 
@@ -216,6 +219,19 @@ export default function WorkbenchScreen() {
       <View style={styles.firstView}>
         {/* Full-Bleed Upper Stage with Scaled-Back 1B White-Porcelain Boy */}
         <View style={[styles.stage, { minHeight: 336 + insets.top, backgroundColor: studioTone }]}>
+          {!isDark && (
+            <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
+              <Defs>
+                <RadialGradient id={stageGlow} cx="50%" cy="46%" rx="58%" ry="46%">
+                  <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.22} />
+                  <Stop offset="45%" stopColor="#60A5FA" stopOpacity={0.11} />
+                  <Stop offset="78%" stopColor="#93C5FD" stopOpacity={0.03} />
+                  <Stop offset="100%" stopColor="#E6E9F2" stopOpacity={0} />
+                </RadialGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill={'url(#' + stageGlow + ')'} />
+            </Svg>
+          )}
           {/* Frameless Editorial Masthead */}
           <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
             <Text accessibilityRole="header" style={[styles.brandWordmark, { color: colors.ink }]}>
@@ -223,62 +239,90 @@ export default function WorkbenchScreen() {
             </Text>
           </View>
 
-          <View pointerEvents="none" style={styles.heroSlot}>
+          <View pointerEvents="none" style={[styles.heroSlot, !isDark && styles.heroSlotLight]}>
             <Animated.View style={[styles.heroArtworkBox, heroMotion]}>
               <View style={styles.heroArtworkInner}>
                 <Image source={isDark ? boyDark : boy} cachePolicy="memory-disk" style={styles.heroArtwork} contentFit="cover"
                   contentPosition={{ left: '50%', top: isDark ? '12%' : '20%' }} />
                 {!isDark && (
-                  <Svg width="100%" height={40} style={styles.edgeTop}>
+                  <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
-                      <LinearGradient id={stageTopFade} x1="0%" y1="0%" x2="0%" y2="100%">
-                        <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
-                        <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
-                      </LinearGradient>
+                      <RadialGradient id={tabletGlow} cx="37%" cy="76%" rx="26%" ry="22%">
+                        <Stop offset="0%" stopColor="#60A5FA" stopOpacity={0.34} />
+                        <Stop offset="52%" stopColor="#3B82F6" stopOpacity={0.16} />
+                        <Stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
+                      </RadialGradient>
+                      <RadialGradient id={headphoneGlow} cx="58%" cy="54%" rx="18%" ry="18%">
+                        <Stop offset="0%" stopColor="#60A5FA" stopOpacity={0.32} />
+                        <Stop offset="55%" stopColor="#3B82F6" stopOpacity={0.14} />
+                        <Stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
+                      </RadialGradient>
+                      <RadialGradient id={rimGlow} cx="48%" cy="30%" rx="34%" ry="26%">
+                        <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.14} />
+                        <Stop offset="60%" stopColor="#60A5FA" stopOpacity={0.05} />
+                        <Stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
+                      </RadialGradient>
                     </Defs>
-                    <Rect width="100%" height="100%" fill={'url(#' + stageTopFade + ')'} />
+                    <Rect width="100%" height="100%" fill={'url(#' + tabletGlow + ')'} />
+                    <Rect width="100%" height="100%" fill={'url(#' + headphoneGlow + ')'} />
+                    <Rect width="100%" height="100%" fill={'url(#' + rimGlow + ')'} />
                   </Svg>
                 )}
-                <Svg width="100%" height={64} style={styles.edgeBottom}>
-                  <Defs>
-                    <LinearGradient id={stageBottomFade} x1="0%" y1="0%" x2="0%" y2="100%">
-                      <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
-                      <Stop offset="68%" stopColor={studioTone} stopOpacity={0.9} />
-                      <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill={'url(#' + stageBottomFade + ')'} />
-                </Svg>
-                <Svg width={44} height="100%" style={styles.edgeLeft}>
-                  <Defs>
-                    <LinearGradient id={edgeLeftFade} x1="0%" y1="0%" x2="100%" y2="0%">
-                      <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
-                      <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill={'url(#' + edgeLeftFade + ')'} />
-                </Svg>
-                <Svg width={44} height="100%" style={styles.edgeRight}>
-                  <Defs>
-                    <LinearGradient id={edgeRightFade} x1="0%" y1="0%" x2="100%" y2="0%">
-                      <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
-                      <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill={'url(#' + edgeRightFade + ')'} />
-                </Svg>
+                {isDark && (
+                  <>
+                    <Svg width="100%" height={64} style={styles.edgeBottom}>
+                      <Defs>
+                        <LinearGradient id={stageBottomFade} x1="0%" y1="0%" x2="0%" y2="100%">
+                          <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
+                          <Stop offset="68%" stopColor={studioTone} stopOpacity={0.9} />
+                          <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
+                        </LinearGradient>
+                      </Defs>
+                      <Rect width="100%" height="100%" fill={'url(#' + stageBottomFade + ')'} />
+                    </Svg>
+                    <Svg width={44} height="100%" style={styles.edgeLeft}>
+                      <Defs>
+                        <LinearGradient id={edgeLeftFade} x1="0%" y1="0%" x2="100%" y2="0%">
+                          <Stop offset="0%" stopColor={studioTone} stopOpacity={1} />
+                          <Stop offset="100%" stopColor={studioTone} stopOpacity={0} />
+                        </LinearGradient>
+                      </Defs>
+                      <Rect width="100%" height="100%" fill={'url(#' + edgeLeftFade + ')'} />
+                    </Svg>
+                    <Svg width={44} height="100%" style={styles.edgeRight}>
+                      <Defs>
+                        <LinearGradient id={edgeRightFade} x1="0%" y1="0%" x2="100%" y2="0%">
+                          <Stop offset="0%" stopColor={studioTone} stopOpacity={0} />
+                          <Stop offset="100%" stopColor={studioTone} stopOpacity={1} />
+                        </LinearGradient>
+                      </Defs>
+                      <Rect width="100%" height="100%" fill={'url(#' + edgeRightFade + ')'} />
+                    </Svg>
+                  </>
+                )}
               </View>
             </Animated.View>
           </View>
 
           {/* Multi-stop Bottom Optical Veil merging into Monumental Type & Canvas */}
-          <Svg width="100%" height={154} style={styles.stageVeil}>
+          <Svg width="100%" height={isDark ? 154 : 68} style={styles.stageVeil}>
             <Defs>
               <LinearGradient id={fade} x1="0%" y1="0%" x2="0%" y2="100%">
-                <Stop offset="0%" stopColor={colors.canvas} stopOpacity={0} />
-                <Stop offset="42%" stopColor={colors.canvas} stopOpacity={isDark ? 0.62 : 0.48} />
-                <Stop offset="76%" stopColor={colors.canvas} stopOpacity={isDark ? 0.94 : 0.9} />
-                <Stop offset="100%" stopColor={colors.canvas} stopOpacity={1} />
+                {(isDark
+                  ? [
+                      { offset: '0%', opacity: 0 },
+                      { offset: '42%', opacity: 0.62 },
+                      { offset: '76%', opacity: 0.94 },
+                      { offset: '100%', opacity: 1 },
+                    ]
+                  : [
+                      { offset: '0%', opacity: 0 },
+                      { offset: '55%', opacity: 0.58 },
+                      { offset: '100%', opacity: 1 },
+                    ]
+                ).map((stop) => (
+                  <Stop key={stop.offset} offset={stop.offset} stopColor={colors.canvas} stopOpacity={stop.opacity} />
+                ))}
               </LinearGradient>
             </Defs>
             <Rect width="100%" height="100%" fill={'url(#' + fade + ')'} />
@@ -420,10 +464,10 @@ const styles = StyleSheet.create({
   firstView: { flex: 1, flexDirection: 'column', justifyContent: 'space-between' },
   stage: { flex: 1, position: 'relative', overflow: 'hidden', justifyContent: 'space-between' },
   heroSlot: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, marginTop: -6, marginBottom: -14 },
+  heroSlotLight: { paddingHorizontal: 0 },
   heroArtworkBox: { width: '100%', alignItems: 'center' },
   heroArtworkInner: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', position: 'relative' },
   heroArtwork: { width: '100%', height: '100%' },
-  edgeTop: { position: 'absolute', left: 0, right: 0, top: 0 },
   edgeBottom: { position: 'absolute', left: -1, right: -1, bottom: -1 },
   edgeLeft: { position: 'absolute', left: 0, top: 0, bottom: 0 },
   edgeRight: { position: 'absolute', right: 0, top: 0, bottom: 0 },

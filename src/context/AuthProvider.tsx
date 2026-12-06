@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
-import { BASE_URL } from '@/api/tpaper';
+import { BASE_URL, clearPapersMemoryCache } from '@/api/tpaper';
 import { authClient, hasExpoAuthDeps } from '@/lib/auth-client';
+import { saveCachedPapersCatalog } from '@/storage/exam-store';
 
 type Session = NonNullable<ReturnType<typeof authClient.useSession>['data']>;
 export type ProfileDetails = { name: string; school: string; grade: string };
@@ -53,6 +54,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [storedProfile, setProfile] = useState<{ userId: string; data: Profile } | null>(null);
   const [providers, setProviders] = useState<Providers>({ github: false, google: false });
   const request = useRef(0);
+  const prevUserId = useRef<string | undefined | null>(null);
+
+  useEffect(() => {
+    if (prevUserId.current === null) {
+      prevUserId.current = userId;
+      return;
+    }
+    if (prevUserId.current !== userId) {
+      prevUserId.current = userId;
+      clearPapersMemoryCache();
+      void saveCachedPapersCatalog([]).catch(() => {});
+    }
+  }, [userId]);
 
   const refreshProfile = useCallback(async () => {
     const id = ++request.current;
@@ -98,6 +112,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await authClient.signOut();
     if (result.error) throw new Error('退出登录失败');
     request.current += 1;
+    clearPapersMemoryCache();
+    void saveCachedPapersCatalog([]).catch(() => {});
     setProfile(null);
   }, []);
 

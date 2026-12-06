@@ -2,6 +2,7 @@ import { File, Paths, UploadTask, UploadType } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
+import { authClient, hasExpoAuthDeps } from '@/lib/auth-client';
 
 import {
   cachePaper,
@@ -232,12 +233,33 @@ function parseApiResponse<T>(action: string, status: number, body: string): T {
   return result;
 }
 
+async function getSessionCookie(): Promise<string> {
+  if (Platform.OS === 'web' || !hasExpoAuthDeps || typeof authClient.getCookie !== 'function') return '';
+  try {
+    return (await authClient.getCookie()) || '';
+  } catch {
+    return '';
+  }
+}
+
+async function withAuthHeaders(init?: RequestInit): Promise<RequestInit> {
+  const headers = new Headers(init?.headers);
+  const cookie = await getSessionCookie();
+  if (cookie && !headers.has('Cookie')) headers.set('Cookie', cookie);
+  return {
+    ...init,
+    headers,
+    credentials: Platform.OS === 'web' ? 'include' : 'omit',
+  };
+}
+
 function request<T>(path: string, action: string, init?: RequestInit, timeoutMs = 15_000, baseUrl = BASE_URL) {
   return withTimeout(action, timeoutMs, async (signal) => {
     let response: Response;
     let body: string;
     try {
-      response = await fetch(`${baseUrl}/api/papers${path}`, { ...init, signal });
+      const authedInit = await withAuthHeaders(init);
+      response = await fetch(`${baseUrl}/api/papers${path}`, { ...authedInit, signal });
       body = await response.text();
     } catch (error) {
       throw toTransportError(action, error);
@@ -344,6 +366,11 @@ let papersCache: { data: PaperSummary[]; fetchedAt: number; signature: string } 
 let papersInFlight: Promise<PaperSummary[]> | null = null;
 const paperDetailInFlight = new Map<string, Promise<PaperDetail>>();
 
+export function clearPapersMemoryCache(): void {
+  papersCache = null;
+  papersInFlight = null;
+}
+
 export function getCachedPapersSync(): PaperSummary[] | null {
   return papersCache?.data ?? null;
 }
@@ -449,11 +476,13 @@ export async function uploadPaperFile({
       const parameters: Record<string, string> = { fileName: name };
       if (uploadMode) parameters.mode = uploadMode;
       if (mockConfigJson) parameters.mockConfig = mockConfigJson;
+      const cookie = await getSessionCookie();
       task = new UploadTask(uploadFile, `${UPLOAD_BASE_URL}/api/papers/upload`, {
         httpMethod: 'POST',
         uploadType: UploadType.MULTIPART,
         fieldName: 'file',
         mimeType: mimeType || 'application/octet-stream',
+        ...(cookie ? { headers: { Cookie: cookie } } : {}),
         parameters,
         signal,
       });
