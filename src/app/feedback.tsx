@@ -13,7 +13,7 @@ import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const version = Constants.expoConfig?.version ?? '1.3.0';
+const version = Constants.expoConfig?.version ?? '1.4.0';
 const categories = ['题目渲染', '转换超时', '功能建议', '其他'] as const;
 const faq = [
   ['可以导入哪些文件？', '工作台支持 PDF、Word（.docx）、图片和文本。也可以直接拍照或粘贴题目。'],

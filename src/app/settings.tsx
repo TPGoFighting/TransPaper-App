@@ -31,7 +31,7 @@ import {
   FONT_SCALE_STEP, FONT_SCALE_STEPS, resolveAppFontFamily, scaleFontSize,
 } from '@/theme/typography';
 
-const version = Constants.expoConfig?.version ?? '1.3.0';
+const version = Constants.expoConfig?.version ?? '1.4.0';
 const appearances = [
   { key: 'light', label: '日间' }, { key: 'dark', label: '夜间' }, { key: 'system', label: '跟随系统' },
 ] as const;
