@@ -1,8 +1,11 @@
 import { Image } from 'expo-image';
 import { ArrowRight, Check, ChevronDown, ChevronUp, ScanLine } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition,
+  useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming,
+} from 'react-native-reanimated';
 
 import type { JobState } from '@/api/tpaper';
 import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
@@ -15,6 +18,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 const layout = LinearTransition.springify().damping(18);
 const reveal = FadeIn.duration(180);
 const hide = FadeOut.duration(140);
+// Future 3D Blender animated TP mascot WebP/APNG asset can drop in right here.
 const pipelineScan = require('@/assets/brand3d/b09-pipeline-scan.jpg');
 const resultMedallion = require('@/assets/brand3d/b06-result-medallion.jpg');
 const transcribeStages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
@@ -39,6 +43,19 @@ type PipelineProgressCardProps = {
   onDismiss?: () => void;
 };
 
+function ElapsedBadge({ suffix }: { suffix: string }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((prev) => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Text className="text-xs font-semibold text-text-secondary tabular-nums">
+      {seconds > 0 ? `${seconds}s · ` : ''}{suffix}
+    </Text>
+  );
+}
+
 export function PipelineProgressCard({
   job,
   isMock = false,
@@ -54,6 +71,7 @@ export function PipelineProgressCard({
   const status = job?.status ?? 'uploaded';
   const ready = status === 'ready';
   const failed = status === 'failed';
+  const running = !ready && !failed && !paused;
   const stage = failed ? 0 : stageByStatus[status];
   const percent = ready ? 100 : Math.min(100, Math.max(0, job?.progressPercent ?? 0));
   const reduced = useReducedMotion();
@@ -66,12 +84,63 @@ export function PipelineProgressCard({
   const DetailsIcon = expanded ? ChevronUp : ChevronDown;
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
+  const scanProgress = useSharedValue(0);
+  const breath = useSharedValue(1);
+  const pulse = useSharedValue(0);
+
+  useEffect(() => {
+    if (!running || reduced) {
+      cancelAnimation(scanProgress);
+      cancelAnimation(breath);
+      cancelAnimation(pulse);
+      scanProgress.set(0);
+      breath.set(1);
+      pulse.set(0);
+      return;
+    }
+    scanProgress.set(0);
+    breath.set(1);
+    pulse.set(0);
+    scanProgress.set(withRepeat(withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }), -1, true));
+    breath.set(withRepeat(withTiming(1.035, { duration: 2800, easing: Easing.inOut(Easing.sin) }), -1, true));
+    pulse.set(withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.cubic) }), -1, false));
+    return () => {
+      cancelAnimation(scanProgress);
+      cancelAnimation(breath);
+      cancelAnimation(pulse);
+    };
+  }, [breath, pulse, reduced, running, scanProgress]);
+
+  const stageBreathStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: breath.get() }],
+  }));
+  const scanBeamStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -18 + scanProgress.get() * 118 }],
+    opacity: running && !reduced ? 0.85 : 0,
+  }));
+  const iconRingStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 0.92 + pulse.get() * 0.55 }],
+    opacity: running && !reduced ? 0.58 * (1 - pulse.get()) : 0,
+  }));
+
   return (
     <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
       {!ready && !failed && (
         <View style={[styles.bannerFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#EDF1F9' }]}>
-          <Image source={pipelineScan} style={styles.fillImage} contentFit="cover" accessible={false} />
+          <Animated.View style={[styles.fillImage, stageBreathStyle]}>
+            <Image source={pipelineScan} style={styles.fillImage} contentFit="cover" accessible={false} />
+          </Animated.View>
           {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
+          {running && !reduced && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.scanBeam,
+                { backgroundColor: isDark ? 'rgba(92, 142, 255, 0.28)' : 'rgba(37, 99, 235, 0.22)', borderColor: statusColor },
+                scanBeamStyle,
+              ]}
+            />
+          )}
         </View>
       )}
       <View className="flex-row items-center gap-2.5">
@@ -82,17 +151,25 @@ export function PipelineProgressCard({
           </View>
         ) : (
           <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
+            {running && !reduced && (
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.iconPulseRing, { borderColor: statusColor }, iconRingStyle]}
+              />
+            )}
             <ScanLine color={statusColor} size={19} />
           </View>
         )}
         <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-bold">{title}</Text>
         {!ready && !failed && (
-          <Text className="text-xs font-semibold text-text-secondary tabular-nums">{Math.round(percent)}%</Text>
+          running
+            ? <ElapsedBadge suffix={`${Math.round(percent)}%`} />
+            : <Text className="text-xs font-semibold text-text-secondary tabular-nums">{Math.round(percent)}%</Text>
         )}
       </View>
       {!ready && !failed && (
         <>
-          <ProgressLine value={percent} total={100} label="试卷生成进度" height={3} color={statusColor} />
+          <ProgressLine value={percent} total={100} label="试卷生成进度" height={3} color={statusColor} active={running} />
           {!paused && !!job?.liveActivity && (
             <Text className="text-xs text-text-secondary" numberOfLines={1}>{job.liveActivity}</Text>
           )}
@@ -162,5 +239,19 @@ const styles = StyleSheet.create({
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   fillImage: { width: '100%', height: '100%' },
+  scanBeam: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 18,
+    borderBottomWidth: 2,
+  },
+  iconPulseRing: {
+    position: 'absolute',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1.5,
+  },
   darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
 });

@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { router, useIsFocused } from 'expo-router';
 import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, ScanLine, X, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
-import { Alert, AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle,
   useReducedMotion, useSharedValue, withRepeat, withTiming,
@@ -437,7 +437,10 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
               )}
               {!!importMessage && <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>}
               {!activeJob && !importMessage && globalSubmitting && (
-                <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">正在启动生成任务…</Text>
+                <View className="flex-row items-center gap-2.5 rounded-2xl bg-surface-subtle px-3.5 py-2.5">
+                  <ActivityIndicator size="small" color={colors.blueAccent} />
+                  <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">正在启动生成任务…</Text>
+                </View>
               )}
               {reconnecting && (
                 <Text accessibilityLiveRegion="polite" className="text-sm text-orange-text">网络波动，正在自动重连…</Text>
@@ -474,7 +477,11 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                     onPress={() => setMinimized(false)}
                     style={styles.minimizedMain}
                   >
-                    <ScanLine size={15} color={reconnecting ? colors.orange : colors.blueAccent} />
+                    {!reconnecting && !readyId && job?.status !== 'failed' ? (
+                      <ActivityIndicator size="small" color={colors.blueAccent} />
+                    ) : (
+                      <ScanLine size={15} color={reconnecting ? colors.orange : colors.blueAccent} />
+                    )}
                     <Text className="min-w-0 flex-1 text-xs font-medium text-ink" numberOfLines={1}>
                       {reconnecting
                         ? '网络波动，正在重连…'
