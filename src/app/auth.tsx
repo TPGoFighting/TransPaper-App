@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
+import { GitHubLogo, GoogleLogo } from '@/components/me/SocialBrandIcons';
 import { useToast } from '@/components/motion/ToastHost';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
 import { Card } from '@/components/ui/Card';
@@ -21,7 +22,7 @@ const modes = [
   { key: 'register', label: '注册' },
 ] as const;
 type Mode = typeof modes[number]['key'];
-type FieldErrors = Partial<Record<'name' | 'email' | 'password' | 'otp', string>>;
+type FieldErrors = Partial<Record<'name' | 'email' | 'password' | 'confirmPassword' | 'otp', string>>;
 const minPasswordLength = 8;
 const maxPasswordLength = 128;
 const otpCooldownSeconds = 60;
@@ -66,6 +67,8 @@ export default function AuthScreen() {
   const [resendAt, setResendAt] = useState(0);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [school, setSchool] = useState('');
   const [grade, setGrade] = useState('');
@@ -94,8 +97,8 @@ export default function AuthScreen() {
     if (!providers.emailOtp || submitting.current || Date.now() < resendAt) return;
     setNotice('');
     setError('');
-    const trimmedEmail = email.trim();
-    const emailError = validateEmail(trimmedEmail);
+    const targetEmail = pendingVerifyEmail ?? email.trim();
+    const emailError = validateEmail(targetEmail);
     setFieldErrors(emailError ? { email: emailError } : {});
     if (emailError) return;
 
@@ -103,7 +106,10 @@ export default function AuthScreen() {
     setBusy(true);
     const fallback = '发送验证码失败，请重试。';
     try {
-      const result = await authClient.emailOtp.sendVerificationOtp({ email: trimmedEmail, type: 'sign-in' });
+      const result = await authClient.emailOtp.sendVerificationOtp({
+        email: targetEmail,
+        type: pendingVerifyEmail ? 'email-verification' : 'sign-in',
+      });
       if (result.error) {
         setError(resolveAuthErrorMessage(result.error, fallback));
         return;
@@ -113,6 +119,49 @@ export default function AuthScreen() {
       setNotice('验证码已发送，请查收邮件。');
     } catch (failure) {
       setError(resolveAuthErrorMessage(failure instanceof Error ? failure : {}, fallback));
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function verifyPendingEmail() {
+    if (!pendingVerifyEmail || submitting.current) return;
+    setNotice('');
+    setError('');
+    const trimmedOtp = otp.trim();
+    if (!/^\d{6}$/.test(trimmedOtp)) {
+      setFieldErrors({ otp: '请输入 6 位验证码。' });
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const result = await authClient.emailOtp.verifyEmail({ email: pendingVerifyEmail, otp: trimmedOtp });
+      if (result.error) {
+        setError(resolveAuthErrorMessage(result.error, '邮箱验证失败，请核对验证码后重试。'));
+        return;
+      }
+      const current = await authClient.getSession();
+      if (!current.data) {
+        setError('验证已完成，请使用密码重新登录。');
+        setPendingVerifyEmail(null);
+        setMode('login');
+        return;
+      }
+      const deferred = pendingProfile.current;
+      if (deferred && deferred.email === pendingVerifyEmail.toLowerCase() && (deferred.school || deferred.grade)) {
+        try {
+          await updateProfile({ name: deferred.name, school: deferred.school, grade: deferred.grade }, current.data.user.id);
+          pendingProfile.current = null;
+        } catch {
+          showToast('账号已创建，学校和年级可在「我的」中补填。', 'error');
+        }
+      }
+      router.replace('/me');
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : '';
+      setError(isNetworkFailure(message) ? '网络连接失败，请检查网络后重试。' : '验证失败，请重试。');
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -133,9 +182,15 @@ export default function AuthScreen() {
       if (emailError) validation.email = emailError;
       if (usingOtp) {
         if (!/^\d{6}$/.test(trimmedOtp)) validation.otp = '请输入 6 位验证码。';
-      } else if (!password) validation.password = '请填写密码。';
-      else if (registering && password.length < minPasswordLength) validation.password = `密码至少需要 ${minPasswordLength} 位。`;
-      else if (registering && password.length > maxPasswordLength) validation.password = `密码最多 ${maxPasswordLength} 位。`;
+      } else {
+        if (!password) validation.password = '请填写密码。';
+        else if (registering && password.length < minPasswordLength) validation.password = `密码至少需要 ${minPasswordLength} 位。`;
+        else if (registering && password.length > maxPasswordLength) validation.password = `密码最多 ${maxPasswordLength} 位。`;
+        if (registering) {
+          if (!confirmPassword) validation.confirmPassword = '请再次输入密码。';
+          else if (confirmPassword !== password) validation.confirmPassword = '两次输入的密码不一致。';
+        }
+      }
       setFieldErrors(validation);
       if (Object.keys(validation).length) return;
     }
@@ -183,6 +238,13 @@ export default function AuthScreen() {
           case 'PASSWORD_TOO_LONG':
             setFieldErrors({ password: `密码最多 ${maxPasswordLength} 位。` });
             return;
+          case 'EMAIL_NOT_VERIFIED':
+            setPendingVerifyEmail(trimmedEmail);
+            setOtp('');
+            setResendAt(Date.now() + otpCooldownSeconds * 1000);
+            setResendSeconds(otpCooldownSeconds);
+            setNotice('邮箱尚未验证，已发送 6 位验证码，请查收。');
+            return;
           default:
             setError(resolveAuthErrorMessage(result.error, registering ? '注册失败，请重试。' : '登录失败，请重试。'));
             return;
@@ -192,9 +254,11 @@ export default function AuthScreen() {
       if (!current.data) {
         if (registering) {
           pendingProfile.current = { ...details, email: credentials.email.toLowerCase() };
-          setMode('login');
-          setPassword('');
-          setNotice('请查收验证邮件，然后登录。');
+          setPendingVerifyEmail(trimmedEmail);
+          setOtp('');
+          setResendAt(Date.now() + otpCooldownSeconds * 1000);
+          setResendSeconds(otpCooldownSeconds);
+          setNotice('验证码已发送至邮箱，请输入 6 位验证码完成验证。');
         } else {
           setError('登录会话尚未建立，请重试。');
         }
@@ -228,55 +292,102 @@ export default function AuthScreen() {
       }]}>
         <Image source={isDark ? authHeroDark : authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
       </View>
-      <Card className="rounded-[24px] shadow-xs">
-        <SegmentedControl options={modes} value={mode} onChange={(next) => {
-          if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
-        }} />
-        {registering && <Field label="姓名" placeholder="例如，张同学" value={name} errorMessage={fieldErrors.name}
-          onChangeText={(value) => { setName(value); setFieldErrors((previous) => ({ ...previous, name: undefined })); }}
-          autoComplete="name" editable={!busy} />}
-        <Field label="邮箱" placeholder="name@example.com" value={email} errorMessage={fieldErrors.email}
-          onFocus={() => setMode(mode)}
-          onChangeText={(value) => {
-            setEmail(value);
-            setOtp('');
-            if (usingOtp) setNotice('');
-            setFieldErrors((previous) => ({ ...previous, email: undefined, otp: undefined }));
-          }}
-          keyboardType="email-address" autoCapitalize="none"
-          autoComplete="email" autoCorrect={false} editable={!busy} />
-        {usingOtp ? (
+      {pendingVerifyEmail ? (
+        <Card className="rounded-[24px] shadow-xs">
+          <Text accessibilityRole="header" className="text-lg font-bold text-ink">验证注册邮箱</Text>
+          <Text className="text-sm text-text-secondary">{pendingVerifyEmail}</Text>
           <View className="flex-row items-start gap-2">
             <View className="min-w-0 flex-1">
-              <Field label="验证码" placeholder="6 位验证码" value={otp} errorMessage={fieldErrors.otp}
+              <Field label="邮箱验证码" placeholder="6 位验证码" value={otp} errorMessage={fieldErrors.otp}
                 onChangeText={(value) => { setOtp(value); setFieldErrors((previous) => ({ ...previous, otp: undefined })); }}
-                keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy && !otpUnavailable} />
+                keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy} />
             </View>
-            <ActionButton label={resendSeconds ? `${resendSeconds} 秒后重试` : '获取验证码'}
+            <ActionButton label={resendSeconds ? `${resendSeconds} 秒后重发` : '重新发送'}
               className="mt-6" onPress={() => void sendOtp()} secondary
-              disabled={busy || otpUnavailable || resendSeconds > 0} />
+              disabled={busy || resendSeconds > 0} />
           </View>
-        ) : (
-          <Field key={mode} label="密码" placeholder={registering ? `至少 ${minPasswordLength} 位密码` : '请输入密码'}
-            value={password} errorMessage={fieldErrors.password} secureToggle autoCapitalize="none" autoCorrect={false}
+          {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
+          {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
+          <ActionButton label={busy ? '验证中…' : '验证邮箱并登录'} onPress={() => void verifyPendingEmail()} disabled={busy} />
+          <ActionButton label="返回修改" secondary disabled={busy} onPress={() => {
+            setPendingVerifyEmail(null);
+            setOtp('');
+            setError('');
+            setNotice('');
+            setFieldErrors({});
+          }} />
+        </Card>
+      ) : (
+        <Card className="rounded-[24px] shadow-xs">
+          <SegmentedControl options={modes} value={mode} onChange={(next) => {
+            if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
+          }} />
+          {registering && <Field label="姓名" placeholder="例如，张同学" value={name} errorMessage={fieldErrors.name}
+            onChangeText={(value) => { setName(value); setFieldErrors((previous) => ({ ...previous, name: undefined })); }}
+            autoComplete="name" editable={!busy} />}
+          <Field label="邮箱" placeholder="name@example.com" value={email} errorMessage={fieldErrors.email}
             onFocus={() => setMode(mode)}
-            onChangeText={(value) => { setPassword(value); setFieldErrors((previous) => ({ ...previous, password: undefined })); }}
-            autoComplete={registering ? 'new-password' : 'current-password'} editable={!busy} />
-        )}
-        {registering && <>
-          <Field label="学校（选填）" placeholder="输入学校名称" value={school} onChangeText={setSchool} editable={!busy} />
-          <Field label="年级（选填）" placeholder="例如，高二" value={grade} onChangeText={setGrade} editable={!busy} />
-        </>}
-        {otpUnavailable ? <Text className="text-sm text-text-secondary">{authErrorMessages.SERVICE_UNAVAILABLE}</Text> : null}
-        {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
-        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
-        <ActionButton label={busy ? '处理中…' : usingOtp ? '验证并登录' : registering ? '创建账号' : '登录'}
-          onPress={() => void authenticate()} disabled={busy || otpUnavailable} />
-      </Card>
-      {(providers.github || providers.google) && (
-        <AccountSection title="其他登录方式">
-          {providers.github && <ActionButton label="使用 GitHub 继续" secondary disabled={busy} onPress={() => void authenticate('github')} />}
-          {providers.google && <ActionButton label="使用 Google 继续" secondary disabled={busy} onPress={() => void authenticate('google')} />}
+            onChangeText={(value) => {
+              setEmail(value);
+              setOtp('');
+              if (usingOtp) setNotice('');
+              setFieldErrors((previous) => ({ ...previous, email: undefined, otp: undefined }));
+            }}
+            keyboardType="email-address" autoCapitalize="none"
+            autoComplete="email" autoCorrect={false} editable={!busy} />
+          {usingOtp ? (
+            <View className="flex-row items-start gap-2">
+              <View className="min-w-0 flex-1">
+                <Field label="验证码" placeholder="6 位验证码" value={otp} errorMessage={fieldErrors.otp}
+                  onChangeText={(value) => { setOtp(value); setFieldErrors((previous) => ({ ...previous, otp: undefined })); }}
+                  keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy && !otpUnavailable} />
+              </View>
+              <ActionButton label={resendSeconds ? `${resendSeconds} 秒后重试` : '获取验证码'}
+                className="mt-6" onPress={() => void sendOtp()} secondary
+                disabled={busy || otpUnavailable || resendSeconds > 0} />
+            </View>
+          ) : (
+            <>
+              <Field key={mode} label="密码" placeholder={registering ? `至少 ${minPasswordLength} 位密码` : '请输入密码'}
+                value={password} errorMessage={fieldErrors.password} secureToggle autoCapitalize="none" autoCorrect={false}
+                onFocus={() => setMode(mode)}
+                onChangeText={(value) => {
+                  setPassword(value);
+                  setFieldErrors((previous) => ({ ...previous, password: undefined, confirmPassword: undefined }));
+                }}
+                autoComplete={registering ? 'new-password' : 'current-password'} editable={!busy} />
+              {registering && (
+                <Field label="确认密码" placeholder="请再次输入密码"
+                  value={confirmPassword} errorMessage={fieldErrors.confirmPassword} secureToggle autoCapitalize="none" autoCorrect={false}
+                  onChangeText={(value) => {
+                    setConfirmPassword(value);
+                    setFieldErrors((previous) => ({ ...previous, confirmPassword: undefined }));
+                  }}
+                  autoComplete="new-password" editable={!busy} />
+              )}
+            </>
+          )}
+          {registering && <>
+            <Field label="学校（选填）" placeholder="输入学校名称" value={school} onChangeText={setSchool} editable={!busy} />
+            <Field label="年级（选填）" placeholder="例如，高二" value={grade} onChangeText={setGrade} editable={!busy} />
+          </>}
+          {otpUnavailable ? <Text className="text-sm text-text-secondary">{authErrorMessages.SERVICE_UNAVAILABLE}</Text> : null}
+          {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
+          {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
+          <ActionButton label={busy ? '处理中…' : usingOtp ? '验证并登录' : registering ? '创建账号并验证邮箱' : '登录'}
+            onPress={() => void authenticate()} disabled={busy || otpUnavailable} />
+        </Card>
+      )}
+      {(providers.google || providers.github) && (
+        <AccountSection title={registering ? '快捷注册与登录' : '其他登录方式'}>
+          {providers.google && (
+            <ActionButton label={registering ? '使用 Google 注册' : '使用 Google 登录'}
+              icon={<GoogleLogo size={18} />} secondary disabled={busy} onPress={() => void authenticate('google')} />
+          )}
+          {providers.github && (
+            <ActionButton label={registering ? '使用 GitHub 注册' : '使用 GitHub 登录'}
+              icon={<GitHubLogo size={18} color={colors.blueText} />} secondary disabled={busy} onPress={() => void authenticate('github')} />
+          )}
         </AccountSection>
       )}
     </AccountScreen>

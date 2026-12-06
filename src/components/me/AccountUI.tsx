@@ -140,8 +140,8 @@ export function AccountSection({ title, children, className }: { title: string; 
   );
 }
 
-export function ActionButton({ label, onPress, disabled, secondary = false, className }: {
-  label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; className?: string;
+export function ActionButton({ label, onPress, disabled, secondary = false, icon, className }: {
+  label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; icon?: ReactNode; className?: string;
 }) {
   const { colors } = useTheme();
   return (
@@ -151,6 +151,7 @@ export function ActionButton({ label, onPress, disabled, secondary = false, clas
       variant={secondary ? 'secondary' : 'default'}
       style={!secondary ? { backgroundColor: colors.blueAccent } : undefined}
       className={cn('rounded-full', secondary ? 'min-h-[44px]' : 'min-h-[48px]', 'py-1.5', className)}>
+      {icon}
       <Text style={!secondary ? { color: '#FFFFFF' } : undefined} className="text-center font-semibold">{label}</Text>
     </Button>
   );
