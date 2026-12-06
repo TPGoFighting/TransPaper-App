@@ -593,6 +593,10 @@ test('Property 7: cross-platform UI and IA structural invariants hold across sou
   const me = read('src/app/(tabs)/me.tsx');
   assert.equal(/通知管理/.test(me), false, 'Me menu must not duplicate Settings notification entry');
 
+  // auth-client.ts must not circularly import from @/api/tpaper
+  const authClientSrc = read('src/lib/auth-client.ts');
+  assert.equal(/@\/api\/tpaper/.test(authClientSrc), false, 'auth-client.ts must import BASE_URL from @/lib/config instead of @/api/tpaper');
+
   // ExamPortal.tsx invariants
   const portal = read('src/components/exam/ExamPortal.tsx');
   assert.match(portal, /chaptersSheetOpen/);

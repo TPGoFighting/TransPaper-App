@@ -8,9 +8,9 @@ import { extractTailwindFontSize, scaleFontSize } from '@/theme/typography';
 
 export const TextClassContext = createContext<string | undefined>(undefined);
 
-type TextProps = ComponentPropsWithRef<typeof NativeText> & { asChild?: boolean };
+type TextProps = ComponentPropsWithRef<typeof NativeText> & { asChild?: boolean; fixed?: boolean };
 
-export function Text({ asChild, className, style, ...props }: TextProps) {
+export function Text({ asChild, fixed, className, style, ...props }: TextProps) {
   const inheritedClassName = useContext(TextClassContext);
   const { fontScale, fontPreset, appFontFamily } = useTheme();
   const classes = cn('text-[13px] text-ink', inheritedClassName, className);
@@ -32,6 +32,10 @@ export function Text({ asChild, className, style, ...props }: TextProps) {
   }, [appFontFamily, classes, fontPreset, fontScale, style]);
 
   const mergedStyle = style ? [style, dynamicStyle] : dynamicStyle;
+
+  if (fixed) {
+    return <NativeText {...props} style={style} />;
+  }
 
   if (asChild) {
     return <Slot<typeof NativeText> {...props} style={mergedStyle} className={classes} />;

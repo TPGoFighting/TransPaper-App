@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
 import { ChevronRight, GraduationCap, Pencil } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { Linking, Modal, StyleSheet, View } from 'react-native';
 
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
+import { BASE_URL } from '@/lib/config';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const menu: { label: string; href: Href }[] = [
@@ -102,7 +103,14 @@ export default function MeScreen() {
         <View style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}>
           {avatar}
           <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-base leading-[21px] font-semibold">{displayName || 'TransPaper 用户'}</Text>
+            <View className="flex-row flex-wrap items-center gap-1.5">
+              <Text className="text-base leading-[21px] font-semibold">{displayName || 'TransPaper 用户'}</Text>
+              {profile?.isAdmin && (
+                <Badge variant="blue" className="rounded-full">
+                  <Text>管理员</Text>
+                </Badge>
+              )}
+            </View>
             <Text className="text-xs text-text-secondary" numberOfLines={2}>{user.email}</Text>
             {!!education && (
               <Badge variant="blue" className="max-w-full self-start rounded-full">
@@ -136,6 +144,9 @@ export default function MeScreen() {
       <View>
         <StreakSparkCard />
         {menu.map(({ label, href }) => <DirectoryRow key={label} label={label} onPress={() => router.push(href)} />)}
+        {profile?.isAdmin && (
+          <DirectoryRow label="管理后台" onPress={() => void Linking.openURL(`${BASE_URL}/admin`)} />
+        )}
         {user && <DirectoryRow label="退出登录" disabled={busy} onPress={() => void logout()} />}
       </View>
       <Modal visible={!!draft} transparent animationType="none" onRequestClose={() => { if (!busy) setDraft(null); }}>

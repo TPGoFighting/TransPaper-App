@@ -160,16 +160,11 @@ export default function LibraryScreen() {
     Keyboard.dismiss();
     router.push('/auth');
   }, []);
-  const openSettings = useCallback(() => {
-    Keyboard.dismiss();
-    router.push('/settings');
-  }, []);
 
   const { session, profile } = useAuth();
   const user = session?.user ?? null;
   const userId = user?.id ?? null;
   const profileSchool = profile?.school?.trim();
-  const accountLabel = user?.email || profile?.name?.trim() || user?.name || '';
 
   const [papers, setPapers] = useState<PaperSummary[]>(() => (userId ? (getCachedPapersSync() ?? []) : []));
   const [progressMap, setProgressMap] = useState<ProgressMap>({});
@@ -343,16 +338,14 @@ export default function LibraryScreen() {
     <PaperCard paper={item} progress={progressMap[item.id]} showSource={showSource} onPress={openPaper} />
   ), [progressMap, showSource]);
 
-  const subtitle = user
-    ? `私人隔离空间 · ${accountLabel ? `${accountLabel} · ` : ''}${papers.length} 卷`
-    : '未登录 · 隔离空间 · 0 卷';
-
   const listHeader = useMemo(() => (
     <View className="gap-3.5 pt-4 pb-2">
       <View className="min-h-[56px] flex-row items-center gap-3">
         <View className="min-w-0 flex-1 gap-1">
           <Text accessibilityRole="header" style={[styles.editorialTitle, { fontFamily: editorialSerif }]}>我的试卷库</Text>
-          <Text numberOfLines={1} className="text-xs text-text-secondary tabular-nums">{subtitle}</Text>
+          {papers.length > 0 && (
+            <Text numberOfLines={1} className="text-xs text-text-secondary tabular-nums">{papers.length} 份</Text>
+          )}
         </View>
         <PressableScale
           style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
@@ -369,7 +362,7 @@ export default function LibraryScreen() {
             style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder }}>
             <Input
               accessibilityLabel="搜索试卷"
-              placeholder={`搜索本账号 ${papers.length} 份试卷、学科…`}
+              placeholder="搜索试卷"
               placeholderTextColor={colors.placeholder}
               value={query}
               onChangeText={setQuery}
@@ -392,13 +385,13 @@ export default function LibraryScreen() {
       {failed && papers.length > 0 && (
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text accessibilityRole="alert" className={offlineMode ? 'text-xs text-text-secondary' : 'text-sm text-red-text'}>
-            {offlineMode ? '离线缓存 · 仅显示已同步列表' : '试卷加载失败'}
+            {offlineMode ? '离线缓存' : '加载失败'}
           </Text>
           <Button variant="outline" size="sm" onPress={forceRefresh}><Text>{offlineMode ? '重试' : '重新加载'}</Text></Button>
         </View>
       )}
     </View>
-  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, offlineMode, papers.length, query, showControls, source, subtitle]);
+  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, offlineMode, papers.length, query, showControls, source]);
 
   return (
     <View className="flex-1 bg-canvas">
@@ -420,26 +413,19 @@ export default function LibraryScreen() {
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (() => {
             const emptyError = failed && papers.length === 0;
             const headline = emptyError
-              ? '试卷加载失败'
+              ? '加载失败'
               : hasFilters
-                ? '没有符合条件的试卷'
+                ? '无匹配试卷'
                 : !user
-                  ? '当前为未登录隔离沙箱'
-                  : '书桌尚无试卷，静候第一页。';
-            const detail = emptyError
-              ? '请检查网络后重新加载你的私人试卷列表。'
-              : hasFilters
-                ? '当前筛选条件下暂无匹配试卷，可重置筛选查看全部。'
-                : !user
-                  ? '为保证隐私与练习纯净，未登录默认 0 份试卷。登录后仅载入属于你的私人试卷库。'
-                  : '已开启账号隔离，默认不预置公共样卷。上传 PDF、拍照或 HTML 即可建立你的私人试卷库。';
+                  ? '尚未登录'
+                  : '暂无试卷';
             const primaryLabel = emptyError
-              ? '重新加载'
+              ? '重试'
               : hasFilters
                 ? '重置筛选'
                 : !user
-                  ? '登录个人账号'
-                  : '+ 上传文件 / 拍照 / HTML 导入';
+                  ? '登录'
+                  : '导入试卷';
             const onPrimary = emptyError
               ? forceRefresh
               : hasFilters
@@ -454,29 +440,21 @@ export default function LibraryScreen() {
                   <Image source={emptyStylus} cachePolicy="memory-disk" contentFit="cover" style={styles.emptyArtImage} accessible={false} />
                   {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
                 </Animated.View>
-                <View style={styles.emptyCopy}>
-                  <Text
-                    accessibilityRole={emptyError ? 'alert' : undefined}
-                    style={[styles.emptyHeadline, { fontFamily: editorialSerif }]}
-                    className={emptyError ? 'text-center text-red-text' : 'text-center'}>
-                    {headline}
-                  </Text>
-                  <Text className="text-center text-sm leading-[22px] text-text-secondary">{detail}</Text>
-                </View>
+                <Text
+                  accessibilityRole={emptyError ? 'alert' : undefined}
+                  style={[styles.emptyHeadline, { fontFamily: editorialSerif }]}
+                  className={emptyError ? 'text-center text-red-text' : 'text-center'}>
+                  {headline}
+                </Text>
                 <Button size="sm" className="rounded-full px-6" onPress={onPrimary}>
                   <Text>{primaryLabel}</Text>
                 </Button>
                 {!emptyError && !hasFilters && (
-                  <View className="flex-row flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-1">
-                    <PressableScale hitSlop={8} onPress={!user ? openWorkshop : openMock}>
-                      <Text className="text-xs font-medium text-text-secondary">
-                        {!user ? '去工作台导入 ›' : '按学习资料出模拟卷 ›'}
-                      </Text>
-                    </PressableScale>
-                    <PressableScale hitSlop={8} onPress={openSettings}>
-                      <Text className="text-xs font-medium text-text-secondary">去设置默认字体 ›</Text>
-                    </PressableScale>
-                  </View>
+                  <PressableScale hitSlop={8} onPress={!user ? openWorkshop : openMock}>
+                    <Text className="text-xs font-medium text-text-secondary">
+                      {!user ? '去工作台 ›' : 'AI 模拟卷 ›'}
+                    </Text>
+                  </PressableScale>
                 )}
               </View>
             );
@@ -518,10 +496,9 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
   editorialTitle: { fontSize: 24, lineHeight: 32, fontWeight: '500', letterSpacing: -0.4 },
   utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  emptyStage: { alignItems: 'center', paddingTop: 28, paddingBottom: 20, gap: 16 },
+  emptyStage: { alignItems: 'center', paddingTop: 48, paddingBottom: 24, gap: 20 },
   emptyArtWrap: { width: 152, height: 152, borderRadius: 36, overflow: 'hidden' },
   emptyArtImage: { width: '100%', height: '100%' },
   emptyDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
-  emptyCopy: { maxWidth: 300, gap: 8, paddingTop: 2 },
   emptyHeadline: { fontSize: 21, lineHeight: 30, fontWeight: '500', letterSpacing: -0.3 },
 });

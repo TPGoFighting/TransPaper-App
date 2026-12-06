@@ -7,7 +7,12 @@ import { saveCachedPapersCatalog } from '@/storage/exam-store';
 
 type Session = NonNullable<ReturnType<typeof authClient.useSession>['data']>;
 export type ProfileDetails = { name: string; school: string; grade: string };
-type Profile = Partial<ProfileDetails>;
+type Profile = Partial<ProfileDetails> & {
+  isAdmin?: boolean;
+  role?: string;
+  membershipTier?: string;
+  credits?: number;
+};
 type Provider = 'github' | 'google';
 type Providers = Record<Provider, boolean>;
 

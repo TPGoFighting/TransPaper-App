@@ -234,8 +234,8 @@ export default function WorkbenchScreen() {
           )}
           {/* Frameless Editorial Masthead */}
           <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
-            <Text accessibilityRole="header" style={[styles.brandWordmark, { color: colors.ink }]}>
-              Trans<Text style={[styles.brandWordmarkItalic, { color: colors.ink }]}>Paper</Text>
+            <Text fixed accessibilityRole="header" allowFontScaling={false} style={[styles.brandWordmark, { color: colors.ink }]}>
+              Trans<Text fixed style={[styles.brandWordmarkItalic, { color: colors.ink }]}>Paper</Text>
             </Text>
           </View>
 
@@ -478,7 +478,7 @@ const styles = StyleSheet.create({
   },
   brandWordmark: {
     fontFamily: brandFamily, fontSize: 32, lineHeight: 38,
-    fontWeight: '700', letterSpacing: -0.9,
+    fontWeight: '700', fontStyle: 'normal', letterSpacing: -0.9,
   },
   brandWordmarkItalic: {
     fontFamily: brandFamily, fontSize: 32, lineHeight: 38,

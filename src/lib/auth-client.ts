@@ -2,7 +2,7 @@ import type { expoClient } from '@better-auth/expo/client';
 import { createAuthClient } from 'better-auth/react';
 import { requireOptionalNativeModule } from 'expo';
 
-import { BASE_URL } from '@/api/tpaper';
+import { BASE_URL } from '@/lib/config';
 
 const hasSecureStore = Boolean(requireOptionalNativeModule('ExpoSecureStore'));
 const hasExpoNetwork = Boolean(requireOptionalNativeModule('ExpoNetwork'));

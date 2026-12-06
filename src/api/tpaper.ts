@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
 import { authClient, hasExpoAuthDeps } from '@/lib/auth-client';
+import { BASE_URL, UPLOAD_BASE_URL } from '@/lib/config';
 
 import {
   cachePaper,
@@ -12,8 +13,7 @@ import {
   saveCachedPapersCatalog,
 } from '@/storage/exam-store';
 
-export const BASE_URL = 'https://tpaper.tpgofighting.top';
-export const UPLOAD_BASE_URL = 'https://tpaper-up.tpgofighting.top:8443';
+export { BASE_URL, UPLOAD_BASE_URL } from '@/lib/config';
 
 export interface QuestionOption {
   key: string;
