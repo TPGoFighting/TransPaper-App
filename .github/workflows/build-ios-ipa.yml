@@ -36,6 +36,49 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Patch expo-modules-jsi for Swift 6.2 compatibility
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = "node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift";
+            const src = fs.readFileSync(file, "utf8");
+            const target = [
+              "    nonisolated(unsafe) let slot = buffer.baseAddress!",
+              "    expo.emplaceUndefined(slot)",
+              "    defer {",
+              "      expo.destroyValues(slot, 1)",
+              "    }",
+              "    // The runtime can\x27t be deallocated during a call on its JavaScript thread, so it\x27s borrowed without",
+              "    // a retain.",
+              "    try runtime._withUnsafeGuaranteedRef { runtime in",
+              "      try JavaScriptActor.assumeIsolated {",
+              "        try encode(JavaScriptValue.Slot(slot), runtime)",
+              "      }",
+              "    }",
+              "    body(slot.pointee)",
+            ].join("\n");
+            const replacement = [
+              "    let slot = UncheckedSendable(buffer.baseAddress!)",
+              "    expo.emplaceUndefined(slot.value)",
+              "    defer {",
+              "      expo.destroyValues(slot.value, 1)",
+              "    }",
+              "    // The runtime can\x27t be deallocated during a call on its JavaScript thread, so it\x27s borrowed without",
+              "    // a retain.",
+              "    try runtime._withUnsafeGuaranteedRef { runtime in",
+              "      try JavaScriptActor.assumeIsolated {",
+              "        try encode(JavaScriptValue.Slot(slot.value), runtime)",
+              "      }",
+              "    }",
+              "    body(slot.value.pointee)",
+            ].join("\n");
+            if (!src.includes(target)) {
+              throw new Error("Expected JavaScriptObject.swift snippet not found");
+            }
+            fs.writeFileSync(file, src.replace(target, replacement), "utf8");
+            console.log("Patched JavaScriptObject.swift to use UncheckedSendable");
+          '
+
       - name: Generate iOS native project
         run: npx expo prebuild --platform ios --non-interactive --clean
 
