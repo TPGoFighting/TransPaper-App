@@ -1,12 +1,13 @@
+import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
-  Bell, ChevronRight, Download, FileText, Flame, Globe, RefreshCw, Send, SlidersHorizontal, Sun, Trash2,
+  Bell, ChevronRight, Download, FileText, Flame, Globe, RefreshCw, Send, SlidersHorizontal, Sun, Trash2, Type,
   type LucideIcon,
 } from 'lucide-react-native';
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Alert, AppState, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
+import { Alert, AppState, Linking, Platform, StyleSheet, Switch, Text as NativeText, View } from 'react-native';
 
 import { AccountScreen } from '@/components/me/AccountUI';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -25,6 +26,10 @@ import {
 } from '@/lib/notifications';
 import { clearPaperCache, languagePreferenceKey, type PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import {
+  clampFontScale, DEFAULT_FONT_SCALE, FONT_PRESET_OPTIONS, FONT_SCALE_MAX, FONT_SCALE_MIN,
+  FONT_SCALE_STEP, FONT_SCALE_STEPS, resolveAppFontFamily, scaleFontSize,
+} from '@/theme/typography';
 
 const version = Constants.expoConfig?.version ?? '1.3.0';
 const appearances = [
@@ -80,7 +85,7 @@ function SettingSwitch({ icon, label, value, onChange, disabled }: {
 
 export default function SettingsScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
-  const { colors, mode, setMode } = useTheme();
+  const { colors, mode, setMode, fontScale, setFontScale, fontPreset, setFontPreset, appFontFamily } = useTheme();
   const { showToast } = useToast();
   const updates = useContext(OtaCheckContext);
   const { generating, restoring } = useActiveGeneration();
@@ -279,9 +284,152 @@ export default function SettingsScreen() {
     </SettingsGroup>
   );
 
+  const updateFontScale = (next: number) => {
+    const target = clampFontScale(next);
+    if (target === fontScale) return;
+    void Haptics.selectionAsync().catch(() => {});
+    void setFontScale(target).catch(() => showToast('无法保存字体大小', 'error'));
+  };
+
+  const typographySettings = (
+    <SettingsGroup
+      icon={Type}
+      title="字体与排版"
+      right={fontScale !== DEFAULT_FONT_SCALE ? (
+        <PressableScale
+          accessibilityLabel="恢复默认字号"
+          onPress={() => updateFontScale(DEFAULT_FONT_SCALE)}
+          style={[styles.resetPill, { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder }]}>
+          <Text className="text-[11.5px] font-semibold text-blue-text">恢复默认</Text>
+        </PressableScale>
+      ) : undefined}>
+      <Card className="gap-3.5 p-4">
+        <View style={[styles.previewBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+          <NativeText
+            style={{
+              color: colors.ink,
+              fontSize: scaleFontSize(14.5, fontScale),
+              lineHeight: scaleFontSize(21, fontScale),
+              fontWeight: '600',
+              fontFamily: appFontFamily,
+              letterSpacing: fontPreset === 'compact' ? -0.2 : undefined,
+            }}>
+            求函数 f(x) = x² + 2x 在 x = 1 处的导数。
+          </NativeText>
+          <NativeText
+            style={{
+              color: colors.textSecondary,
+              fontSize: scaleFontSize(12.5, fontScale),
+              lineHeight: scaleFontSize(18, fontScale),
+              fontFamily: appFontFamily,
+              letterSpacing: fontPreset === 'compact' ? -0.2 : undefined,
+            }}>
+            A. 2    B. 3    C. 4    D. 5
+          </NativeText>
+        </View>
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[14px] font-medium">字体大小</Text>
+            <Text className="text-[12.5px] font-semibold text-blue-text tabular-nums">{Math.round(fontScale * 100)}%</Text>
+          </View>
+          <View className="flex-row items-center gap-2">
+            <PressableScale
+              accessibilityLabel="减小字体"
+              disabled={fontScale <= FONT_SCALE_MIN}
+              onPress={() => updateFontScale(fontScale - FONT_SCALE_STEP)}
+              style={[styles.stepBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, opacity: fontScale <= FONT_SCALE_MIN ? 0.4 : 1 }]}>
+              <NativeText style={{ color: colors.ink, fontSize: 12.5, fontWeight: '700' }}>A-</NativeText>
+            </PressableScale>
+            <View accessibilityRole="adjustable" accessibilityLabel="字体大小调节" style={styles.scaleTrack}>
+              <View style={[styles.scaleRail, { backgroundColor: colors.border }]} />
+              {FONT_SCALE_STEPS.map((step) => {
+                const active = Math.abs(step - fontScale) < 0.001;
+                const passed = step <= fontScale + 0.001;
+                return (
+                  <PressableScale
+                    key={step}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: active }}
+                    accessibilityLabel={`字号 ${Math.round(step * 100)}%`}
+                    onPress={() => updateFontScale(step)}
+                    style={styles.scaleStopTouch}>
+                    <View
+                      style={[
+                        styles.scaleDot,
+                        active
+                          ? [styles.scaleDotActive, { backgroundColor: colors.blueAccent, borderColor: colors.canvas }]
+                          : { backgroundColor: passed ? colors.blueAccent : colors.border },
+                      ]}
+                    />
+                  </PressableScale>
+                );
+              })}
+            </View>
+            <PressableScale
+              accessibilityLabel="增大字体"
+              disabled={fontScale >= FONT_SCALE_MAX}
+              onPress={() => updateFontScale(fontScale + FONT_SCALE_STEP)}
+              style={[styles.stepBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, opacity: fontScale >= FONT_SCALE_MAX ? 0.4 : 1 }]}>
+              <NativeText style={{ color: colors.ink, fontSize: 14, fontWeight: '700' }}>A+</NativeText>
+            </PressableScale>
+          </View>
+        </View>
+        <Separator />
+        <View className="gap-2">
+          <Text className="text-[14px] font-medium">默认字体</Text>
+          <View accessibilityRole="radiogroup" accessibilityLabel="APP 默认字体" style={styles.fontGrid}>
+            {FONT_PRESET_OPTIONS.map((option) => {
+              const selected = fontPreset === option.key;
+              const previewFamily = resolveAppFontFamily(option.key, Platform.OS);
+              return (
+                <PressableScale
+                  key={option.key}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${option.label}，${option.sample}`}
+                  onPress={() => {
+                    if (selected) return;
+                    void Haptics.selectionAsync().catch(() => {});
+                    void setFontPreset(option.key).catch(() => showToast('无法保存字体偏好', 'error'));
+                  }}
+                  style={[
+                    styles.fontCard,
+                    {
+                      backgroundColor: selected ? colors.blueSoft : colors.surfaceSubtle,
+                      borderColor: selected ? colors.blueBorder : colors.border,
+                    },
+                  ]}>
+                  <NativeText
+                    style={{
+                      color: selected ? colors.blueText : colors.ink,
+                      fontSize: 13.5,
+                      fontWeight: '700',
+                      fontFamily: previewFamily,
+                    }}>
+                    {option.label}
+                  </NativeText>
+                  <NativeText
+                    style={{
+                      color: selected ? colors.blueText : colors.textSecondary,
+                      fontSize: 11.5,
+                      fontFamily: previewFamily,
+                    }}>
+                    {option.sample}
+                  </NativeText>
+                </PressableScale>
+              );
+            })}
+          </View>
+        </View>
+      </Card>
+    </SettingsGroup>
+  );
+
   return (
     <AccountScreen title={section === 'notifications' ? '通知管理' : '应用设置'}>
-      {section === 'notifications' ? <>{notificationSettings}{appearanceSettings}</> : <>{appearanceSettings}{notificationSettings}</>}
+      {section === 'notifications'
+        ? <>{notificationSettings}{appearanceSettings}{typographySettings}</>
+        : <>{appearanceSettings}{typographySettings}{notificationSettings}</>}
       <SettingsGroup icon={SlidersHorizontal} title="通用">
         <Card className="gap-1 p-4">
           <View className="min-h-[52px] flex-row items-center gap-3 py-1">
@@ -329,4 +477,36 @@ const styles = StyleSheet.create({
     borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
   },
   languageSegmented: { width: 152 },
+  resetPill: {
+    paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
+  },
+  previewBox: {
+    borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 10, gap: 4,
+  },
+  stepBtn: {
+    width: 38, height: 34, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  scaleTrack: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 34, position: 'relative',
+  },
+  scaleRail: {
+    position: 'absolute', left: 10, right: 10, height: 2, borderRadius: 1,
+  },
+  scaleStopTouch: {
+    width: 24, height: 34, alignItems: 'center', justifyContent: 'center',
+  },
+  scaleDot: {
+    width: 8, height: 8, borderRadius: 4,
+  },
+  scaleDotActive: {
+    width: 16, height: 16, borderRadius: 8, borderWidth: 2,
+  },
+  fontGrid: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: 8,
+  },
+  fontCard: {
+    flexBasis: '48%', flexGrow: 1, borderRadius: 12, borderWidth: 1,
+    paddingHorizontal: 12, paddingVertical: 10, gap: 2,
+  },
 });

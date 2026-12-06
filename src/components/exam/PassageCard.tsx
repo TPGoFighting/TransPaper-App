@@ -6,6 +6,7 @@ import type { PaperPassage, PassageHighlight } from '@/api/tpaper';
 import { PressableScale } from '@/components/motion/PressableScale';
 import type { PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { scaleFontSize } from '@/theme/typography';
 
 import { matchPassageHighlights } from './passage-highlights';
 
@@ -33,7 +34,7 @@ export function keepSlashTermsTogether(text: string) {
 export const PassageCard = memo(function PassageCard({
   passage, highlights, mode, language = 'bi', expanded, onToggleExpand,
 }: Props) {
-  const { colors, isDark } = useTheme();
+  const { colors, isDark, fontScale, appFontFamily } = useTheme();
   const [internalExpanded, setInternalExpanded] = useState(false);
   const isExpanded = expanded ?? internalExpanded;
   const handleToggle = onToggleExpand ?? (() => setInternalExpanded((open) => !open));
@@ -43,8 +44,16 @@ export const PassageCard = memo(function PassageCard({
   const translation = language === 'bi' && chinese !== original.trim() ? chinese : undefined;
   const title = typeof passage === 'string' ? undefined : passage.title;
   const cardStyle = [styles.card, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }];
-  const headingStyle = [styles.heading, { color: colors.ink }];
-  const textStyle = [styles.passage, { color: colors.ink }];
+  const headingStyle = [styles.heading, { color: colors.ink, fontSize: scaleFontSize(13, fontScale) }];
+  const textStyle = [
+    styles.passage,
+    {
+      color: colors.ink,
+      fontSize: scaleFontSize(13, fontScale),
+      lineHeight: scaleFontSize(20, fontScale),
+      ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
+    },
+  ];
 
   if (mode === 'stem') {
     const Chevron = isExpanded ? ChevronDown : ChevronRight;
@@ -103,7 +112,7 @@ export const PassageCard = memo(function PassageCard({
                 {!!tag && (
                   <Text style={[styles.tag, { color: ink, backgroundColor: colors.blueSurface }]}>{tag}</Text>
                 )}
-                <Text style={[styles.note, { color: ink }]}>{keepSlashTermsTogether(note)}</Text>
+                <Text style={[styles.note, { color: ink, fontSize: scaleFontSize(13, fontScale), lineHeight: scaleFontSize(19, fontScale) }]}>{keepSlashTermsTogether(note)}</Text>
               </View>
             ))}
           </View>

@@ -150,3 +150,24 @@ test('adaptive presentation grid and explanation section parser classify pedagog
   ]);
   assert.deepEqual(parseExplanationSections('```py\nprint(1)\n```'), [{ tone: 'neutral', body: '```py\nprint(1)\n```' }]);
 });
+
+test('typography scaling clamps, steps cleanly, and resolves cross-platform font presets', () => {
+  const {
+    clampFontScale, extractTailwindFontSize, isFontPreset, resolveAppFontFamily, scaleFontSize,
+  } = require('../src/theme/typography.ts');
+  assert.equal(clampFontScale(0.2), 0.85);
+  assert.equal(clampFontScale(1.8), 1.25);
+  assert.equal(clampFontScale(1.07), 1.05);
+  assert.equal(clampFontScale(Number.NaN), 1);
+  assert.equal(scaleFontSize(14, 1.1), 15.5);
+  assert.equal(scaleFontSize(14, 0.85), 12);
+  assert.equal(isFontPreset('serif'), true);
+  assert.equal(isFontPreset('comic-sans'), false);
+  assert.equal(resolveAppFontFamily('system', 'android'), undefined);
+  assert.equal(resolveAppFontFamily('serif', 'ios'), 'Songti SC');
+  assert.equal(resolveAppFontFamily('serif', 'android'), 'serif');
+  assert.equal(resolveAppFontFamily('compact', 'android'), 'sans-serif-condensed');
+  assert.equal(resolveAppFontFamily('mono', 'android'), 'monospace');
+  assert.deepEqual(extractTailwindFontSize('text-sm font-medium'), { fontSize: 13, lineHeight: 19 });
+  assert.deepEqual(extractTailwindFontSize('text-ink text-[15.5px] font-bold'), { fontSize: 15.5 });
+});

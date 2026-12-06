@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, View, useWindowDimensions, type StyleProp, 
 
 import { BASE_URL } from '@/api/tpaper';
 import { useTheme } from '@/theme/ThemeProvider';
+import { scaleFontSize } from '@/theme/typography';
 
 import { AutoSizeWebView } from './AutoSizeWebView';
 import { CodeCard } from './VisualBlock';
@@ -23,11 +24,12 @@ type SurfaceProps = {
 };
 
 export const MathFormula = memo(function MathFormula({ latex }: { latex: string }) {
-  const { colors } = useTheme();
+  const { colors, fontScale, webFontFamily } = useTheme();
   const document = useMemo(() => ({
-    content: latex, mode: 'formula' as const, textColor: colors.ink, fontSize: 16, lineHeight: 22,
-    backgroundColor: 'transparent', paddingX: 10, paddingY: 4,
-  }), [colors.ink, latex]);
+    content: latex, mode: 'formula' as const, textColor: colors.ink,
+    fontSize: scaleFontSize(14.5, fontScale), lineHeight: scaleFontSize(20, fontScale),
+    fontFamily: webFontFamily, backgroundColor: 'transparent', paddingX: 10, paddingY: 4,
+  }), [colors.ink, fontScale, latex, webFontFamily]);
   return <MathSurface interactive document={document} />;
 });
 
@@ -51,12 +53,16 @@ export const MathRichText = memo(function MathRichText(props: MathRichTextProps)
 });
 
 function RichTextFragment({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
-  const { colors } = useTheme();
+  const { colors, fontScale, appFontFamily, webFontFamily } = useTheme();
   const inline = useMemo(() => parseNativeInline(text), [text]);
   const codeStyle = useMemo(
     () => ({ ...styles.inlineCode, backgroundColor: colors.surfaceSubtle }),
     [colors.surfaceSubtle],
   );
+  const flat = StyleSheet.flatten(style) ?? {};
+  const resolvedFontSize = typeof flat.fontSize === 'number' ? flat.fontSize : scaleFontSize(13.5, fontScale);
+  const resolvedLineHeight = typeof flat.lineHeight === 'number' ? flat.lineHeight : Math.ceil(resolvedFontSize * 1.45);
+  const resolvedFontFamily = flat.fontFamily ?? appFontFamily;
   if (inline !== null) {
     const standalone = inline.length === 1 && inline[0].type === 'inline' ? inline[0] : undefined;
     return (
@@ -64,7 +70,9 @@ function RichTextFragment({ text, style, accessibilityRole, interactive = false 
         selectable
         accessibilityRole={accessibilityRole}
         style={[
-          { color: colors.ink }, style,
+          { color: colors.ink, fontSize: resolvedFontSize, lineHeight: resolvedLineHeight },
+          style,
+          resolvedFontFamily ? { fontFamily: resolvedFontFamily } : undefined,
           standalone && codeStyle,
           standalone && [styles.standaloneCode, { borderColor: colors.border }],
         ]}
@@ -74,13 +82,14 @@ function RichTextFragment({ text, style, accessibilityRole, interactive = false 
     );
   }
 
-  const { color = colors.ink, fontSize = 14, lineHeight = Math.ceil(fontSize * 1.4), fontWeight, flex } =
-    StyleSheet.flatten(style) ?? {};
+  const { color = colors.ink, fontWeight, flex } = flat;
   return (
     <MathSurface
       document={{
-        content: text, mode: 'rich', textColor: String(color), fontSize, lineHeight,
-        fontWeight: fontWeight === undefined ? undefined : String(fontWeight), backgroundColor: 'transparent',
+        content: text, mode: 'rich', textColor: String(color), fontSize: resolvedFontSize, lineHeight: resolvedLineHeight,
+        fontWeight: fontWeight === undefined ? undefined : String(fontWeight),
+        fontFamily: flat.fontFamily ? String(flat.fontFamily) : webFontFamily,
+        backgroundColor: 'transparent',
       }}
       containerStyle={{ flex }}
       accessibilityRole={accessibilityRole}
@@ -120,14 +129,14 @@ function MathSurface(props: SurfaceProps) {
 function NativeMath({ document, containerStyle, accessibilityRole, interactive = false }: SurfaceProps) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const { content, mode, textColor, fontSize, lineHeight, fontWeight, backgroundColor, cssVariables, paddingX, paddingY } = document;
+  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY } = document;
   const source = useMemo(() => ({
     html: renderMathDocument({
       content, mode, textColor, fontSize: fontSize * fontScale, lineHeight: lineHeight * fontScale,
-      fontWeight, backgroundColor, cssVariables, paddingX, paddingY,
+      fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY,
     }),
     baseUrl: BASE_URL + '/',
-  }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, backgroundColor, cssVariables, paddingX, paddingY]);
+  }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY]);
   const estimatedHeight = useMemo(() => {
     const charsPerLine = Math.max(1, Math.floor((width || windowWidth - 32) / (fontSize * fontScale * 0.7)));
     // LaTeX source length and line breaks substantially overstate the initial display height.
@@ -157,7 +166,7 @@ function NativeMath({ document, containerStyle, accessibilityRole, interactive =
 
 function WebMath({ document: options, containerStyle, accessibilityRole }: SurfaceProps) {
   const root = useRef<HTMLDivElement>(null);
-  const { content, mode, textColor, fontSize, lineHeight, fontWeight, cssVariables, paddingX, paddingY } = options;
+  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontFamily, cssVariables, paddingX, paddingY } = options;
   const markup = useMemo(() => ({ __html: renderMathMarkup(content, mode) }), [content, mode]);
 
   useEffect(() => {
@@ -211,7 +220,7 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
         className={`tpaper-math tpaper-math--${mode}`}
         style={{
           ...cssVariables, color: textColor, fontSize, lineHeight: `${lineHeight}px`, fontWeight,
-          fontFamily: 'system-ui, sans-serif', padding: `${paddingY ?? 0}px ${paddingX ?? 0}px`,
+          fontFamily: fontFamily || 'system-ui, sans-serif', padding: `${paddingY ?? 0}px ${paddingX ?? 0}px`,
           textAlign: mode === 'formula' ? 'center' : 'left',
         }}
         dangerouslySetInnerHTML={markup}

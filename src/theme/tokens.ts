@@ -110,11 +110,11 @@ export const spacing = {
 } as const;
 
 export const typography = {
-  display: { fontSize: 31, lineHeight: 38, fontWeight: '600' as const, letterSpacing: -0.8 },
-  screenTitle: { fontSize: 18, lineHeight: 24, fontWeight: '600' as const, letterSpacing: -0.35 },
-  portalTitle: { fontSize: 23, lineHeight: 32, fontWeight: '600' as const, letterSpacing: -0.45 },
-  cardTitle: { fontSize: 18, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.3 },
-  eyebrow: { fontSize: 12, lineHeight: 16, fontWeight: '600' as const, letterSpacing: 0.35 },
-  metric: { fontSize: 22, lineHeight: 28, fontWeight: '600' as const, letterSpacing: -0.5, fontVariant: ['tabular-nums' as const] },
-  stem: { fontSize: 17, lineHeight: 26, fontWeight: '600' as const, letterSpacing: -0.2 },
+  display: { fontSize: 27, lineHeight: 34, fontWeight: '600' as const, letterSpacing: -0.7 },
+  screenTitle: { fontSize: 16.5, lineHeight: 22, fontWeight: '600' as const, letterSpacing: -0.3 },
+  portalTitle: { fontSize: 20, lineHeight: 28, fontWeight: '600' as const, letterSpacing: -0.4 },
+  cardTitle: { fontSize: 16, lineHeight: 23, fontWeight: '600' as const, letterSpacing: -0.25 },
+  eyebrow: { fontSize: 11.5, lineHeight: 15, fontWeight: '600' as const, letterSpacing: 0.3 },
+  metric: { fontSize: 19.5, lineHeight: 25, fontWeight: '600' as const, letterSpacing: -0.45, fontVariant: ['tabular-nums' as const] },
+  stem: { fontSize: 15.5, lineHeight: 23, fontWeight: '600' as const, letterSpacing: -0.15 },
 };

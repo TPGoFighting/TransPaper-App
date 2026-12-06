@@ -30,6 +30,7 @@ import { EASE_OUT, project, rubberband } from '@/components/motion/worklets';
 import { getResumeQuestionIndex, languagePreferenceKey, type ExamProgress, type ExamState, type NativeSession, type PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
+import { scaleFontSize } from '@/theme/typography';
 
 export type ExamMode = 'practice' | 'exam';
 const resultMedallion = require('@/assets/brand3d/b06-result-medallion.jpg');
@@ -304,9 +305,9 @@ export function NativeExamRunner({
   paper, progress, session, initialIndex, initialMode, reviewIds, reviewKind, openOverview, onExit, updateProgress, updateSession,
   updateExamState, commitExamState,
 }: Props) {
-  const { colors } = useTheme();
+  const { colors, fontScale, appFontFamily } = useTheme();
   const { showToast } = useToast();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, fontScale, appFontFamily), [appFontFamily, colors, fontScale]);
   const { questions } = paper;
   const { top, bottom } = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -1308,7 +1309,9 @@ export function NativeExamRunner({
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, fontScale = 1, appFontFamily?: string) => {
+  const fontRule = appFontFamily ? { fontFamily: appFontFamily } : undefined;
+  return StyleSheet.create({
   root: { flex: 1, overflow: 'hidden' },
   top: {
     flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingVertical: 6,
@@ -1318,15 +1321,16 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   starred: { backgroundColor: colors.yellowSoft },
   positionBadge: {
     flexShrink: 1, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: colors.blueSoft,
-    color: colors.blueText, borderRadius: 999, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'],
+    color: colors.blueText, borderRadius: 999, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', fontVariant: ['tabular-nums'],
+    ...fontRule,
   },
   modeGroup: {
     flexDirection: 'row', flexShrink: 1, backgroundColor: colors.surfaceSubtle, borderRadius: 999,
     padding: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
   },
   modeToggle: { flexShrink: 1, minWidth: 50, minHeight: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 999, overflow: 'hidden' },
-  modeLabel: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '600', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, overflow: 'hidden' },
-  timer: { flexShrink: 1, color: colors.ink, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  modeLabel: { color: colors.textSecondary, fontSize: scaleFontSize(12, fontScale), fontWeight: '600', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, overflow: 'hidden', ...fontRule },
+  timer: { flexShrink: 1, color: colors.ink, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', fontVariant: ['tabular-nums'], ...fontRule },
   timerWarning: { color: colors.red },
   starButton: { marginLeft: 'auto' },
   mode: { paddingHorizontal: 12, paddingVertical: 4, justifyContent: 'center', borderRadius: 999, backgroundColor: colors.surfaceSubtle },
@@ -1335,37 +1339,37 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   canvas: { flex: 1 },
   body: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20, gap: 12 },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.blueSoft, color: colors.blueText, fontSize: 11.5, fontWeight: '600', overflow: 'hidden' },
+  badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.blueSoft, color: colors.blueText, fontSize: scaleFontSize(11, fontScale), fontWeight: '600', overflow: 'hidden', ...fontRule },
   languageGroup: { marginLeft: 'auto', flexDirection: 'row', padding: 2, borderRadius: 18, backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
   languageSegment: { minWidth: 32, minHeight: 28, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center', borderRadius: 14 },
   languageSelected: { backgroundColor: colors.blueSoft },
-  languageLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+  languageLabel: { color: colors.textSecondary, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', ...fontRule },
   languageSelectedLabel: { color: colors.blueAccent },
-  heading: { color: colors.ink, fontSize: 20, fontWeight: '700', lineHeight: 28, letterSpacing: -0.35 },
+  heading: { color: colors.ink, fontSize: scaleFontSize(18, fontScale), fontWeight: '700', lineHeight: scaleFontSize(25, fontScale), letterSpacing: -0.3, ...fontRule },
   questionCard: { paddingTop: 6, paddingBottom: 14, backgroundColor: colors.canvas },
-  stemPrimary: { color: colors.ink, fontSize: 17, fontWeight: '600', lineHeight: 26, letterSpacing: -0.2 },
+  stemPrimary: { color: colors.ink, fontSize: scaleFontSize(15.5, fontScale), fontWeight: '600', lineHeight: scaleFontSize(23, fontScale), letterSpacing: -0.15, ...fontRule },
   stemTranslation: { marginTop: 6 },
-  stemSecondary: { color: colors.textSecondary, fontSize: 15, fontWeight: '400', lineHeight: 22 },
+  stemSecondary: { color: colors.textSecondary, fontSize: scaleFontSize(13.5, fontScale), fontWeight: '400', lineHeight: scaleFontSize(20, fontScale), ...fontRule },
   questionImage: { width: '100%', height: 220, backgroundColor: colors.surface },
   answers: { gap: 10 },
   answersGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   optionGridItem: { flexBasis: '48%', flexGrow: 1, minWidth: 140 },
-  option: { minHeight: 54, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 15, backgroundColor: colors.surfaceSubtle, justifyContent: 'center', overflow: 'hidden' },
-  optionCompact: { minHeight: 52, paddingHorizontal: 12, paddingVertical: 12 },
-  optionLine: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  optionLineCompact: { gap: 9 },
+  option: { minHeight: 50, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 13, backgroundColor: colors.surfaceSubtle, justifyContent: 'center', overflow: 'hidden' },
+  optionCompact: { minHeight: 48, paddingHorizontal: 12, paddingVertical: 11 },
+  optionLine: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  optionLineCompact: { gap: 8 },
   optionHighlight: { ...StyleSheet.absoluteFill, borderRadius: 18, borderWidth: 1.5 },
   optionKeyBadge: {
-    width: 28, height: 28, borderRadius: 14,
+    width: 26, height: 26, borderRadius: 13,
     backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
   },
-  optionKey: { color: colors.ink, fontWeight: '700', fontSize: 13 },
+  optionKey: { color: colors.ink, fontWeight: '700', fontSize: scaleFontSize(12.5, fontScale), ...fontRule },
   optionCopy: { flex: 1, minWidth: 0 },
-  optionText: { color: colors.ink, fontSize: 14.5, lineHeight: 22 },
+  optionText: { color: colors.ink, fontSize: scaleFontSize(13.5, fontScale), lineHeight: scaleFontSize(20, fontScale), ...fontRule },
   optionPrimary: { fontWeight: '500' },
-  optionSecondary: { color: colors.textSecondary, fontSize: 13.5, fontWeight: '400', lineHeight: 20 },
-  wrongText: { color: colors.red },
-  input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12, fontSize: 16, color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top' },
+  optionSecondary: { color: colors.textSecondary, fontSize: scaleFontSize(12.5, fontScale), fontWeight: '400', lineHeight: scaleFontSize(18, fontScale), ...fontRule },
+  wrongText: { color: colors.red, fontSize: scaleFontSize(13, fontScale), ...fontRule },
+  input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12, fontSize: scaleFontSize(14.5, fontScale), color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top', ...fontRule },
   inputDerivation: { minHeight: 132 },
   answerBox: { borderRadius: 18, overflow: 'hidden' },
   blankFields: { gap: 8 },
@@ -1400,8 +1404,8 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   action: { minHeight: 46, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderRadius: 999, backgroundColor: colors.surfaceSubtle, overflow: 'hidden' },
   navLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   primary: { backgroundColor: colors.primary },
-  smallButton: { flexShrink: 1, fontSize: 13.5, fontWeight: '600', color: colors.ink },
-  primaryText: { flexShrink: 1, fontSize: 13.5, fontWeight: '600', color: colors.onPrimary },
+  smallButton: { flexShrink: 1, fontSize: scaleFontSize(13, fontScale), fontWeight: '600', color: colors.ink, ...fontRule },
+  primaryText: { flexShrink: 1, fontSize: scaleFontSize(13, fontScale), fontWeight: '600', color: colors.onPrimary, ...fontRule },
   disabled: { opacity: 0.45 },
   lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)' },
   lightboxScroll: { flex: 1 },
@@ -1411,4 +1415,4 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     position: 'absolute', right: 20, width: 40, height: 40, borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.16)', alignItems: 'center', justifyContent: 'center',
   },
-});
+}); };

@@ -58,6 +58,7 @@ type MathDocumentOptions = {
   fontSize: number;
   lineHeight: number;
   fontWeight?: string;
+  fontFamily?: string;
   backgroundColor: string;
   cssVariables?: Record<string, string>;
   paddingX?: number;
@@ -583,7 +584,7 @@ const resizeScript = `
 `;
 
 export function renderMathDocument({
-  content, mode, textColor, fontSize, lineHeight, fontWeight = 'normal',
+  content, mode, textColor, fontSize, lineHeight, fontWeight = 'normal', fontFamily = 'system-ui, sans-serif',
   backgroundColor, cssVariables, paddingX = 0, paddingY = 0,
 }: MathDocumentOptions): string {
   return `<!doctype html>
@@ -600,7 +601,7 @@ export function renderMathDocument({
   #math-root {
     ${Object.entries(cssVariables ?? {}).map(([key, value]) => `${key}: ${value};`).join(' ')}
     color: ${textColor};
-    font: ${fontWeight} ${fontSize}px/${lineHeight}px system-ui, sans-serif;
+    font: ${fontWeight} ${fontSize}px/${lineHeight}px ${fontFamily};
     padding: ${paddingY}px ${paddingX}px;
     text-align: ${mode === 'formula' ? 'center' : 'left'};
   }

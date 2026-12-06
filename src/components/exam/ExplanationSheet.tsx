@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/Text';
 import type { PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
+import { scaleFontSize } from '@/theme/typography';
 
 import { parseExplanationSections, type ExplanationTone } from './explanation-layout';
 import { MathRichText } from './MathContent';
@@ -66,7 +67,7 @@ function sectionPalette(tone: ExplanationTone, colors: ThemeColors) {
 }
 
 export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score, paperId, paperTitle }: Props) {
-  const { colors } = useTheme();
+  const { colors, fontScale, appFontFamily } = useTheme();
   if (!visible) return null;
 
   const {
@@ -87,8 +88,23 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
   const paragraphs = analysis && parseNativeInline(analysis) !== null && !isLikelyCodeBlock(analysis)
     ? analysis.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/)
     : [analysis];
-  const proseStyle = [styles.prose, { color: colors.ink }];
-  const handwrittenStyle = [styles.handwritten, { color: colors.ink }];
+  const proseStyle = [
+    styles.prose,
+    {
+      color: colors.ink,
+      fontSize: scaleFontSize(13.5, fontScale),
+      lineHeight: scaleFontSize(21.5, fontScale),
+      ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
+    },
+  ];
+  const handwrittenStyle = [
+    styles.handwritten,
+    {
+      color: colors.ink,
+      fontSize: scaleFontSize(14, fontScale),
+      lineHeight: scaleFontSize(21.5, fontScale),
+    },
+  ];
   const referenceIsCode = isLikelyCodeBlock(reference);
   const compactReference = answerUnconfirmed || (!referenceIsCode && reference.length <= 32 && !reference.includes('\n') && parseNativeInline(reference) !== null);
 
