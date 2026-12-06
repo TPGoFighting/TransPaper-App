@@ -12,11 +12,11 @@ import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
 import { scaleFontSize } from '@/theme/typography';
 
-import { parseExplanationSections, type ExplanationTone } from './explanation-layout';
+import { formatReferenceAnswer, parseExplanationSections, type ExplanationTone } from './explanation-layout';
 import { MathRichText } from './MathContent';
-import { isLikelyCodeBlock, parseNativeInline } from './math-html';
+import { hasInlineCode, parseNativeInline, splitRichCode } from './math-html';
 import { keepSlashTermsTogether, PassageCard } from './PassageCard';
-import { CodeCard, VisualBlock } from './VisualBlock';
+import { VisualBlock } from './VisualBlock';
 
 type Props = {
   visible: boolean;
@@ -31,7 +31,7 @@ type Props = {
 };
 
 function formatProse(text: string) {
-  return parseNativeInline(text) === null ? text : keepSlashTermsTogether(text);
+  return parseNativeInline(text) === null || hasInlineCode(text) ? text : keepSlashTermsTogether(text);
 }
 
 const HANDWRITTEN_FONT = Platform.select({
@@ -71,12 +71,10 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
   if (!visible) return null;
 
   const {
-    annotations, answerUnconfirmed, answerVisualHtml, blanks, correctAnswer,
+    annotations, answerUnconfirmed, answerVisualHtml,
     explanation, explEn, explZh, passageHighlights, points,
   } = question;
-  const reference = answerUnconfirmed ? '' : [correctAnswer].flat().join('、') || blanks?.map(
-    (blank, index) => `${blank.label?.trim() || `第 ${index + 1} 空`}：${blank.display || blank.accepted?.join(' / ') || ''}`,
-  ).join('\n') || '';
+  const reference = formatReferenceAnswer(question);
   const english = explEn?.trim();
   const chinese = explZh?.trim();
   const original = explanation?.trim();
@@ -85,27 +83,24 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
     : [...new Set([english || original, chinese || original].filter(Boolean))].join('\n\n');
   const sections = parseExplanationSections(analysis ?? '');
   const structuredSections = sections.some((section) => Boolean(section.title));
-  const paragraphs = analysis && parseNativeInline(analysis) !== null && !isLikelyCodeBlock(analysis)
+  const paragraphs = analysis && parseNativeInline(analysis) !== null
     ? analysis.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/)
     : [analysis];
-  const proseStyle = [
-    styles.prose,
-    {
-      color: colors.ink,
-      fontSize: scaleFontSize(13.5, fontScale),
-      lineHeight: scaleFontSize(21.5, fontScale),
-      ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
-    },
-  ];
+  const proseStyle = {
+    color: colors.ink,
+    fontSize: scaleFontSize(13.5, fontScale),
+    lineHeight: scaleFontSize(21.5, fontScale),
+    ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
+  };
   const handwrittenStyle = [
-    styles.handwritten,
+    proseStyle,
     {
-      color: colors.ink,
+      fontFamily: HANDWRITTEN_FONT,
+      fontStyle: 'italic' as const,
       fontSize: scaleFontSize(14, fontScale),
-      lineHeight: scaleFontSize(21.5, fontScale),
     },
   ];
-  const referenceIsCode = isLikelyCodeBlock(reference);
+  const referenceIsCode = splitRichCode(reference).some((part) => part.type === 'block');
   const compactReference = answerUnconfirmed || (!referenceIsCode && reference.length <= 32 && !reference.includes('\n') && parseNativeInline(reference) !== null);
 
   return (
@@ -117,16 +112,44 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
             : 'gap-2 border-orange-border bg-orange-soft px-3 py-2.5'}>
             <CardTitle className="shrink-0 text-sm">参考答案</CardTitle>
             {answerUnconfirmed ? <Text className="shrink text-right text-sm text-text-secondary">待核对（原卷缺少作答依据）</Text>
-              : referenceIsCode ? <CodeCard code={reference} />
+              : referenceIsCode ? <MathRichText interactive style={proseStyle} text={reference} />
               : <MathRichText interactive
                 style={[proseStyle, compactReference && styles.reference, { color: colors.orangeText }]}
                 text={formatProse(reference)} />}
+          </Card>
+        )}
+        {(grade || score !== undefined) && (
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
+              <CardTitle>{grade ? 'AI 批改' : '答题得分'}</CardTitle>
+              <Badge variant={(score ?? grade?.score ?? 0) >= points ? 'green' : 'red'}>
+                <Text>{score ?? grade?.score} / {points} 分</Text>
+              </Badge>
+            </CardHeader>
+            {grade && (
+              <CardContent className="gap-3">
+                {!!grade.feedback && <MathRichText interactive style={proseStyle} text={formatProse(grade.feedback)} />}
+                {!!grade.missingPoints.length && (
+                  <View className="gap-1">
+                    <Text className="font-semibold">遗漏知识点</Text>
+                    {grade.missingPoints.map((point, index) => (
+                      <MathRichText key={index} interactive style={proseStyle} text={formatProse(point)} />
+                    ))}
+                  </View>
+                )}
+              </CardContent>
+            )}
           </Card>
         )}
         {!!annotations?.length && (
           <View style={styles.annotationsGroup}>
             {annotations.map((note, index) => {
               const palette = annotationPalette(note.color, colors);
+              const prefix = /^\s*(?:【([^】\n]+)】|\*\*([^*\n]+)\*\*|([^：:\n]+)[：:])\s*[：:]?\s*/.exec(note.text);
+              const body = prefix && (prefix[1] ?? prefix[2] ?? prefix[3]).trim() === note.label.trim()
+                ? note.text.slice(prefix[0].length)
+                : note.text;
+              const containsCode = hasInlineCode(body) || splitRichCode(body).some((part) => part.type === 'block');
               return (
                 <View
                   key={`${note.color}-${index}`}
@@ -137,7 +160,7 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
                   <View style={[styles.annotationTag, { backgroundColor: colors.canvas }]}>
                     <Text style={[styles.annotationTagText, { color: palette.tag }]}>{note.label}</Text>
                   </View>
-                  <MathRichText interactive style={handwrittenStyle} text={formatProse(note.text)} />
+                  {!!body && <MathRichText interactive style={containsCode ? proseStyle : handwrittenStyle} text={formatProse(body)} />}
                 </View>
               );
             })}
@@ -175,29 +198,6 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
           </Card>
         )}
         {!answerUnconfirmed && answerVisualHtml?.map((html, index) => <VisualBlock key={index} html={html} />)}
-        {(grade || score !== undefined) && (
-          <Card>
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
-              <CardTitle>{grade ? 'AI 批改' : '答题得分'}</CardTitle>
-              <Badge variant={(score ?? grade?.score ?? 0) >= points ? 'green' : 'red'}>
-                <Text>{score ?? grade?.score} / {points} 分</Text>
-              </Badge>
-            </CardHeader>
-            {grade && (
-              <CardContent className="gap-3">
-                {!!grade.feedback && <MathRichText interactive style={proseStyle} text={formatProse(grade.feedback)} />}
-                {!!grade.missingPoints.length && (
-                  <View className="gap-1">
-                    <Text className="font-semibold">遗漏知识点</Text>
-                    {grade.missingPoints.map((point, index) => (
-                      <MathRichText key={index} interactive style={proseStyle} text={formatProse(point)} />
-                    ))}
-                  </View>
-                )}
-              </CardContent>
-            )}
-          </Card>
-        )}
         {passage !== undefined && !!passageHighlights?.length && (
           <PassageCard passage={passage} highlights={passageHighlights} mode="annotated" language={language} />
         )}
@@ -226,14 +226,7 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
-  prose: { fontSize: 15, lineHeight: 24 },
-  handwritten: {
-    fontFamily: HANDWRITTEN_FONT,
-    fontStyle: 'italic',
-    fontSize: 15.5,
-    lineHeight: 24,
-  },
+  content: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
   annotationsGroup: { gap: 8 },
   annotationCard: {
     borderRadius: 12,

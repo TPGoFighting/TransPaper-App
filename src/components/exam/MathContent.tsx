@@ -7,7 +7,7 @@ import { scaleFontSize } from '@/theme/typography';
 
 import { AutoSizeWebView } from './AutoSizeWebView';
 import { CodeCard } from './VisualBlock';
-import { codeCssVariables, KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup, splitRichCode } from './math-html';
+import { codeCssVariables, codeLanguage, KATEX_STYLESHEET, MATH_LAYOUT_CSS, parseNativeInline, renderMathDocument, renderMathMarkup, splitRichCode } from './math-html';
 
 type MathRichTextProps = {
   text: string;
@@ -43,7 +43,7 @@ export const MathRichText = memo(function MathRichText(props: MathRichTextProps)
     <View style={[styles.codeFlow, { flex }]} accessibilityRole={accessibilityRole}>
       {parts.map((part, index) => {
         if (part.type === 'block') {
-          return <CodeCard key={index} code={part.body} lang={part.lang} showAction={false} />;
+          return <CodeCard key={index} code={part.body} lang={part.lang ?? codeLanguage(part.body)} showAction={false} />;
         }
         const body = part.body.replace(/^\n|\n$/g, '');
         return body.trim() ? <RichTextFragment key={index} {...props} text={body} accessibilityRole={undefined} /> : null;
@@ -82,12 +82,13 @@ function RichTextFragment({ text, style, accessibilityRole, interactive = false 
     );
   }
 
-  const { color = colors.ink, fontWeight, flex } = flat;
+  const { color = colors.ink, fontWeight, fontStyle, flex } = flat;
   return (
     <MathSurface
       document={{
         content: text, mode: 'rich', textColor: String(color), fontSize: resolvedFontSize, lineHeight: resolvedLineHeight,
         fontWeight: fontWeight === undefined ? undefined : String(fontWeight),
+        fontStyle,
         fontFamily: flat.fontFamily ? String(flat.fontFamily) : webFontFamily,
         backgroundColor: 'transparent',
       }}
@@ -129,14 +130,14 @@ function MathSurface(props: SurfaceProps) {
 function NativeMath({ document, containerStyle, accessibilityRole, interactive = false }: SurfaceProps) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY } = document;
+  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontStyle, fontFamily, backgroundColor, cssVariables, paddingX, paddingY } = document;
   const source = useMemo(() => ({
     html: renderMathDocument({
       content, mode, textColor, fontSize: fontSize * fontScale, lineHeight: lineHeight * fontScale,
-      fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY,
+      fontWeight, fontStyle, fontFamily, backgroundColor, cssVariables, paddingX, paddingY,
     }),
     baseUrl: BASE_URL + '/',
-  }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, fontFamily, backgroundColor, cssVariables, paddingX, paddingY]);
+  }), [content, mode, textColor, fontSize, fontScale, lineHeight, fontWeight, fontStyle, fontFamily, backgroundColor, cssVariables, paddingX, paddingY]);
   const estimatedHeight = useMemo(() => {
     const charsPerLine = Math.max(1, Math.floor((width || windowWidth - 32) / (fontSize * fontScale * 0.7)));
     // LaTeX source length and line breaks substantially overstate the initial display height.
@@ -166,7 +167,7 @@ function NativeMath({ document, containerStyle, accessibilityRole, interactive =
 
 function WebMath({ document: options, containerStyle, accessibilityRole }: SurfaceProps) {
   const root = useRef<HTMLDivElement>(null);
-  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontFamily, cssVariables, paddingX, paddingY } = options;
+  const { content, mode, textColor, fontSize, lineHeight, fontWeight, fontStyle, fontFamily, cssVariables, paddingX, paddingY } = options;
   const markup = useMemo(() => ({ __html: renderMathMarkup(content, mode) }), [content, mode]);
 
   useEffect(() => {
@@ -211,7 +212,7 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
       link.removeEventListener('load', fit);
       document.fonts?.removeEventListener('loadingdone', fit);
     };
-  }, [markup, fontSize, fontWeight]);
+  }, [markup, fontFamily, fontSize, fontStyle, fontWeight]);
 
   return (
     <View accessible accessibilityLabel={content} accessibilityRole={accessibilityRole} style={[styles.container, containerStyle]}>
@@ -219,7 +220,7 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
         ref={root}
         className={`tpaper-math tpaper-math--${mode}`}
         style={{
-          ...cssVariables, color: textColor, fontSize, lineHeight: `${lineHeight}px`, fontWeight,
+          ...cssVariables, color: textColor, fontSize, lineHeight: `${lineHeight}px`, fontWeight, fontStyle,
           fontFamily: fontFamily || 'system-ui, sans-serif', padding: `${paddingY ?? 0}px ${paddingX ?? 0}px`,
           textAlign: mode === 'formula' ? 'center' : 'left',
         }}
@@ -230,7 +231,7 @@ function WebMath({ document: options, containerStyle, accessibilityRole }: Surfa
 }
 
 const styles = StyleSheet.create({
-  inlineCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 13, fontWeight: '400' },
+  inlineCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 13, fontWeight: '400', fontStyle: 'normal' },
   standaloneCode: { alignSelf: 'flex-start', maxWidth: '100%', borderWidth: 1, borderRadius: 4, paddingHorizontal: 4 },
   codeFlow: { minWidth: 0, gap: 6 },
   bold: { fontWeight: 'bold' },

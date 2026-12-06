@@ -18,9 +18,11 @@ import { useTheme } from '@/theme/ThemeProvider';
 const layout = LinearTransition.springify().damping(18);
 const reveal = FadeIn.duration(180);
 const hide = FadeOut.duration(140);
-// Future 3D Blender animated TP mascot WebP/APNG asset can drop in right here.
-const pipelineScan = require('@/assets/brand3d/b09-pipeline-scan.jpg');
-const resultMedallion = require('@/assets/brand3d/b06-result-medallion.jpg');
+const pipelineScan = require('@/assets/brand3d/pipeline-parsing-banner-transparent.webp');
+const resultMedallion = require('@/assets/brand3d/mascot-ready.webp');
+// Animated WebP keeps playing on web when autoplay is false.
+const pipelinePoster = require('@/assets/brand3d/pipeline-parsing-poster.webp');
+const readyPoster = require('@/assets/brand3d/mascot-ready-poster.webp');
 const transcribeStages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
 const mockStages = ['分析资料', '规划蓝图', '生成模拟题', '校验模拟卷', '模拟卷就绪'];
 const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
@@ -84,40 +86,20 @@ export function PipelineProgressCard({
   const DetailsIcon = expanded ? ChevronUp : ChevronDown;
   const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
 
-  const scanProgress = useSharedValue(0);
-  const breath = useSharedValue(1);
   const pulse = useSharedValue(0);
 
   useEffect(() => {
     if (!running || reduced) {
-      cancelAnimation(scanProgress);
-      cancelAnimation(breath);
       cancelAnimation(pulse);
-      scanProgress.set(0);
-      breath.set(1);
       pulse.set(0);
       return;
     }
-    scanProgress.set(0);
-    breath.set(1);
     pulse.set(0);
-    scanProgress.set(withRepeat(withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }), -1, true));
-    breath.set(withRepeat(withTiming(1.035, { duration: 2800, easing: Easing.inOut(Easing.sin) }), -1, true));
     pulse.set(withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.cubic) }), -1, false));
     return () => {
-      cancelAnimation(scanProgress);
-      cancelAnimation(breath);
       cancelAnimation(pulse);
     };
-  }, [breath, pulse, reduced, running, scanProgress]);
-
-  const stageBreathStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: breath.get() }],
-  }));
-  const scanBeamStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -18 + scanProgress.get() * 118 }],
-    opacity: running && !reduced ? 0.85 : 0,
-  }));
+  }, [pulse, reduced, running]);
   const iconRingStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 0.92 + pulse.get() * 0.55 }],
     opacity: running && !reduced ? 0.58 * (1 - pulse.get()) : 0,
@@ -127,27 +109,15 @@ export function PipelineProgressCard({
     <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
       {!ready && !failed && (
         <View style={[styles.bannerFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#EDF1F9' }]}>
-          <Animated.View style={[styles.fillImage, stageBreathStyle]}>
-            <Image source={pipelineScan} style={styles.fillImage} contentFit="cover" accessible={false} />
-          </Animated.View>
-          {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
-          {running && !reduced && (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.scanBeam,
-                { backgroundColor: isDark ? 'rgba(92, 142, 255, 0.28)' : 'rgba(37, 99, 235, 0.22)', borderColor: statusColor },
-                scanBeamStyle,
-              ]}
-            />
-          )}
+          <Image source={!reduced && running ? pipelineScan : pipelinePoster} autoplay={!reduced && running} useAppleWebpCodec={false}
+            contentFit="contain" style={styles.fillImage} accessible={false} />
         </View>
       )}
       <View className="flex-row items-center gap-2.5">
         {ready ? (
-          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#F6F7FC' }]}>
-            <Image source={resultMedallion} style={styles.fillImage} contentFit="cover" accessible={false} />
-            {isDark && <View pointerEvents="none" style={styles.darkScrim} />}
+          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder }]}>
+            <Image source={reduced ? readyPoster : resultMedallion} autoplay={!reduced} useAppleWebpCodec={false} contentFit="contain"
+              style={styles.fillImage} accessible={false} />
           </View>
         ) : (
           <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
@@ -235,17 +205,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   medallionFrame: {
-    width: 40, height: 40, borderRadius: 20,
+    width: 46, height: 46, borderRadius: 23,
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   fillImage: { width: '100%', height: '100%' },
-  scanBeam: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 18,
-    borderBottomWidth: 2,
-  },
   iconPulseRing: {
     position: 'absolute',
     width: 32,
@@ -253,5 +216,4 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1.5,
   },
-  darkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
 });

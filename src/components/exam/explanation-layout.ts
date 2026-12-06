@@ -25,10 +25,25 @@ export function shouldUseTwoColumnOptions(
   if (!options || options.length < 2 || options.length > 6) return false;
   if (question.presentation?.optionColumns === 1) return false;
   if (isBilingual && lang === 'bi' && options.some((opt) => Boolean(opt.textZh?.trim()))) return false;
-  if (options.some((opt) => /[\r\n]|```/.test(opt.text ?? ''))) return false;
-  const maxLen = Math.max(...options.map((opt) => visibleOptionLength(opt.text ?? '')));
-  if (question.presentation?.optionColumns === 2) return maxLen <= 22;
-  return options.length <= 4 && maxLen <= 14;
+  const visibleOptions = options.map((option) => !isBilingual ? option.text
+    : lang === 'zh' ? option.textZh || option.text : option.textEn || option.text);
+  if (visibleOptions.some((text) => /[\r\n]|\x60{3}/.test(text ?? ''))) return false;
+  const maxLen = Math.max(...visibleOptions.map((text) => visibleOptionLength(text ?? '')));
+  if (question.presentation?.optionColumns === 2) return maxLen <= 16;
+  return options.length <= 4 && maxLen <= 12;
+}
+
+export function formatReferenceAnswer({ answerUnconfirmed, correctAnswer, blanks, type }: Pick<
+  Question, 'answerUnconfirmed' | 'correctAnswer' | 'blanks' | 'type'
+>): string {
+  if (answerUnconfirmed) return '';
+  const parts = [correctAnswer].flat();
+  const paragraphs = type !== 'single-choice' && type !== 'multiple-choice'
+    && parts.some((part) => part.length > 16 || /[\r\n]|\x60{3}/.test(part));
+  return parts.join(paragraphs ? '\n\n' : '、') || blanks?.map(
+    (blank, index) => (blank.label?.trim() || '第 ' + (index + 1) + ' 空') + '：'
+      + (blank.display || blank.accepted?.join(' / ') || ''),
+  ).join('\n') || '';
 }
 
 function toneForHeading(title: string): ExplanationTone {

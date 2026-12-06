@@ -20,6 +20,7 @@ import { isChoiceAnswer, isCorrectChoice, normalizeChoice, selectedChoices } fro
 import { shouldUseTwoColumnOptions } from '@/components/exam/explanation-layout';
 import { MathFormula, MathRichText } from '@/components/exam/MathContent';
 import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
+import { splitRichCode } from '@/components/exam/math-html';
 import { hasPaperTranslations } from '@/components/exam/paper-enricher';
 import { PassageCard } from '@/components/exam/PassageCard';
 import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
@@ -281,13 +282,14 @@ function tryLocalBlankGrade(question: Question, answer: string): SubjectiveGrade
   };
 }
 
-function requestGrade(question: Question, answer: string) {
+function requestGrade(question: Question, answer: string, passageContent?: string) {
   const blanks = question.blanks;
   const answers = blanks?.length ? blankValues(answer, blanks.length) : undefined;
   const code = typeof question.code === 'string' ? question.code : question.code?.body;
   const prompt = code && !question.question.includes(code) ? question.question + '\n\n' + code : question.question;
+  const material = passageContent?.trim();
   return gradeSubjectiveAnswer({
-    question: prompt,
+    question: question.passageId && material ? prompt + '\n\n【阅读材料】\n' + material : prompt,
     answer: blanks && answers
       ? blanks.map((blank, i) => blankLabel(blank, i) + '：' + (answers[i].trim() || '（未作答）')).join('\n')
       : answer,
@@ -322,7 +324,7 @@ export function NativeExamRunner({
   const [draftOpen, setDraftOpen] = useState(false);
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [zoomImageOpen, setZoomImageOpen] = useState(false);
-  const [expandedPassageId, setExpandedPassageId] = useState<string | null>(null);
+  const [passageExpansion, setPassageExpansion] = useState<Record<string, boolean>>({});
   const [language, setLanguage] = useState<Language>('bi');
   const languageChanged = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -373,6 +375,14 @@ export function NativeExamRunner({
     : undefined;
   const question = questions[index];
   const passage = question.passageId ? paper.passages?.[question.passageId] : undefined;
+  const passageContent = typeof passage === 'string' ? passage : passage?.content;
+  const defaultPassageExpanded = question.presentation?.layout === 'reading-split'
+    || (!!passageContent && splitRichCode(passageContent).some((part) => part.type === 'block'));
+  const codeTrace = question.presentation?.layout === 'code-trace';
+  const questionTypeLabel = questionTypes[question.type];
+  const section = question.section?.replace(/^\s*[一二三四五六七八九十百\d]+[、.．]\s*/, '').trim() ?? '';
+  const normalizedSection = section.replace(/^单项选择题?$/, '单选题').replace(/^多项选择题?$/, '多选题');
+  const showSection = section && section !== '全卷试题' && normalizedSection !== questionTypeLabel;
   const questionImageUri = question.image
     ? (/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`)
     : undefined;
@@ -535,8 +545,8 @@ export function NativeExamRunner({
   const handleTogglePassage = useCallback(() => {
     const pid = question.passageId;
     if (!pid) return;
-    setExpandedPassageId((current) => (current === pid ? null : pid));
-  }, [question.passageId]);
+    setPassageExpansion((current) => ({ ...current, [pid]: !(current[pid] ?? defaultPassageExpanded) }));
+  }, [defaultPassageExpanded, question.passageId]);
   const jump = useCallback((target: number, velocity = 0) => {
     if (target === index) return;
     Keyboard.dismiss();
@@ -802,7 +812,7 @@ export function NativeExamRunner({
     operation.current = true;
     setBusy(true);
     try {
-      const graded = await requestGrade(question, answer);
+      const graded = await requestGrade(question, answer, passageContent);
       if (!mounted.current) return;
       updateExamState((current) => {
         if (current.progress.answers[question.id] !== answer) return current;
@@ -872,7 +882,9 @@ export function NativeExamRunner({
           const worker = async () => {
             while (cursor < pendingSubjective.length) {
               const task = pendingSubjective[cursor++];
-              const itemGrade = await requestGrade(task.item, task.response);
+              const itemPassage = task.item.passageId ? paper.passages?.[task.item.passageId] : undefined;
+              const itemGrade = await requestGrade(task.item, task.response,
+                typeof itemPassage === 'string' ? itemPassage : itemPassage?.content);
               if (!mounted.current) return;
               gradedCacheRef.current.set(task.cacheKey, itemGrade);
               grades[task.item.id] = itemGrade;
@@ -1032,7 +1044,8 @@ export function NativeExamRunner({
               }}
               contentContainerStyle={styles.body}>
               <View style={styles.badges}>
-                <Text style={styles.badge}>{questionTypes[question.type]}</Text>
+                <Text style={styles.badge}>{questionTypeLabel}</Text>
+                {!!showSection && <Text style={styles.badge}>{section}</Text>}
                 <Text style={styles.badge}>{question.points} 分</Text>
                 {isBilingual && (
                   <View style={styles.languageGroup} accessibilityRole="radiogroup" accessibilityLabel="题目语言">
@@ -1055,7 +1068,8 @@ export function NativeExamRunner({
                   passage={passage}
                   mode="stem"
                   language={lang}
-                  expanded={question.passageId ? expandedPassageId === question.passageId : undefined}
+                  defaultExpanded={defaultPassageExpanded}
+                  expanded={question.passageId ? passageExpansion[question.passageId] ?? defaultPassageExpanded : undefined}
                   onToggleExpand={question.passageId ? handleTogglePassage : undefined}
                 />
               )}
@@ -1141,11 +1155,16 @@ export function NativeExamRunner({
                       </View>
                     ) : <TextInput
                       accessibilityLabel="作答"
-                      placeholder={question.type === 'fill-blank' ? '填写答案' : '输入解题过程与答案'}
+                      placeholder={codeTrace ? '输入核心 XAML / C# 代码或实现要点'
+                        : question.type === 'fill-blank' ? '填写答案' : '输入解题过程与答案'}
                       placeholderTextColor={colors.textSecondary}
+                      autoCapitalize={codeTrace ? 'none' : undefined}
+                      autoCorrect={codeTrace ? false : undefined}
+                      spellCheck={codeTrace ? false : undefined}
                       multiline
                       editable={canEdit}
-                      style={[styles.input, question.presentation?.layout === 'derivation' && styles.inputDerivation]}
+                      style={[styles.input, question.presentation?.layout === 'derivation' && styles.inputDerivation,
+                        codeTrace && styles.inputCode]}
                       value={answer}
                       onFocus={onInputFocus}
                       onChangeText={(value) => setAnswer(value, { defer: true })}
@@ -1338,7 +1357,7 @@ const createStyles = (colors: ThemeColors, fontScale = 1, appFontFamily?: string
   viewport: { flex: 1, overflow: 'hidden' },
   canvas: { flex: 1 },
   body: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20, gap: 12 },
-  badges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.blueSoft, color: colors.blueText, fontSize: scaleFontSize(11, fontScale), fontWeight: '600', overflow: 'hidden', ...fontRule },
   languageGroup: { marginLeft: 'auto', flexDirection: 'row', padding: 2, borderRadius: 18, backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
   languageSegment: { minWidth: 32, minHeight: 28, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center', borderRadius: 14 },
@@ -1371,6 +1390,7 @@ const createStyles = (colors: ThemeColors, fontScale = 1, appFontFamily?: string
   wrongText: { color: colors.red, fontSize: scaleFontSize(13, fontScale), ...fontRule },
   input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12, fontSize: scaleFontSize(14.5, fontScale), color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top', ...fontRule },
   inputDerivation: { minHeight: 132 },
+  inputCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) },
   answerBox: { borderRadius: 18, overflow: 'hidden' },
   blankFields: { gap: 8 },
   blankField: { flexDirection: 'row', alignItems: 'center', gap: 8 },

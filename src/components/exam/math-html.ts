@@ -58,6 +58,7 @@ type MathDocumentOptions = {
   fontSize: number;
   lineHeight: number;
   fontWeight?: string;
+  fontStyle?: string;
   fontFamily?: string;
   backgroundColor: string;
   cssVariables?: Record<string, string>;
@@ -65,7 +66,25 @@ type MathDocumentOptions = {
   paddingY?: number;
 };
 
-function* mathSegments(text: string) {
+type DelimitedSegment = { start: number; end: number } & (
+  | { type: 'math'; tex: string; displayMode: boolean }
+  | { type: 'inline'; body: string }
+);
+
+function dollarCode(tex: string) {
+  if (mathIdentifier.test(tex)) return;
+  // Generated programming papers sometimes put escaped signatures inside \mathrm.
+  const body = tex.replace(/^\\mathrm\{([^{}]+)\}$/, '$1').replace(/\\(["_ ])/g, '$1');
+  const identifier = /^(?:[A-Z][\w]*[a-z][\w]*|async(?:\/await| void)?|await|base|is|new|null|sender|string|typeof|void)$/;
+  const member = /^(?:\.xaml(?:\.cs)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:[A-Z]\w*|xaml(?:\.cs)?))(?:$|\(.*\)$|\s*=\s*(?:["'].*["']|[A-Z]\w*(?:\.\w+)*|\d+)$)/;
+  const xaml = /^(?:x:(?:Name|Bind|Key|DataType|Class)\b|[A-Z][\w.]*\s*=(?!=)(?:["']|\d+$|[A-Z]\w*(?:\.\w+)*$))/;
+  const csharp = /^(?:(?:private|public|protected|internal|static|override|async)\s+)*void\s+\w+\(|^await\s+[A-Za-z_]\w*|^\w+\s+is\s+[A-Z]\w*|^\(?(?:object|string|[A-Z]\w*(?:Args|Event))\s+\w+(?:$|[,)])/;
+  const method = /^[A-Z][a-z]\w+\((?:\)|.*[A-Z「].*\))$/;
+  if (/^#(?:[\da-f]{3,8})?$/i.test(body) || identifier.test(body) || member.test(body)
+    || xaml.test(body) || csharp.test(body) || method.test(body)) return body;
+}
+
+function* mathSegments(text: string): Generator<DelimitedSegment> {
   const opener = /\$\$|\\\[|\\\(|\$/g;
   const inlineDollar = /\$((?:\\[^\r\n]|[^\\$\r\n])+)\$/y;
   let match: RegExpExecArray | null;
@@ -81,6 +100,12 @@ function* mathSegments(text: string) {
       const inline = inlineDollar.exec(text);
       if (!inline) continue;
       const tex = inline[1].trim();
+      const code = tex === inline[1] ? dollarCode(tex) : undefined;
+      if (code !== undefined) {
+        opener.lastIndex = inlineDollar.lastIndex;
+        yield { start, end: opener.lastIndex, type: 'inline', body: code };
+        continue;
+      }
       const syntax = tex.replace(texText, '');
       const hasMath = mathSyntax.test(tex);
       if (!tex || cjkProse.test(syntax) || php.test(syntax)) continue;
@@ -92,13 +117,13 @@ function* mathSegments(text: string) {
       if (/^\d[\d,.]*\s*[+-]$/.test(tex) && /^\d/.test(text.slice(inlineDollar.lastIndex))) continue;
       if (/[=+*/.-]$/.test(tex) && /^[a-zA-Z_]\w*\s*(?:[;=[\]]|->)/.test(text.slice(inlineDollar.lastIndex))) continue;
       opener.lastIndex = inlineDollar.lastIndex;
-      yield { start, end: opener.lastIndex, tex, displayMode: false };
+      yield { start, end: opener.lastIndex, type: 'math', tex, displayMode: false };
     } else {
       const closing = closingDelimiter[delimiter];
       const closingIndex = text.indexOf(closing, contentStart);
       if (closingIndex === -1) continue;
       opener.lastIndex = closingIndex + closing.length;
-      yield { start, end: opener.lastIndex, tex: text.slice(contentStart, closingIndex), displayMode: delimiter !== '\\(' };
+      yield { start, end: opener.lastIndex, type: 'math', tex: text.slice(contentStart, closingIndex), displayMode: delimiter !== '\\(' };
     }
   }
 }
@@ -193,19 +218,38 @@ export function splitRichCode(text: string) {
   const cached = splitRichCodeCache.get(text);
   if (cached !== undefined) return cached;
   const normalized = text.replace(/\r\n?/g, '\n');
-  const parts = [...splitCodeBlocks(normalized, richBlockCode)];
-  const result = (parts.some((part) => part.type === 'block') || !isLikelyCodeBlock(normalized))
+  const parts = [...splitCodeBlocks(normalized, richBlockCode)].flatMap((part) =>
+    part.type === 'text' ? [...splitWinUICode(part.body)] : [part]);
+  const result = (parts.some((part) => part.type === 'block') || !isLegacyCodeBlock(normalized))
     ? parts
     : ([{ type: 'block', body: normalized.replace(/\n$/, ''), lang: codeLanguage(normalized) }] satisfies CodeBlock[]);
   return splitRichCodeCache.set(text, result);
 }
 
-function* inlineParts(text: string): Generator<InlinePart> {
+function* inlineCodeSpans(text: string) {
+  function* dollarCodeSpans(start: number, end: number) {
+    for (const segment of mathSegments(text.slice(start, end))) {
+      if (segment.type === 'inline') {
+        yield { start: start + segment.start, end: start + segment.end, body: segment.body };
+      }
+    }
+  }
+
   let end = 0;
   for (const match of text.matchAll(inlineCode)) {
-    if (match.index > end) yield { type: 'text', body: text.slice(end, match.index) };
-    yield { type: 'inline', body: match[3] === undefined ? match[2] : decodeCodeHtml(match[3]) };
+    yield* dollarCodeSpans(end, match.index);
     end = match.index + match[0].length;
+    yield { start: match.index, end, body: match[3] === undefined ? match[2] : decodeCodeHtml(match[3]) };
+  }
+  yield* dollarCodeSpans(end, text.length);
+}
+
+function* inlineParts(text: string): Generator<InlinePart> {
+  let end = 0;
+  for (const code of inlineCodeSpans(text)) {
+    if (code.start > end) yield { type: 'text', body: text.slice(end, code.start) };
+    yield { type: 'inline', body: code.body };
+    end = code.end;
   }
   if (end < text.length) yield { type: 'text', body: text.slice(end) };
 }
@@ -220,9 +264,13 @@ function* richParts(text: string): Generator<InlinePart | CodeBlock> {
 export function hasMathSyntax(text: string): boolean {
   const cached = hasMathCache.get(text);
   if (cached !== undefined) return cached;
-  if (isLikelyCodeBlock(text) || !/[$\\]/.test(text)) return hasMathCache.set(text, false);
+  if (!/[$\\]/.test(text)) return hasMathCache.set(text, false);
   for (const part of richParts(text.replace(/\r\n?/g, '\n'))) {
-    if (part.type === 'text' && !mathSegments(part.body).next().done) return hasMathCache.set(text, true);
+    if (part.type === 'text') {
+      for (const segment of mathSegments(part.body)) {
+        if (segment.type === 'math') return hasMathCache.set(text, true);
+      }
+    }
   }
   return hasMathCache.set(text, false);
 }
@@ -231,7 +279,13 @@ function parseInlineEmphasis(text: string): NativeInlinePart[] {
   if (!text.includes('*')) return [...inlineParts(text)];
 
   // Preserve offsets while hiding asterisks inside code from the emphasis matcher.
-  const masked = text.replace(inlineCode, (code) => ' '.repeat(code.length));
+  let masked = '';
+  let endOfCode = 0;
+  for (const code of inlineCodeSpans(text)) {
+    masked += text.slice(endOfCode, code.start) + ' '.repeat(code.end - code.start);
+    endOfCode = code.end;
+  }
+  masked += text.slice(endOfCode);
   const parts: NativeInlinePart[] = [];
   let end = 0;
   for (const match of masked.matchAll(/\*\*(.+?)\*\*|\*([^*\n]+)\*/g)) {
@@ -257,15 +311,60 @@ export function parseNativeInline(text: string): NativeInlinePart[] | null {
   return nativeInlineCache.set(text, parseInlineEmphasis(normalized));
 }
 
-export function isLikelyCodeBlock(text: string): boolean {
+function isLegacyCodeBlock(text: string): boolean {
   const start = text.trimStart();
   return /^(?:<!doctype\b|<\?php\b|<(?:html|form|table|script)\b)/i.test(start)
     || /^(?:SELECT\s+|import\s+|def\s+|(?:async\s+)?function\s+)/.test(start)
     || /^select\s+(?:\*|\d|[^\n]+?\bfrom\b)/.test(start);
 }
 
+const xamlStart = /^(?:<(?:(?:Page|StackPanel|Grid|Button|TextBlock|Application|ResourceDictionary|DataTemplate|Style|ListView|Flyout|Frame|ProgressBar|Window)\b|[\w.:-]+\b[^>]*(?:\bx:(?:Name|Bind|Key|DataType|Class)\b|\bStaticResource\b))|x:(?:Name|Bind|Key|DataType|Class)\s*=|\{StaticResource\s+\w+\})/;
+const xamlContinuation = /^(?:<\/?[\w.:-]+(?=[\s/>])|<!--|-->|\/?>$|(?:[\w.:-]+)\s*=\s*["'])/;
+const csharpStart = /^(?:(?:global\s+)?using\s+(?:static\s+)?[\w.]+(?:\s*=\s*[\w.]+)?\s*;|namespace\s+[\w.]+[ \t]*(?:[;{]|$)|(?:(?:public|private|protected|internal|static|sealed|partial|override|async)\s+)+(?:[\w.<>?,[\]]+\s+)*\w+\s*\(|(?:(?:public|private|protected|internal|static|sealed|partial)\s+)*(?:class|struct|interface)\s+\w+|void\s+\w+\s*\(|(?:var|[A-Z]\w*)\s+\w+\s*=\s*new\s+[A-Z]\w*)/;
+const csharpContinuation = /^(?:[{}]|\/\/|\/\*|\*|#(?:if|else|endif)\b|(?:if|else|for|foreach|switch|return|await|throw|try|catch|finally)\b|[\w.]+(?:<[^>]+>)?(?:\s+\w+)?\s*(?:[+?-]?=(?!=)|\())/;
+const xamlFileLabel = /^([ \t]*(?:[\w./-]+\.xaml(?:\.cs)?|XAML|C#)[ \t]*[：:][ \t]*)(?=\S)/i;
+
+function winUICodeLanguage(line: string) {
+  const start = line.trimStart().replace(xamlFileLabel, '');
+  if (xamlStart.test(start)) return 'XAML';
+  if (csharpStart.test(start)) return 'C#';
+}
+
+function* splitWinUICode(text: string): Generator<CodeBlock | Extract<InlinePart, { type: 'text' }>> {
+  const lines = text.split('\n');
+  let proseStart = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const lang = winUICodeLanguage(lines[i]);
+    if (!lang) continue;
+    const label = xamlFileLabel.exec(lines[i])?.[0];
+    const prose = lines.slice(proseStart, i).join('\n');
+    if (prose || label) yield { type: 'text', body: [prose, label].filter(Boolean).join('\n') };
+
+    let end = i + 1;
+    for (let j = end; j < lines.length; j++) {
+      const next = lines[j].trimStart();
+      if (!next.trim()) continue;
+      if (xamlFileLabel.test(next)) break;
+      const continuation = lang === 'XAML' ? xamlContinuation : csharpContinuation;
+      if (winUICodeLanguage(next) !== lang && !continuation.test(next)) break;
+      end = j + 1;
+    }
+    yield { type: 'block', body: lines.slice(i, end).join('\n').slice(label?.length ?? 0), lang };
+    proseStart = end;
+    i = end - 1;
+  }
+  const tail = lines.slice(proseStart).join('\n');
+  if (tail) yield { type: 'text', body: tail };
+}
+
+export function isLikelyCodeBlock(text: string): boolean {
+  return isLegacyCodeBlock(text) || text.split(/\r?\n/).some(winUICodeLanguage);
+}
+
 export function codeLanguage(text: string): string | undefined {
   const start = text.trimStart();
+  const winUI = winUICodeLanguage(start.split('\n', 1)[0]);
+  if (winUI) return winUI;
   if (/^<\?php\b/i.test(start)) return 'PHP';
   if (/^</.test(start)) return 'HTML';
   if (/^select\s/i.test(start)) return 'SQL';
@@ -276,7 +375,11 @@ export function codeLanguage(text: string): string | undefined {
 export function hasRichSyntax(text: string): boolean {
   return isLikelyCodeBlock(text) || /\*\*|`|<(?:pre|code)\b|^ {0,3}~{3,}|(?:^|\s)\*[^*\n]+\*/im.test(text)
     || text.split(/\r?\n/).some((line) => sectionHeading.test(line.trimStart()) || tableRow.test(line))
-    || hasMathSyntax(text);
+    || hasMathSyntax(text) || hasInlineCode(text);
+}
+
+export function hasInlineCode(text: string): boolean {
+  return !inlineCodeSpans(text).next().done;
 }
 
 const wordSet = (words: string) => new Set(words.split(' '));
@@ -287,6 +390,7 @@ const sqlKeywords = wordSet(
   'alter between by commit create distinct drop exists group having inner insert into join left like limit offset on order outer primary references right rollback select set table truncate update values where xor',
 );
 const typeWords = wordSet('any bigint decimal number numeric object string symbol unknown varchar');
+const csharpKeywords = wordSet('base checked decimal delegate event explicit fixed get implicit init internal lock object operator out override params partial ref sbyte sealed set stackalloc string uint ulong unchecked unsafe ushort');
 const syntaxColors = {
   keyword: ['#CF222E', '#FF7B72'],
   string: ['#0A3069', '#A5D6FF'],
@@ -352,6 +456,7 @@ type HighlightSpec = {
   sql: boolean;
   json: boolean;
   generic: boolean;
+  csharp: boolean;
 };
 
 const highlightSpecCache = new Map<string, HighlightSpec>();
@@ -359,13 +464,14 @@ const highlightSpecCache = new Map<string, HighlightSpec>();
 function getHighlightSpec(lang: string): HighlightSpec {
   const cached = highlightSpecCache.get(lang);
   if (cached) return cached;
-  const markup = /^(?:html|xml|svg|xhtml|vue)$/.test(lang);
+  const markup = /^(?:html|xaml|xml|axml|svg|xhtml|vue)$/.test(lang);
   const css = /^(?:css|scss|less)$/.test(lang);
   const python = /^(?:py|python|python3)$/.test(lang);
   const shell = /^(?:sh|shell|bash|zsh|shellscript)$/.test(lang);
   const sql = /^(?:sql|mysql|postgresql|sqlite|tsql)$/.test(lang);
   const json = /^(?:json|jsonc)$/.test(lang);
-  const c = /^(?:c|c\+\+|cpp|cxx|h|hpp)$/.test(lang);
+  const csharp = /^(?:csharp|cs|c#)$/.test(lang);
+  const c = csharp || /^(?:c|c\+\+|cpp|cxx|h|hpp)$/.test(lang);
   const generic = !lang || /^(?:text|plain|plaintext)$/.test(lang);
   const rules: [SyntaxKind | 'word', string, boolean?][] = [
     ['tag', '<[!?/]?[a-zA-Z][\\w:.-]*(?:\\s' + tagAttributes + ')?[/?]?>', markup || generic],
@@ -386,7 +492,7 @@ function getHighlightSpec(lang: string): HighlightSpec {
   const spec: HighlightSpec = {
     enabledRules,
     pattern: new RegExp(enabledRules.map(([, source]) => '(' + source + ')').join('|'), 'gm'),
-    markup, css, python, sql, json, generic,
+    markup, css, python, sql, json, generic, csharp,
   };
   highlightSpecCache.set(lang, spec);
   return spec;
@@ -398,7 +504,7 @@ export function highlightCode(code: string, language?: string): CodeToken[] {
   const cached = highlightCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const { enabledRules, pattern, markup, css, python, sql, json, generic } = getHighlightSpec(lang);
+  const { enabledRules, pattern, markup, css, python, sql, json, generic, csharp } = getHighlightSpec(lang);
   const tokens: CodeToken[] = [];
   const nextCharacter = /\s*(.)/y;
   let end = 0;
@@ -419,7 +525,8 @@ export function highlightCode(code: string, language?: string): CodeToken[] {
     if (rule === 'string' && json && followedBy(':')) kind = 'attribute';
     if (rule === 'word' && !markup) {
       const keyword = sql || generic || python ? value.toLowerCase() : value;
-      if (!css && (codeKeywords.has(keyword) || ((sql || generic) && sqlKeywords.has(keyword)))) kind = 'keyword';
+      if (!css && (codeKeywords.has(keyword) || (csharp && csharpKeywords.has(keyword))
+        || ((sql || generic) && sqlKeywords.has(keyword)))) kind = 'keyword';
       else if (css && followedBy(':')) kind = 'attribute';
       else if (followedBy('(')) kind = 'function';
       else if (!css && (typeWords.has(keyword) || /^[A-Z][a-z]/.test(value))) kind = 'type';
@@ -499,6 +606,7 @@ export function renderMathMarkup(content: string, mode: Mode): string {
     let output = '';
     let end = 0;
     for (const segment of mathSegments(plain)) {
+      if (segment.type !== 'math') continue;
       output += plain.slice(end, segment.start) + store(renderTex(segment.tex, segment.displayMode));
       end = segment.end;
     }
@@ -535,11 +643,20 @@ export const MATH_LAYOUT_CSS = `
   .tp-table table { border-collapse: collapse; white-space: normal; }
   .tp-table :is(th,td) { padding: 5px 9px; border: 1px solid var(--tp-border, #E2E8F0); }
   .tp-table th { background: var(--tp-subtle, #F8FAFC); }
-  .tpaper-math--rich .katex { font-size: 1.04em; }
+  .tpaper-math--rich .katex {
+    font-size: 1.04em;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    display: inline-block;
+    vertical-align: bottom;
+  }
   .tpaper-math--rich .katex-display { margin: 8px 0; }
   .tpaper-math--formula .katex-display { margin: 0; }
   .tpaper-math .katex-display { max-width: 100%; white-space: normal; }
-  .tpaper-math .katex-display > .katex { display: inline-block; width: max-content; }
+  .tpaper-math .katex-display > .katex {
+    display: inline-block; width: max-content; max-width: none; overflow: visible; vertical-align: baseline;
+  }
   .tpaper-math .katex-display[data-overflow] { text-align: left; overflow-x: auto; overflow-y: hidden; }
 `;
 
@@ -570,8 +687,13 @@ const resizeScript = `
       block.toggleAttribute('data-overflow', width > 0 && math.scrollWidth > width);
     });
     const h = Math.ceil(root.getBoundingClientRect().height);
+    // Scroll long expressions inside their own boxes. Only document-level
+    // overflow should widen the native WebView.
     const w = Math.ceil(root.scrollWidth);
-    window.ReactNativeWebView?.postMessage(JSON.stringify({ height: h + 4, width: w }));
+    const internalScroll = Array.from(root.querySelectorAll('.katex, .tp-table')).some(
+      (block) => block.clientWidth > 0 && block.scrollWidth > block.clientWidth + 1
+    ) || root.querySelector('.katex-display[data-overflow]') !== null;
+    window.ReactNativeWebView?.postMessage(JSON.stringify({ height: h + 4, width: w, internalScroll }));
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -584,7 +706,7 @@ const resizeScript = `
 `;
 
 export function renderMathDocument({
-  content, mode, textColor, fontSize, lineHeight, fontWeight = 'normal', fontFamily = 'system-ui, sans-serif',
+  content, mode, textColor, fontSize, lineHeight, fontWeight = 'normal', fontStyle = 'normal', fontFamily = 'system-ui, sans-serif',
   backgroundColor, cssVariables, paddingX = 0, paddingY = 0,
 }: MathDocumentOptions): string {
   return `<!doctype html>
@@ -601,7 +723,7 @@ export function renderMathDocument({
   #math-root {
     ${Object.entries(cssVariables ?? {}).map(([key, value]) => `${key}: ${value};`).join(' ')}
     color: ${textColor};
-    font: ${fontWeight} ${fontSize}px/${lineHeight}px ${fontFamily};
+    font: ${fontStyle} ${fontWeight} ${fontSize}px/${lineHeight}px ${fontFamily};
     padding: ${paddingY}px ${paddingX}px;
     text-align: ${mode === 'formula' ? 'center' : 'left'};
   }

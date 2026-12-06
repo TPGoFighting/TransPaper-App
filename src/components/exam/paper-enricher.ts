@@ -9,6 +9,7 @@ type SourceQuestion = Partial<Question> & {
   refTable1?: boolean;
 };
 type PaperData = {
+  isBilingual?: boolean;
   titleEn?: string;
   figures?: Record<string, Figure>;
   passages?: SamplePaper['passages'];
@@ -142,7 +143,7 @@ function splitStem(text: string) {
   const code = [...source.matchAll(fence)].map(([block]) => block);
   const prose = source.replace(fence, '').trim().split(/\n/);
   const startZh = prose.findIndex((line) => han.test(line.replace(/`[^`]*`/g, '')));
-  if (startZh <= 0 || !english.test(prose.slice(0, startZh).join(' '))) return;
+  if (startZh <= 0 || !/[a-z]{2,}(?:[ \t]+[a-z]{2,}){2}/i.test(prose.slice(0, startZh).join(' '))) return;
   const qEn = [prose.slice(0, startZh).join('\n').trim(), ...code].join('\n\n');
   const qZh = [prose.slice(startZh).join('\n').trim(), ...code].join('\n\n');
   return { qEn, qZh };
@@ -283,9 +284,18 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
     }
   }
   const inline = merged.map((question) => question.qEn && question.qZh ? undefined : splitStem(question.question));
-  const isBilingual = Boolean(paper.isBilingual || /\bfunction\s+setLang\b|\bdata-lang\b/.test(html ?? '')
-    || hasPaperTranslations({ questions: merged, passages })
-    || (inline.length && inline.filter(Boolean).length * 2 >= inline.length));
+  // Legacy papers can store both translations directly in the question body.
+  const translated = inline.length && inline.filter(Boolean).length * 2 >= inline.length
+    ? merged.map((question, index) => ({
+      ...question,
+      qEn: question.qEn ?? inline[index]?.qEn,
+      qZh: question.qZh ?? inline[index]?.qZh,
+    }))
+    : merged;
+  const isBilingual = Boolean(paper.isBilingual || data?.isBilingual === true
+    || hasPaperTranslations({ questions: translated, passages })
+    || /data-bilingual\s*=\s*["']?true["']?/i.test(html ?? '')
+    || /<body\b[^>]*\bdata-lang\s*=/i.test(html ?? ''));
 
   return {
     ...paper,

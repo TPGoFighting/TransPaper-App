@@ -131,6 +131,14 @@ test('adaptive presentation grid and explanation section parser classify pedagog
   };
   assert.equal(shouldUseTwoColumnOptions(shortChoice, false, 'zh'), true);
   assert.equal(shouldUseTwoColumnOptions({ ...shortChoice, presentation: { optionColumns: 1 } }, false, 'zh'), false);
+  const longerOption = (length) => ({ ...shortChoice, options: [
+    { key: 'A', text: '字'.repeat(length) }, { key: 'B', text: '正确' },
+  ] });
+  assert.equal(shouldUseTwoColumnOptions(longerOption(12), false, 'zh'), true);
+  assert.equal(shouldUseTwoColumnOptions(longerOption(13), false, 'zh'), false);
+  const forceColumns = { optionColumns: 2 };
+  assert.equal(shouldUseTwoColumnOptions({ ...longerOption(16), presentation: forceColumns }, false, 'zh'), true);
+  assert.equal(shouldUseTwoColumnOptions({ ...longerOption(17), presentation: forceColumns }, false, 'zh'), false);
   assert.equal(shouldUseTwoColumnOptions({
     ...shortChoice,
     options: [
@@ -170,4 +178,40 @@ test('typography scaling clamps, steps cleanly, and resolves cross-platform font
   assert.equal(resolveAppFontFamily('mono', 'android'), 'monospace');
   assert.deepEqual(extractTailwindFontSize('text-sm font-medium'), { fontSize: 13, lineHeight: 19 });
   assert.deepEqual(extractTailwindFontSize('text-ink text-[15.5px] font-bold'), { fontSize: 15.5 });
+});
+
+test('generic language controls in a Chinese HTML template do not make the paper bilingual', () => {
+  const { enrichPaperFromHtml } = require('../src/components/exam/paper-enricher.ts');
+  const paper = { id: 'winui', title: '应用开发模拟试卷', questions: [] };
+  const html = '<style>[data-lang="en"]{display:none}</style><body><script>function setLang() {}</script></body>';
+  assert.equal(enrichPaperFromHtml(paper, html).isBilingual, false);
+  assert.equal(enrichPaperFromHtml(paper, '<body data-lang="bi"></body>').isBilingual, true);
+  assert.equal(enrichPaperFromHtml(paper, '<script id="tpaper-data" type="application/json">{"isBilingual":true}</script>').isBilingual, true);
+});
+
+test('reference answers keep program fragments in separate paragraphs', () => {
+  const { formatReferenceAnswer } = require('../src/components/exam/explanation-layout.ts');
+  const { splitRichCode } = require('../src/components/exam/math-html.ts');
+  const snippets = ['Page1.xaml：<Button Content="打开详情页"/>', 'Page1.xaml.cs：private void OpenPage() { Frame.GoBack(); }'];
+  const answer = formatReferenceAnswer({ type: 'long-answer', correctAnswer: snippets });
+  assert.equal(answer, snippets.join('\n\n'));
+  assert.deepEqual(splitRichCode(answer).filter(({ type }) => type === 'block').map(({ lang }) => lang), ['XAML', 'C#']);
+  assert.equal(formatReferenceAnswer({ type: 'long-answer', correctAnswer: ['甲', '乙'] }), '甲、乙');
+  assert.equal(formatReferenceAnswer({ type: 'long-answer', correctAnswer: ['甲\n乙', '丙'] }), '甲\n乙\n\n丙');
+  assert.equal(formatReferenceAnswer({ type: 'multiple-choice', correctAnswer: ['A', 'C'] }), 'A、C');
+});
+
+test('code annotations merge nearby highlights and leave unrelated lines out of the excerpt', () => {
+  const { matchPassageHighlights } = require('../src/components/exam/passage-highlights.ts');
+  const content = Array.from({ length: 24 }, (_, i) => `    var value${i} = ${i};`).join('\n');
+  const highlights = [
+    { quote: 'value7', note: 'first', color: 'cyan' },
+    { quote: 'value9', note: 'second', color: 'green' },
+  ];
+  const excerpts = matchPassageHighlights(content, highlights, 2);
+  assert.equal(excerpts.length, 1);
+  const [excerpt] = excerpts;
+  assert.equal(excerpt.text, content.split('\n').slice(5, 12).join('\n'));
+  assert.deepEqual(excerpt.marks.map(({ start, end }) => excerpt.text.slice(start, end)), ['value7', 'value9']);
+  assert.deepEqual(excerpt.notes, highlights);
 });

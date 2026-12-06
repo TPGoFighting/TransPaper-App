@@ -3,7 +3,54 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { hasMathSyntax, parseNativeInline, renderMathMarkup } = require('../src/components/exam/math-html.ts');
+const {
+  codeLanguage, hasMathSyntax, highlightCode, isLikelyCodeBlock, parseNativeInline, renderMathMarkup, splitRichCode,
+} = require('../src/components/exam/math-html.ts');
+
+test('keeps generated WinUI identifiers and signatures in native inline code', () => {
+  for (const [source, body] of [
+    ['$TextBlock$', 'TextBlock'],
+    ['$App.xaml$', 'App.xaml'],
+    ['$#FF83DC17$', '#FF83DC17'],
+    ['$async void$', 'async void'],
+    [String.raw`$x:Name=\"HintText\"$`, 'x:Name="HintText"'],
+    [String.raw`$HintText\_Tapped$`, 'HintText_Tapped'],
+    [String.raw`$\mathrm{void\ OnBtnClick(object\ sender,\ RoutedEventArgs\ e)}$`, 'void OnBtnClick(object sender, RoutedEventArgs e)'],
+    ['$sender is Button b$', 'sender is Button b'],
+  ]) {
+    assert.deepEqual(parseNativeInline(source), [{ type: 'inline', body }], source);
+    assert.equal(hasMathSyntax(source), false, source);
+  }
+});
+
+test('rich rendering preserves code capsules and genuine math in the same paragraph', () => {
+  const html = renderMathMarkup('签名 $e.Parameter$，颜色 $x:Name="Hi"$，公式 $x_0$。', 'rich');
+  assert.match(html, /<code>e\.Parameter<\/code>/);
+  assert.match(html, /<code>x:Name=&quot;Hi&quot;<\/code>/);
+  assert.equal([...html.matchAll(/class="katex"/g)].length, 1);
+});
+
+test('detects and highlights unfenced XAML and C# without pulling prose into code', () => {
+  const xaml = '<StackPanel>\n  <Button x:Name="Submit"/>\n</StackPanel>';
+  const csharp = 'protected override async void OnClick(object sender, RoutedEventArgs e)\n{\n    await DoWork();\n}';
+  assert.equal(isLikelyCodeBlock(xaml), true);
+  assert.equal(isLikelyCodeBlock(csharp), true);
+  assert.equal(codeLanguage(xaml), 'XAML');
+  assert.equal(codeLanguage(csharp), 'C#');
+  const parts = splitRichCode(`阅读下面的材料：\n${xaml}\nC# 事件处理：\n${csharp}\n说明：点按按钮后运行。`);
+  assert.deepEqual(parts.filter((part) => part.type === 'block'), [
+    { type: 'block', body: xaml, lang: 'XAML' },
+    { type: 'block', body: csharp, lang: 'C#' },
+  ]);
+  for (const lang of ['xaml', 'xml', 'axml']) {
+    assert.ok(highlightCode(xaml, lang).some(({ text, kind }) => text === 'x:Name' && kind === 'attribute'));
+  }
+  for (const lang of ['csharp', 'cs', 'c#']) {
+    for (const keyword of ['protected', 'override', 'async', 'void', 'await']) {
+      assert.ok(highlightCode(csharp, lang).some(({ text, kind }) => text === keyword && kind === 'keyword'), keyword);
+    }
+  }
+});
 
 test('renders exam options as native code, with code contents kept literal', () => {
   assert.deepEqual(parseNativeInline('`subtype/type`'), [{ type: 'inline', body: 'subtype/type' }]);

@@ -37,6 +37,7 @@ export function AutoSizeWebView({
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState<number>();
   const [contentWidth, setContentWidth] = useState<number>();
+  const [internalScroll, setInternalScroll] = useState(false);
 
   function handleLayout({ nativeEvent: { layout } }: LayoutChangeEvent) {
     if (Math.abs(layout.width - width) < 1) return;
@@ -53,7 +54,8 @@ export function AutoSizeWebView({
     let measuredW: number | undefined;
     if (!Number.isFinite(measuredH)) {
       try {
-        const parsed = JSON.parse(data) as { height?: unknown; width?: unknown };
+        const parsed = JSON.parse(data) as { height?: unknown; width?: unknown; internalScroll?: unknown };
+        if (typeof parsed.internalScroll === 'boolean') setInternalScroll(parsed.internalScroll);
         measuredH = Number(parsed.height);
         const w = Number(parsed.width);
         if (Number.isFinite(w) && w > 0) measuredW = w;
@@ -71,15 +73,17 @@ export function AutoSizeWebView({
 
   const resolvedHeight = height ?? initialHeight;
   const scrollable = allowHorizontalScroll && width > 0 && contentWidth !== undefined && contentWidth > width + 4;
+  const scrollWithinDocument = allowHorizontalScroll && internalScroll && !scrollable;
   const surface = (
-    <View pointerEvents="none" style={{ height: resolvedHeight, width: scrollable ? contentWidth : '100%', minWidth: '100%' }}>
+    <View pointerEvents={scrollWithinDocument ? 'auto' : 'none'} style={{ height: resolvedHeight, width: scrollable ? contentWidth : '100%', minWidth: '100%' }}>
       <WebView
         accessible={webViewAccessible}
         originWhitelist={['*']}
         onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
         source={source}
         onMessage={handleMessage}
-        scrollEnabled={false}
+        scrollEnabled={scrollWithinDocument}
+        directionalLockEnabled
         nestedScrollEnabled={false}
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
