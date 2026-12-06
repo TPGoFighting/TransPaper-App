@@ -35,6 +35,27 @@ export interface PassageHighlight {
   tag?: string;
 }
 
+export type QuestionLayoutArchetype =
+  | 'standard'
+  | 'compact-grid'
+  | 'derivation'
+  | 'code-trace'
+  | 'reading-split'
+  | 'diagram-focus';
+
+export interface QuestionPresentation {
+  layout?: QuestionLayoutArchetype;
+  optionColumns?: 1 | 2;
+}
+
+export type StudyAnnotationColor = 'orange' | 'blue' | 'red';
+
+export interface StudyAnnotation {
+  color: StudyAnnotationColor;
+  label: string;
+  text: string;
+}
+
 export interface Question {
   id: number;
   sourceNumber?: string;
@@ -58,6 +79,8 @@ export interface Question {
   explanation: string;
   passageId?: string;
   passageHighlights?: PassageHighlight[];
+  presentation?: QuestionPresentation;
+  annotations?: StudyAnnotation[];
   points: number;
 }
 

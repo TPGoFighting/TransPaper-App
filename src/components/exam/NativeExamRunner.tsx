@@ -17,6 +17,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { BASE_URL, gradeSubjectiveAnswer, type Question, type QuestionOption, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
 import { AnswerSheetDrawer, type AnswerStatus } from '@/components/exam/AnswerSheetDrawer';
 import { isChoiceAnswer, isCorrectChoice, normalizeChoice, selectedChoices } from '@/components/exam/choice-answers';
+import { shouldUseTwoColumnOptions } from '@/components/exam/explanation-layout';
 import { MathFormula, MathRichText } from '@/components/exam/MathContent';
 import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
 import { hasPaperTranslations } from '@/components/exam/paper-enricher';
@@ -168,13 +169,13 @@ function AccordionChevron({ expanded, reduced }: { expanded: boolean; reduced: b
 }
 
 type ChoiceOptionRowProps = {
-  option: QuestionOption; text: string; secondary?: string; bilingual?: boolean;
+  option: QuestionOption; text: string; secondary?: string; bilingual?: boolean; compact?: boolean;
   selected: boolean; expected: boolean; showResult: boolean; editable: boolean;
   styles: RunnerStyles;
   onSelect: (optionKey: string) => 'correct' | 'wrong' | undefined;
 };
 
-const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary, bilingual, selected, expected, showResult, editable, styles, onSelect }: ChoiceOptionRowProps) {
+const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary, bilingual, compact, selected, expected, showResult, editable, styles, onSelect }: ChoiceOptionRowProps) {
   const { colors } = useTheme();
   const correct = showResult && expected;
   const wrong = showResult && selected && !expected;
@@ -226,15 +227,15 @@ const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary,
   const VerdictIcon = correct ? Check : X;
 
   return (
-    <Animated.View style={shakeStyle}>
+    <Animated.View style={[compact && styles.optionGridItem, shakeStyle]}>
       <PressableScale
         disabled={!editable}
         accessibilityState={{ selected }}
         accessibilityLabel={`${option.key}，${text}${secondary ? `，${secondary}` : ''}${correct ? '，正确答案' : wrong ? '，错误选项' : ''}`}
         onPress={handlePress}
-        style={styles.option}>
+        style={[styles.option, compact && styles.optionCompact]}>
         <Animated.View pointerEvents="none" style={[styles.optionHighlight, { borderColor: border, backgroundColor: tint }, optionHighlight]} />
-        <View style={styles.optionLine}>
+        <View style={[styles.optionLine, compact && styles.optionLineCompact]}>
           <Animated.View style={[styles.optionKeyBadge, highlighted && { backgroundColor: badgeFill }, badgeMotion]}>
             <Text style={[styles.optionKey, highlighted && { color: colors.onPrimary }]}>{option.key}</Text>
           </Animated.View>
@@ -1078,37 +1079,43 @@ export function NativeExamRunner({
               )}
               {question.stemVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
               {!!code?.body && <CodeCard code={code.body} lang={code.lang} />}
-              {isChoice ? (
-                <View style={styles.answers}>
-                  {(question.options ?? []).map((option) => {
-                    const key = normalizeChoice(option.key);
-                    const chinese = option.textZh?.trim();
-                    const english = option.textEn?.trim() || (chinese && chinese !== option.text.trim() ? option.text : undefined);
-                    const bilingualOption = isBilingual && lang === 'bi' && Boolean(english && chinese && english !== chinese);
-                    return (
-                      <ChoiceOptionRow
-                        key={option.key}
-                        option={option}
-                        text={bilingualOption && english ? english : localized(lang, option.text, english, chinese)}
-                        secondary={bilingualOption && english !== chinese ? chinese : undefined}
-                        bilingual={bilingualOption}
-                        selected={chosen.includes(key)}
-                        expected={expectedChoices.includes(key)}
-                        showResult={showResult && !question.answerUnconfirmed}
-                        editable={canEdit}
-                        styles={styles}
-                        onSelect={handleSelectOption}
-                      />
-                    );
-                  })}
-                  {practiceMultiple && pendingChoice !== undefined && (
-                    <PressableScale onPress={confirmMultipleChoice} disabled={!canEdit || !pendingChoice}
-                      style={[styles.action, styles.primary, (!canEdit || !pendingChoice) && styles.disabled]}>
-                      <Text style={styles.primaryText}>确认答案</Text>
-                    </PressableScale>
-                  )}
-                </View>
-              ) : (
+              {isChoice ? (() => {
+                const useTwoColumnOptions = width >= 350 && shouldUseTwoColumnOptions(question, isBilingual, lang);
+                return (
+                  <View style={styles.answers}>
+                    <View style={useTwoColumnOptions ? styles.answersGrid : styles.answers}>
+                      {(question.options ?? []).map((option) => {
+                        const key = normalizeChoice(option.key);
+                        const chinese = option.textZh?.trim();
+                        const english = option.textEn?.trim() || (chinese && chinese !== option.text.trim() ? option.text : undefined);
+                        const bilingualOption = isBilingual && lang === 'bi' && Boolean(english && chinese && english !== chinese);
+                        return (
+                          <ChoiceOptionRow
+                            key={option.key}
+                            option={option}
+                            text={bilingualOption && english ? english : localized(lang, option.text, english, chinese)}
+                            secondary={bilingualOption && english !== chinese ? chinese : undefined}
+                            bilingual={bilingualOption}
+                            compact={useTwoColumnOptions}
+                            selected={chosen.includes(key)}
+                            expected={expectedChoices.includes(key)}
+                            showResult={showResult && !question.answerUnconfirmed}
+                            editable={canEdit}
+                            styles={styles}
+                            onSelect={handleSelectOption}
+                          />
+                        );
+                      })}
+                    </View>
+                    {practiceMultiple && pendingChoice !== undefined && (
+                      <PressableScale onPress={confirmMultipleChoice} disabled={!canEdit || !pendingChoice}
+                        style={[styles.action, styles.primary, (!canEdit || !pendingChoice) && styles.disabled]}>
+                        <Text style={styles.primaryText}>确认答案</Text>
+                      </PressableScale>
+                    )}
+                  </View>
+                );
+              })() : (
                 <View style={styles.answers}>
                   <View style={styles.answerBox}>
                     {blanks?.length && values ? (
@@ -1137,7 +1144,7 @@ export function NativeExamRunner({
                       placeholderTextColor={colors.textSecondary}
                       multiline
                       editable={canEdit}
-                      style={styles.input}
+                      style={[styles.input, question.presentation?.layout === 'derivation' && styles.inputDerivation]}
                       value={answer}
                       onFocus={onInputFocus}
                       onChangeText={(value) => setAnswer(value, { defer: true })}
@@ -1341,8 +1348,12 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   stemSecondary: { color: colors.textSecondary, fontSize: 15, fontWeight: '400', lineHeight: 22 },
   questionImage: { width: '100%', height: 220, backgroundColor: colors.surface },
   answers: { gap: 10 },
+  answersGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  optionGridItem: { flexBasis: '48%', flexGrow: 1, minWidth: 140 },
   option: { minHeight: 54, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 15, backgroundColor: colors.surfaceSubtle, justifyContent: 'center', overflow: 'hidden' },
+  optionCompact: { minHeight: 52, paddingHorizontal: 12, paddingVertical: 12 },
   optionLine: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  optionLineCompact: { gap: 9 },
   optionHighlight: { ...StyleSheet.absoluteFill, borderRadius: 18, borderWidth: 1.5 },
   optionKeyBadge: {
     width: 28, height: 28, borderRadius: 14,
@@ -1355,6 +1366,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   optionSecondary: { color: colors.textSecondary, fontSize: 13.5, fontWeight: '400', lineHeight: 20 },
   wrongText: { color: colors.red },
   input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12, fontSize: 16, color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top' },
+  inputDerivation: { minHeight: 132 },
   answerBox: { borderRadius: 18, overflow: 'hidden' },
   blankFields: { gap: 8 },
   blankField: { flexDirection: 'row', alignItems: 'center', gap: 8 },

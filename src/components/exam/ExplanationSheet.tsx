@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 
-import type { PaperPassage, Question, SubjectiveGrade } from '@/api/tpaper';
+import type { PaperPassage, Question, StudyAnnotationColor, SubjectiveGrade } from '@/api/tpaper';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -9,7 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import type { PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
+import type { ThemeColors } from '@/theme/tokens';
 
+import { parseExplanationSections, type ExplanationTone } from './explanation-layout';
 import { MathRichText } from './MathContent';
 import { isLikelyCodeBlock, parseNativeInline } from './math-html';
 import { keepSlashTermsTogether, PassageCard } from './PassageCard';
@@ -31,11 +33,46 @@ function formatProse(text: string) {
   return parseNativeInline(text) === null ? text : keepSlashTermsTogether(text);
 }
 
+const HANDWRITTEN_FONT = Platform.select({
+  ios: 'Kaiti SC',
+  android: 'serif',
+  default: 'serif',
+});
+
+function annotationPalette(color: StudyAnnotationColor, colors: ThemeColors) {
+  switch (color) {
+    case 'orange':
+      return { accent: colors.orange, fill: colors.orangeSoft, border: colors.orangeBorder, tag: colors.orangeText };
+    case 'blue':
+      return { accent: colors.blueAccent, fill: colors.blueSoft, border: colors.blueBorder, tag: colors.blueText };
+    case 'red':
+      return { accent: colors.red, fill: colors.redSoft, border: colors.redBorder, tag: colors.redText };
+  }
+}
+
+function sectionPalette(tone: ExplanationTone, colors: ThemeColors) {
+  switch (tone) {
+    case 'blue':
+      return { accent: colors.blueAccent, fill: colors.blueSoft, title: colors.blueText };
+    case 'orange':
+      return { accent: colors.orange, fill: colors.orangeSoft, title: colors.orangeText };
+    case 'red':
+      return { accent: colors.red, fill: colors.redSoft, title: colors.redText };
+    case 'green':
+      return { accent: colors.green, fill: colors.greenSoft, title: colors.greenText };
+    case 'neutral':
+      return { accent: colors.border, fill: colors.surfaceSubtle, title: colors.ink };
+  }
+}
+
 export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score, paperId, paperTitle }: Props) {
   const { colors } = useTheme();
   if (!visible) return null;
 
-  const { answerUnconfirmed, answerVisualHtml, blanks, correctAnswer, explanation, explEn, explZh, passageHighlights, points } = question;
+  const {
+    annotations, answerUnconfirmed, answerVisualHtml, blanks, correctAnswer,
+    explanation, explEn, explZh, passageHighlights, points,
+  } = question;
   const reference = answerUnconfirmed ? '' : [correctAnswer].flat().join('、') || blanks?.map(
     (blank, index) => `${blank.label?.trim() || `第 ${index + 1} 空`}：${blank.display || blank.accepted?.join(' / ') || ''}`,
   ).join('\n') || '';
@@ -45,10 +82,13 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
   const analysis = language === 'en' ? english || original || chinese
     : language === 'zh' ? chinese || original || english
     : [...new Set([english || original, chinese || original].filter(Boolean))].join('\n\n');
+  const sections = parseExplanationSections(analysis ?? '');
+  const structuredSections = sections.some((section) => Boolean(section.title));
   const paragraphs = analysis && parseNativeInline(analysis) !== null && !isLikelyCodeBlock(analysis)
     ? analysis.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/)
     : [analysis];
   const proseStyle = [styles.prose, { color: colors.ink }];
+  const handwrittenStyle = [styles.handwritten, { color: colors.ink }];
   const referenceIsCode = isLikelyCodeBlock(reference);
   const compactReference = answerUnconfirmed || (!referenceIsCode && reference.length <= 32 && !reference.includes('\n') && parseNativeInline(reference) !== null);
 
@@ -67,13 +107,54 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
                 text={formatProse(reference)} />}
           </Card>
         )}
+        {!!annotations?.length && (
+          <View style={styles.annotationsGroup}>
+            {annotations.map((note, index) => {
+              const palette = annotationPalette(note.color, colors);
+              return (
+                <View
+                  key={`${note.color}-${index}`}
+                  style={[
+                    styles.annotationCard,
+                    { backgroundColor: palette.fill, borderColor: palette.border, borderLeftColor: palette.accent },
+                  ]}>
+                  <View style={[styles.annotationTag, { backgroundColor: colors.canvas }]}>
+                    <Text style={[styles.annotationTagText, { color: palette.tag }]}>{note.label}</Text>
+                  </View>
+                  <MathRichText interactive style={handwrittenStyle} text={formatProse(note.text)} />
+                </View>
+              );
+            })}
+          </View>
+        )}
         {!!analysis && (
           <Card className="gap-2 p-3">
             <CardHeader><CardTitle className="text-sm">题目解析</CardTitle></CardHeader>
-            <CardContent className="gap-2">
-              {paragraphs.map((paragraph, index) => paragraph && (
-                <MathRichText key={index} interactive style={proseStyle} text={formatProse(paragraph)} />
-              ))}
+            <CardContent className="gap-2.5">
+              {structuredSections
+                ? sections.map((section, index) => {
+                    const palette = sectionPalette(section.tone, colors);
+                    return (
+                      <View
+                        key={`${section.title ?? 'section'}-${index}`}
+                        style={[
+                          styles.sectionBlock,
+                          { borderLeftColor: palette.accent, backgroundColor: section.tone === 'neutral' ? 'transparent' : colors.surfaceSubtle },
+                        ]}>
+                        {!!section.title && (
+                          <View style={[styles.sectionPill, { backgroundColor: palette.fill }]}>
+                            <Text style={[styles.sectionTitle, { color: palette.title }]}>{section.title}</Text>
+                          </View>
+                        )}
+                        {!!section.body && (
+                          <MathRichText interactive style={proseStyle} text={formatProse(section.body)} />
+                        )}
+                      </View>
+                    );
+                  })
+                : paragraphs.map((paragraph, index) => paragraph && (
+                    <MathRichText key={index} interactive style={proseStyle} text={formatProse(paragraph)} />
+                  ))}
             </CardContent>
           </Card>
         )}
@@ -130,7 +211,44 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
-  prose: { fontSize: 15, lineHeight: 23 },
+  prose: { fontSize: 15, lineHeight: 24 },
+  handwritten: {
+    fontFamily: HANDWRITTEN_FONT,
+    fontStyle: 'italic',
+    fontSize: 15.5,
+    lineHeight: 24,
+  },
+  annotationsGroup: { gap: 8 },
+  annotationCard: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: 3.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 5,
+  },
+  annotationTag: {
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  annotationTagText: { fontSize: 11.5, fontWeight: '700' },
+  sectionBlock: {
+    borderLeftWidth: 3,
+    borderRadius: 8,
+    paddingLeft: 10,
+    paddingRight: 8,
+    paddingVertical: 8,
+    gap: 5,
+  },
+  sectionPill: {
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  sectionTitle: { fontSize: 12, fontWeight: '700' },
   reference: { flexShrink: 1, textAlign: 'right', fontWeight: '700' },
   reportRow: { paddingTop: 4, alignItems: 'center' },
 });

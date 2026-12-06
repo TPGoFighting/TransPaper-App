@@ -111,3 +111,42 @@ test('counts confirmed multi-select points alongside single choice and skips unc
   assert.equal(isCorrectChoice(questions[1], 'A,A'), false);
   assert.equal(isCorrectChoice(questions[3], 'A'), false);
 });
+
+test('adaptive presentation grid and explanation section parser classify pedagogy cleanly', () => {
+  const { shouldUseTwoColumnOptions, parseExplanationSections } = require('../src/components/exam/explanation-layout.ts');
+  const shortChoice = {
+    id: 1,
+    type: 'single-choice',
+    section: '一',
+    question: '1+1=?',
+    options: [
+      { key: 'A', text: '$0$' },
+      { key: 'B', text: '$1$' },
+      { key: 'C', text: '$2$' },
+      { key: 'D', text: '$4$' },
+    ],
+    correctAnswer: 'C',
+    explanation: '',
+    points: 2,
+  };
+  assert.equal(shouldUseTwoColumnOptions(shortChoice, false, 'zh'), true);
+  assert.equal(shouldUseTwoColumnOptions({ ...shortChoice, presentation: { optionColumns: 1 } }, false, 'zh'), false);
+  assert.equal(shouldUseTwoColumnOptions({
+    ...shortChoice,
+    options: [
+      { key: 'A', text: 'This is a long English option', textZh: '这是一个比较长的双语选项说明文字' },
+      { key: 'B', text: 'Another long option here', textZh: '另一个选项说明' },
+    ],
+  }, true, 'bi'), false);
+
+  const sections = parseExplanationSections(
+    '【考查知识点】导数定义\n\n【逐步推理】先化简增量比。\n\n【常见错误】忽略无穷小高阶项。\n\n【结论】选 C。',
+  );
+  assert.deepEqual(sections.map(({ title, tone }) => ({ title, tone })), [
+    { title: '考查知识点', tone: 'blue' },
+    { title: '逐步推理', tone: 'orange' },
+    { title: '常见错误', tone: 'red' },
+    { title: '结论', tone: 'green' },
+  ]);
+  assert.deepEqual(parseExplanationSections('```py\nprint(1)\n```'), [{ tone: 'neutral', body: '```py\nprint(1)\n```' }]);
+});

@@ -271,6 +271,8 @@ export function enrichPaperFromHtml(paper: SamplePaper, html?: string): SamplePa
       blanks: extra?.blanks ?? question.blanks,
       passageId: extra?.passageId ?? question.passageId,
       passageHighlights: extra?.passageHighlights ?? question.passageHighlights,
+      presentation: extra?.presentation ?? question.presentation,
+      annotations: extra?.annotations ?? question.annotations,
     };
   });
   const passages = data?.passages ? { ...paper.passages, ...data.passages } : paper.passages;
