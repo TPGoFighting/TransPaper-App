@@ -1,4 +1,4 @@
-import type { expoClient } from '@better-auth/expo/client';
+import { emailOTPClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { requireOptionalNativeModule } from 'expo';
 
@@ -23,5 +23,8 @@ const expoAuth = hasExpoAuthDeps ? require('@better-auth/expo/client') as typeof
 
 export const authClient = createAuthClient({
   baseURL: BASE_URL,
-  plugins: (expoAuth ? [expoAuth.expoClient({ scheme: 'tpaper', storagePrefix: 'tpaper', storage })] : []) as [ReturnType<typeof expoClient>],
+  plugins: [
+    emailOTPClient(),
+    ...(expoAuth ? [expoAuth.expoClient({ scheme: 'tpaper', storagePrefix: 'tpaper', storage })] : []),
+  ],
 });

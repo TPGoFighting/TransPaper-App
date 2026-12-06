@@ -13,7 +13,7 @@ type Profile = Partial<ProfileDetails> & {
   membershipTier?: string;
   credits?: number;
 };
-type Provider = 'github' | 'google';
+type Provider = 'emailOtp' | 'github' | 'google';
 type Providers = Record<Provider, boolean>;
 
 async function authedFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -57,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { data: session, isPending: pending } = authClient.useSession();
   const userId = session?.user.id;
   const [storedProfile, setProfile] = useState<{ userId: string; data: Profile } | null>(null);
-  const [providers, setProviders] = useState<Providers>({ github: false, google: false });
+  const [providers, setProviders] = useState<Providers>({ emailOtp: false, github: false, google: false });
   const request = useRef(0);
   const prevUserId = useRef<string | undefined | null>(null);
 
@@ -93,7 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!response.ok) return;
       const json = await response.json();
       const values = json.providers ?? json;
-      setProviders({ github: isEnabled(values, 'github'), google: isEnabled(values, 'google') });
+      setProviders({
+        emailOtp: isEnabled(values, 'emailOtp'),
+        github: isEnabled(values, 'github'),
+        google: isEnabled(values, 'google'),
+      });
     }).catch(() => {});
     return () => controller.abort();
   }, []);
