@@ -79,7 +79,6 @@ export function ExamPortal({
     opacity: reduced ? 1 : 0.72 + entrance.get() * 0.28,
     transform: [
       { translateY: reduced ? 0 : interpolate(offset.get(), [0, 240], [0, -15], Extrapolation.CLAMP) },
-      { scale: reduced ? 1 : 1.05 - entrance.get() * 0.05 },
     ],
   }));
   const closeMenu = useCallback(() => setOpen(false), [setOpen]);
@@ -135,7 +134,7 @@ export function ExamPortal({
         contentContainerStyle={[styles.content, { paddingBottom: bottom + 24 }]}>
         <View style={[styles.prism, { borderColor: colors.glassBorder, backgroundColor: isDark ? '#0D1017' : '#EAEFF8' }]} accessible={false} aria-hidden>
           <Animated.View style={[styles.prismArt, prismMotion]}>
-            <Image source={isDark ? prismDark : prism} style={StyleSheet.absoluteFill} contentFit="cover" />
+            <Image source={isDark ? prismDark : prism} cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} contentFit="cover" />
           </Animated.View>
         </View>
 
@@ -148,7 +147,7 @@ export function ExamPortal({
         </View>
 
         <View className="flex-row items-center rounded-[20px] bg-surface-subtle px-2 py-4"
-          style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.heroGlassBorder }}>
+          style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.heroGlassBorder, borderCurve: 'continuous' }}>
           {stats.map(({ label, value }, index) => (
             <Fragment key={label}>
               {index > 0 && <View style={{ width: StyleSheet.hairlineWidth, height: 26, backgroundColor: colors.border }} />}
@@ -227,7 +226,7 @@ export function ExamPortal({
 
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 12, gap: 20 },
-  prism: { height: 132, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  prism: { height: 132, borderRadius: 22, borderCurve: 'continuous', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   prismArt: { position: 'absolute', left: 0, right: 0, top: 0, bottom: -16 },
   scroll: { flex: 1 },
   sheetContent: { paddingHorizontal: 24, paddingBottom: 16 },

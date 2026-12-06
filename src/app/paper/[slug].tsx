@@ -5,6 +5,8 @@ import { BackHandler, Alert, Keyboard, Platform, Share, StyleSheet, Text, View }
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BASE_URL, fetchPaperDetail, type PaperSummary, type SamplePaper } from '@/api/tpaper';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { GlassSurface } from '@/components/apple/GlassSurface';
 import { getAnsweredChoiceScore } from '@/components/exam/choice-answers';
 import { ExamPortal } from '@/components/exam/ExamPortal';
 import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRunner';
@@ -45,7 +47,7 @@ function PaperScreen({
 }: {
   slug?: string; directMode?: ExamMode; directReview: boolean; directStarred: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
   const { session: authSession } = useAuth();
@@ -351,23 +353,44 @@ function PaperScreen({
     <View style={styles.screen}>
       <SafeAreaView style={styles.fill} edges={['top', 'left', 'right']}>
         <View style={[styles.toolbar, showRunnerToolbar && styles.runnerToolbar]}>
-          <PressableScale accessibilityLabel="返回" style={styles.icon} hitSlop={4} onPress={() => {
+          <PressableScale accessibilityLabel="返回" style={styles.iconTouch} onPress={() => {
             if (exitRunner()) return;
             if (router.canGoBack()) router.back();
             else router.replace('/');
           }}>
-            <ChevronLeft size={21} color={colors.ink} />
+            <GlassSurface
+              glassStyle="regular"
+              interactive
+              fallbackColor={colors.surface}
+              fallbackBorderColor={isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.10)'}
+              style={styles.icon}>
+              <AppIcon sf="chevron.left" fallback={ChevronLeft} size={20} weight="semibold" color={colors.ink} />
+            </GlassSurface>
           </PressableScale>
           {showRunnerToolbar && <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>作答</Text>}
           {showRunnerToolbar ? (
-            <PressableScale accessibilityLabel="分享试卷链接" style={styles.icon} hitSlop={4}
+            <PressableScale accessibilityLabel="分享试卷链接" style={styles.iconTouch}
               onPress={() => void shareLink()} disabled={!paper || sharing}>
-              <Share2 size={17} color={paper && !sharing ? colors.ink : colors.textMuted} />
+              <GlassSurface
+                glassStyle="regular"
+                interactive
+                fallbackColor={colors.surface}
+                fallbackBorderColor={isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.10)'}
+                style={styles.icon}>
+                <AppIcon sf="square.and.arrow.up" fallback={Share2} size={17} color={paper && !sharing ? colors.ink : colors.textMuted} />
+              </GlassSurface>
             </PressableScale>
           ) : portalReady && (
             <PressableScale accessibilityLabel="试卷更多操作" accessibilityState={{ expanded: portalMenuOpen }}
-              style={styles.icon} hitSlop={4} onPress={() => setPortalMenuOpen(true)}>
-              <Ellipsis size={19} color={colors.ink} />
+              style={styles.iconTouch} onPress={() => setPortalMenuOpen(true)}>
+              <GlassSurface
+                glassStyle="regular"
+                interactive
+                fallbackColor={colors.surface}
+                fallbackBorderColor={isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.10)'}
+                style={styles.icon}>
+                <AppIcon sf="ellipsis" fallback={Ellipsis} size={19} color={colors.ink} />
+              </GlassSurface>
             </PressableScale>
           )}
         </View>
@@ -462,9 +485,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   toolbar: { width: '100%', maxWidth: 640, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 56, gap: 4, paddingHorizontal: 24 },
   runnerToolbar: { paddingHorizontal: 20 },
   title: { flex: 1, minWidth: 0, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
+  iconTouch: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22 },
   icon: {
-    width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden',
-    backgroundColor: colors.surfaceSubtle, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    width: 44, height: 44, borderRadius: 22, overflow: 'hidden',
     alignItems: 'center', justifyContent: 'center',
   },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, padding: 16 },

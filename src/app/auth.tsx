@@ -196,7 +196,7 @@ export default function AuthScreen() {
 
 const styles = StyleSheet.create({
   heroFrame: {
-    width: '100%', aspectRatio: 16 / 9, maxHeight: 164, borderRadius: 20, borderCurve: 'continuous',
+    width: '100%', height: 164, borderRadius: 20, borderCurve: 'continuous',
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   heroImage: { width: '100%', height: '100%' },

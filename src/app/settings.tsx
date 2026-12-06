@@ -487,13 +487,13 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   scaleTrack: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 40, position: 'relative',
+    flex: 1, flexDirection: 'row', alignItems: 'center', height: 44, position: 'relative',
   },
   scaleRail: {
-    position: 'absolute', left: 10, right: 10, height: 2, borderRadius: 1,
+    position: 'absolute', left: '5.5%', right: '5.5%', height: 2, borderRadius: 1,
   },
   scaleStopTouch: {
-    width: 26, height: 40, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minWidth: 0, height: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',
   },
   scaleDot: {
     width: 8, height: 8, borderRadius: 4,

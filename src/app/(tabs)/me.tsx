@@ -79,9 +79,12 @@ export default function MeScreen() {
 
   const imageUrl = user?.image;
   const avatar = (
-    <Image source={imageUrl && failedAvatar !== imageUrl ? imageUrl : (isDark ? portraitDark : portrait)}
-      style={[styles.avatar, { borderColor: colors.glassBorder }]} contentFit="cover"
-      onError={imageUrl ? () => setFailedAvatar(imageUrl) : undefined} />
+    <View style={[styles.avatarWrap, { borderColor: colors.glassBorder, backgroundColor: colors.surfaceSubtle }]}>
+      <Image source={imageUrl && failedAvatar !== imageUrl ? imageUrl : (isDark ? portraitDark : portrait)}
+        cachePolicy="memory-disk" transition={0}
+        style={styles.avatar} contentFit="cover"
+        onError={imageUrl ? () => setFailedAvatar(imageUrl) : undefined} />
+    </View>
   );
 
   return (
@@ -223,5 +226,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
   },
-  avatar: { width: 64, height: 64, borderRadius: 32, borderWidth: StyleSheet.hairlineWidth },
+  avatarWrap: { width: 64, height: 64, borderRadius: 32, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  avatar: { width: '100%', height: '100%' },
 });

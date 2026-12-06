@@ -311,7 +311,11 @@ export default function WorkbenchScreen() {
           <View style={styles.typeOverlay}>
             <View style={styles.titleCol}>
               <Text style={typography.eyebrow} className="text-blue-text">
-                {heroPaper.subject?.trim() || (isContinuing ? '正在作答' : '推荐练习')}
+                {(() => {
+                  const subject = heroPaper.subject?.trim();
+                  if (subject && subject !== heroLine1.trim() && subject !== heroPaper.title.trim()) return subject;
+                  return isContinuing ? '正在作答' : '推荐练习';
+                })()}
               </Text>
               <View accessibilityRole="header">
                 <Text numberOfLines={heroLine2 ? 1 : 2}

@@ -445,9 +445,11 @@ export default function LibraryScreen() {
 
             return (
               <View style={styles.emptyStage}>
-                <Animated.View style={[styles.emptyArtWrap, { backgroundColor: colors.canvas }, emptyArtStyle]}>
-                  <Image source={emptyStylus} cachePolicy="memory-disk" contentFit="cover" style={styles.emptyArtImage} accessible={false} />
-                  {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
+                <Animated.View style={emptyArtStyle}>
+                  <View style={[styles.emptyArtWrap, { backgroundColor: colors.canvas }]}>
+                    <Image source={emptyStylus} cachePolicy="memory-disk" transition={0} contentFit="cover" style={styles.emptyArtImage} accessible={false} />
+                    {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
+                  </View>
                 </Animated.View>
                 <Text
                   accessibilityRole={emptyError ? 'alert' : undefined}
