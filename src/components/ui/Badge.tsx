@@ -40,10 +40,10 @@ const badgeTextVariants = cva('text-[11px] leading-[14px] font-semibold', {
 
 type BadgeProps = ComponentPropsWithRef<typeof View> & VariantProps<typeof badgeVariants>;
 
-export function Badge({ variant, className, children, ...props }: BadgeProps) {
+export function Badge({ variant, className, children, style, ...props }: BadgeProps) {
   return (
     <TextClassContext.Provider value={badgeTextVariants({ variant })}>
-      <View {...props} className={cn(badgeVariants({ variant }), className)}>
+      <View {...props} className={cn(badgeVariants({ variant }), className)} style={[{ borderCurve: 'continuous' }, style]}>
         {children}
       </View>
     </TextClassContext.Provider>

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { Check, Flame } from 'lucide-react-native';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming,
@@ -38,7 +38,15 @@ function Spark({ index, progress, color }: { index: number; progress: SharedValu
   return <Animated.View pointerEvents="none" style={[{ position: 'absolute', width: 5, height: 5, borderRadius: 3, backgroundColor: color }, motion]} />;
 }
 
-export function StreakSparkCard() {
+export function StreakSparkCard({
+  icon,
+  isLast = false,
+  insetDivider = false,
+}: {
+  icon?: ReactNode;
+  isLast?: boolean;
+  insetDivider?: boolean;
+} = {}) {
   const { colors } = useTheme();
   const { session, authedFetch } = useAuth();
   const { showToast } = useToast();
@@ -210,11 +218,19 @@ export function StreakSparkCard() {
   }, []);
   return (
     <>
-      <DirectoryRow label="连续学习" detail={streakText} expanded={open} onPress={() => {
-        setSelectedDate(undefined);
-        loadSummary();
-        setOpen(true);
-      }} />
+      <DirectoryRow
+        label="连续学习"
+        detail={streakText}
+        expanded={open}
+        icon={icon}
+        isLast={isLast}
+        insetDivider={insetDivider}
+        onPress={() => {
+          setSelectedDate(undefined);
+          loadSummary();
+          setOpen(true);
+        }}
+      />
       <DragSheet visible={open} title="连续学习" height={378} onClose={close}>
         <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
           <View style={styles.flame} accessible={false}>
@@ -270,5 +286,5 @@ export function StreakSparkCard() {
 const styles = StyleSheet.create({
   sheetContent: { paddingHorizontal: 24, paddingBottom: 16, gap: 14 },
   flame: { width: 62, height: 62, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-  day: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2, borderWidth: 1, borderRadius: 999 },
+  day: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2, borderWidth: 1, borderRadius: 999, borderCurve: 'continuous' },
 });

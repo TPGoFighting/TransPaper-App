@@ -10,8 +10,8 @@ type Props = Omit<PressableProps, 'style' | 'android_ripple'> & {
   style?: StyleProp<ViewStyle>;
 };
 
-const pressReleaseSpring = { duration: 240, dampingRatio: 0.94 };
-const pressInTiming = { duration: 90, easing: EASE_OUT };
+const pressReleaseSpring = { duration: 260, dampingRatio: 0.96 };
+const pressInTiming = { duration: 75, easing: EASE_OUT };
 const OUTER_STYLE_KEYS = new Set([
   'alignSelf', 'aspectRatio', 'flex', 'flexBasis', 'flexGrow', 'flexShrink',
   'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight',
@@ -44,8 +44,8 @@ export function PressableScale({
   const pressMotion = useAnimatedStyle(() => {
     const p = disabled || reducedMotion ? 0 : pressed.get();
     return {
-      opacity: 1 - p * 0.08,
-      transform: [{ scale: 1 - p * 0.025 }],
+      opacity: 1 - p * 0.12,
+      transform: [{ scale: 1 - p * 0.024 }],
     };
   });
   const { colors } = useTheme();

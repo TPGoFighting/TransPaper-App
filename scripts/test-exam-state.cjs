@@ -176,7 +176,7 @@ test('typography scaling clamps, steps cleanly, and resolves cross-platform font
   assert.equal(resolveAppFontFamily('serif', 'android'), 'serif');
   assert.equal(resolveAppFontFamily('compact', 'android'), 'sans-serif-condensed');
   assert.equal(resolveAppFontFamily('mono', 'android'), 'monospace');
-  assert.deepEqual(extractTailwindFontSize('text-sm font-medium'), { fontSize: 13, lineHeight: 19 });
+  assert.deepEqual(extractTailwindFontSize('text-sm font-medium'), { fontSize: 14, lineHeight: 20 });
   assert.deepEqual(extractTailwindFontSize('text-ink text-[15.5px] font-bold'), { fontSize: 15.5 });
 });
 

@@ -16,6 +16,7 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { AppIcon } from '@/components/apple/AppIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
@@ -102,7 +103,7 @@ export function UpdateDialog({ visible, onDismiss, children }: { visible: boolea
         <SafeAreaView style={styles.screen}>
           <ScrollView contentContainerClassName="grow items-center justify-center px-6 py-5" style={styles.screen}>
             <Animated.View accessibilityViewIsModal pointerEvents={visible ? 'auto' : 'none'} style={[styles.frame, zoom]}>
-              <Card className="rounded-3xl px-5 py-5 shadow-sm">{children}</Card>
+              <Card className="rounded-[28px] px-5 py-5 shadow-sm">{children}</Card>
             </Animated.View>
           </ScrollView>
         </SafeAreaView>
@@ -119,6 +120,7 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
   const downloading = status === 'downloading';
   const content = copy[lastStatus];
   const Icon = lastStatus === 'error' ? CircleAlert : lastStatus === 'ready' ? CircleCheck : ArrowDownToLine;
+  const sfIcon = lastStatus === 'error' ? 'exclamationmark.triangle.fill' : lastStatus === 'ready' ? 'checkmark.circle.fill' : 'arrow.down.circle.fill';
   const reduced = useReducedMotion();
   const fill = useSharedValue(0);
   const trackWidth = useSharedValue(0);
@@ -156,10 +158,10 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
   return (
     <UpdateDialog visible={visible} onDismiss={onDismiss}>
       <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className={`size-12 items-center justify-center rounded-2xl ${lastStatus === 'error' ? 'bg-red-soft' : 'bg-blue-soft'}`}>
-          <Icon size={24} color={lastStatus === 'error' ? colors.red : colors.blueAccent} />
+        <View className={`size-12 items-center justify-center rounded-2xl ${lastStatus === 'error' ? 'bg-red-soft' : 'bg-blue-soft'}`} style={{ borderCurve: 'continuous' }}>
+          <AppIcon sf={sfIcon} fallback={Icon} size={24} color={lastStatus === 'error' ? colors.red : colors.blueAccent} />
         </View>
-        <Badge variant="blue" className="self-center"><Text>在线更新</Text></Badge>
+        <Badge variant="blue" className="self-center rounded-full"><Text>在线更新</Text></Badge>
       </View>
       <View className="gap-1">
         <CardTitle className="text-2xl font-bold">{content.title}</CardTitle>
@@ -186,10 +188,10 @@ export function OtaUpdateModal({ status, progress, errorMessage, onConfirm, onDi
         </View>
       )}
       <View className="gap-2">
-        <Button className="h-auto py-3" disabled={lastStatus === 'downloading'} onPress={() => void onConfirm()}>
+        <Button size="lg" className="rounded-full" disabled={lastStatus === 'downloading'} onPress={() => void onConfirm()}>
           <Text className="text-center">{content.primary}</Text>
         </Button>
-        <Button variant="ghost" onPress={onDismiss}>
+        <Button variant="ghost" className="rounded-full" onPress={onDismiss}>
           <Text className="text-text-secondary">{lastStatus === 'ready' ? '稍后重启' : '稍后再说'}</Text>
         </Button>
       </View>

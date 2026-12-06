@@ -22,11 +22,11 @@ type Props<T extends string> = {
   compact?: boolean;
 };
 
-const spring = { duration: 280, dampingRatio: 0.96 };
+const spring = { duration: 280, dampingRatio: 0.95 };
 
 export function SegmentedControl<T extends string>({ options, value, onChange, disabled, compact = false }: Props<T>) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [layouts, setLayouts] = useState(() => new Map<T, SegmentLayout>());
   const reducedMotion = useReducedMotion();
   const position = useSharedValue(0);
@@ -90,11 +90,12 @@ export function SegmentedControl<T extends string>({ options, value, onChange, d
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create({
   track: {
     flexDirection: 'row',
     padding: 3,
     borderRadius: radii.pill,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.glassBorder,
     backgroundColor: colors.surfaceSubtle,
@@ -109,25 +110,27 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     borderColor: colors.glassBorder,
     ...(Platform.OS !== 'android' && {
       shadowColor: colors.scrim,
-      shadowOpacity: 0.08,
+      shadowOpacity: isDark ? 0.25 : 0.08,
       shadowRadius: 4,
       shadowOffset: { width: 0, height: 1 },
     }),
     borderRadius: radii.pill,
+    borderCurve: 'continuous',
   },
   segment: {
     flex: 1,
     zIndex: 1,
     borderRadius: radii.pill,
-    minHeight: 44,
+    borderCurve: 'continuous',
+    minHeight: 42,
     paddingHorizontal: spacing.xs,
     paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13, fontWeight: '500' },
+  label: { color: colors.textSecondary, textAlign: 'center', fontSize: 13.5, fontWeight: '500' },
   trackCompact: { padding: 2 },
   sliderCompact: { top: 2, bottom: 2 },
-  segmentCompact: { minHeight: 34, paddingHorizontal: 4 },
+  segmentCompact: { minHeight: 36, paddingHorizontal: 4 },
   labelCompact: { fontSize: 12.5 },
 });

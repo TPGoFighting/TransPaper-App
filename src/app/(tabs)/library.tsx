@@ -16,6 +16,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { fetchPapers, getCachedPapersSync, loadOfflinePapers, type PaperSummary } from '@/api/tpaper';
 import { getPaperSchool, PaperCard } from '@/components/PaperCard';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { GlassSurface } from '@/components/apple/GlassSurface';
 import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -348,18 +350,25 @@ export default function LibraryScreen() {
           )}
         </View>
         <PressableScale
-          style={[styles.utility, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+          style={styles.utilityTouch}
           accessibilityLabel={activeFilterCount ? '筛选，已启用 ' + activeFilterCount + ' 项' : '筛选'}
           accessibilityState={{ expanded: filterOpen }}
-          hitSlop={4} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
-          <SlidersHorizontal color={colors.ink} size={17} />
-          {activeFilterCount > 0 && <View className="absolute top-0 right-0 size-2.5 rounded-full bg-blue-accent" />}
+          onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
+          <GlassSurface
+            glassStyle="regular"
+            interactive
+            fallbackColor={colors.surfaceSubtle}
+            fallbackBorderColor={colors.border}
+            style={styles.utility}>
+            <AppIcon sf="line.3.horizontal.decrease" fallback={SlidersHorizontal} color={colors.ink} size={18} />
+          </GlassSurface>
+          {activeFilterCount > 0 && <View className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-blue-accent" />}
         </PressableScale>
       </View>
       {showControls && (
         <>
           <View className="relative justify-center rounded-full bg-surface-subtle"
-            style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder }}>
+            style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, borderCurve: 'continuous' }}>
             <Input
               accessibilityLabel="搜索试卷"
               placeholder="搜索试卷"
@@ -370,12 +379,12 @@ export default function LibraryScreen() {
               className={'min-h-11 rounded-full border-0 bg-transparent pl-10 ' + (query ? 'pr-12' : 'pr-4')}
             />
             <View pointerEvents="none" className="absolute left-3.5">
-              <Search color={colors.textSecondary} size={17} />
+              <AppIcon sf="magnifyingglass" fallback={Search} color={colors.textSecondary} size={17} />
             </View>
             {!!query && (
               <Button variant="ghost" size="icon" className="absolute right-0.5 rounded-full"
                 accessibilityLabel="清空搜索" onPress={() => setQuery('')}>
-                <X color={colors.textSecondary} size={17} />
+                <AppIcon sf="xmark.circle.fill" fallback={X} color={colors.textSecondary} size={17} />
               </Button>
             )}
           </View>
@@ -446,7 +455,7 @@ export default function LibraryScreen() {
                   className={emptyError ? 'text-center text-red-text' : 'text-center'}>
                   {headline}
                 </Text>
-                <Button size="sm" className="rounded-full px-6" onPress={onPrimary}>
+                <Button className="min-h-[44px] rounded-full px-6" onPress={onPrimary}>
                   <Text>{primaryLabel}</Text>
                 </Button>
                 {!emptyError && !hasFilters && (
@@ -494,10 +503,11 @@ export default function LibraryScreen() {
 
 const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
-  editorialTitle: { fontSize: 24, lineHeight: 32, fontWeight: '500', letterSpacing: -0.4 },
-  utility: { width: 36, height: 36, minWidth: 36, minHeight: 36, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  editorialTitle: { fontSize: 28, lineHeight: 34, fontWeight: '600', letterSpacing: -0.4 },
+  utilityTouch: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22 },
+  utility: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   emptyStage: { alignItems: 'center', paddingTop: 48, paddingBottom: 24, gap: 20 },
-  emptyArtWrap: { width: 152, height: 152, borderRadius: 36, overflow: 'hidden' },
+  emptyArtWrap: { width: 152, height: 152, borderRadius: 36, borderCurve: 'continuous', overflow: 'hidden' },
   emptyArtImage: { width: '100%', height: '100%' },
   emptyDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
   emptyHeadline: { fontSize: 21, lineHeight: 30, fontWeight: '500', letterSpacing: -0.3 },

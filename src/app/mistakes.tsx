@@ -6,9 +6,10 @@ import { StyleSheet, View } from 'react-native';
 
 import { fetchPapers, getCachedPapersSync, loadOfflinePapers, type PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
-import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { AccountScreen, ActionButton, GroupedSection } from '@/components/me/AccountUI';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
-import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
+import { Card, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
@@ -123,7 +124,7 @@ export default function MistakesScreen() {
   }, []);
 
   return (
-    <AccountScreen title="错题与收藏">
+    <AccountScreen title="错题与收藏" grouped>
       <SegmentedControl options={tabs} value={tab} onChange={setTab} />
 
       {loading && papers === null && (
@@ -146,7 +147,7 @@ export default function MistakesScreen() {
       )}
 
       {!failed && !(loading && papers === null) && activeList.length === 0 && (
-        <Card className="items-center rounded-3xl p-4">
+        <Card className="items-center rounded-[24px] p-5">
           <View style={[styles.emptyArtFrame, {
             borderColor: colors.glassBorder,
             backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
@@ -154,23 +155,16 @@ export default function MistakesScreen() {
             <Image source={emptyStylus} style={styles.emptyArtImage} contentFit="cover" accessible={false} />
             {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
           </View>
-          <View className="gap-1">
-            <CardTitle className="text-center">{tab === 'wrong' ? '暂无错题记录' : '暂无收藏题目'}</CardTitle>
-            <CardDescription className="text-center">
-              {tab === 'wrong' ? '作答中的错题会自动收录到这里。' : '刷题时点击星标收藏重点题目。'}
-            </CardDescription>
-          </View>
+          <CardTitle className="text-center">{tab === 'wrong' ? '暂无错题记录' : '暂无收藏题目'}</CardTitle>
           <ActionButton label="前往试卷库" onPress={() => router.push('/library')} />
         </Card>
       )}
 
       {!failed && activeList.length > 0 && (
-        <View className="gap-1">
-          <Text className="text-xs text-text-secondary tabular-nums">
-            {tab === 'wrong'
-              ? `共 ${totalWrong} 道错题 · ${wrongPapers.length} 份试卷`
-              : `共收藏 ${totalStarred} 题 · ${starredPapers.length} 份试卷`}
-          </Text>
+        <GroupedSection
+          title={tab === 'wrong'
+            ? `共 ${totalWrong} 道错题 · ${wrongPapers.length} 份试卷`
+            : `共收藏 ${totalStarred} 题 · ${starredPapers.length} 份试卷`}>
           {tab === 'wrong'
             ? wrongPapers.map((paper) => (
               <PaperCard
@@ -184,7 +178,7 @@ export default function MistakesScreen() {
               const starredCount = progress[paper.id]?.starred ?? 0;
               const footer = (
                 <View className="flex-row items-center gap-1.5">
-                  <Star size={12.5} color={colors.yellow} fill={colors.yellow} />
+                  <AppIcon sf="star.fill" fallback={Star} size={13} color={colors.orange} />
                   <Text className="flex-1 text-xs text-text-secondary tabular-nums">已收藏 {starredCount} 题</Text>
                 </View>
               );
@@ -198,7 +192,7 @@ export default function MistakesScreen() {
                 />
               );
             })}
-        </View>
+        </GroupedSection>
       )}
     </AccountScreen>
   );
@@ -206,7 +200,7 @@ export default function MistakesScreen() {
 
 const styles = StyleSheet.create({
   emptyArtFrame: {
-    width: 112, height: 112, borderRadius: 28,
+    width: 112, height: 112, borderRadius: 28, borderCurve: 'continuous',
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   emptyArtImage: { width: '100%', height: '100%' },

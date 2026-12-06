@@ -72,12 +72,12 @@ export function resolveWebFontFamily(preset: FontPreset): string {
 }
 
 const TAILWIND_FONT_SIZE_MAP: Readonly<Record<string, { fontSize: number; lineHeight?: number }>> = {
-  'text-xs': { fontSize: 11.5, lineHeight: 16 },
-  'text-sm': { fontSize: 13, lineHeight: 19 },
-  'text-base': { fontSize: 14.5, lineHeight: 21 },
-  'text-lg': { fontSize: 16.5, lineHeight: 24 },
-  'text-xl': { fontSize: 18.5, lineHeight: 26 },
-  'text-2xl': { fontSize: 22, lineHeight: 30 },
+  'text-xs': { fontSize: 12, lineHeight: 16 },
+  'text-sm': { fontSize: 14, lineHeight: 20 },
+  'text-base': { fontSize: 16, lineHeight: 22 },
+  'text-lg': { fontSize: 17, lineHeight: 22 },
+  'text-xl': { fontSize: 20, lineHeight: 25 },
+  'text-2xl': { fontSize: 22, lineHeight: 28 },
 };
 
 export function extractTailwindFontSize(className?: string): { fontSize: number; lineHeight?: number } | undefined {

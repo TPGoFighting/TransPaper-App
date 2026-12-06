@@ -1,12 +1,14 @@
 import { usePathname } from 'expo-router';
 import { CircleAlert, CircleCheck, Info } from 'lucide-react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Keyboard, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppIcon } from '@/components/apple/AppIcon';
+import { GlassSurface } from '@/components/apple/GlassSurface';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radii, spacing, type ThemeColors } from '@/theme/tokens';
+import { spacing, type ThemeColors } from '@/theme/tokens';
 
 import { EASE_OUT } from './worklets';
 
@@ -53,12 +55,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 function ToastViewport({ register }: { register: (listener: ToastListener | null) => void }) {
   const pathname = usePathname();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const tones = useMemo(() => ({
-    info: { Icon: Info, ink: colors.blueText, surface: colors.blueSoft, border: colors.blueBorder },
-    success: { Icon: CircleCheck, ink: colors.greenText, surface: colors.greenSoft, border: colors.greenBorder },
-    error: { Icon: CircleAlert, ink: colors.redText, surface: colors.redSoft, border: colors.redBorder },
+    info: { Icon: Info, sf: 'info.circle.fill' as const, ink: colors.blueText, surface: colors.blueSoft, border: colors.blueBorder },
+    success: { Icon: CircleCheck, sf: 'checkmark.circle.fill' as const, ink: colors.greenText, surface: colors.greenSoft, border: colors.greenBorder },
+    error: { Icon: CircleAlert, sf: 'exclamationmark.circle.fill' as const, ink: colors.redText, surface: colors.redSoft, border: colors.redBorder },
   }), [colors]);
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
@@ -103,11 +105,15 @@ function ToastViewport({ register }: { register: (listener: ToastListener | null
     }, placement === 'top'
       ? { top: insets.top + spacing.md }
       : { bottom: insets.bottom + bottomOffset + spacing.md }]}>
-      <Animated.View entering={reduced ? undefined : entering} exiting={reduced ? undefined : exiting} accessibilityLiveRegion="polite"
-        style={[styles.toast, { backgroundColor: tone.surface, borderColor: tone.border }]}
-      >
-        <tone.Icon color={tone.ink} size={20} />
-        <Text style={styles.message}>{toast.message}</Text>
+      <Animated.View entering={reduced ? undefined : entering} exiting={reduced ? undefined : exiting} accessibilityLiveRegion="polite">
+        <GlassSurface
+          glassStyle="regular"
+          fallbackColor={tone.surface}
+          fallbackBorderColor={tone.border}
+          style={styles.toast}>
+          <AppIcon sf={tone.sf} fallback={tone.Icon} color={tone.ink} size={19} weight="semibold" />
+          <Text style={styles.message}>{toast.message}</Text>
+        </GlassSurface>
       </Animated.View>
     </View>
   );
@@ -119,7 +125,7 @@ export function useToast() {
   return context;
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create({
   host: {
     position: 'absolute',
     alignItems: 'center',
@@ -129,9 +135,13 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: spacing.md,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    ...(Platform.OS !== 'android'
+      ? { shadowColor: colors.scrim, shadowOpacity: isDark ? 0.34 : 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }
+      : { elevation: 4 }),
   },
-  message: { flexShrink: 1, color: colors.ink, fontSize: 14 },
+  message: { flexShrink: 1, color: colors.ink, fontSize: 14, fontWeight: '500' },
 });

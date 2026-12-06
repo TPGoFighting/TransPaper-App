@@ -1,13 +1,15 @@
 import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
-import { ChevronRight, GraduationCap, Pencil } from 'lucide-react-native';
+import { ChevronRight, Clock, Flame, GraduationCap, HelpCircle, Pencil, Settings, Shield, Star } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Linking, Modal, StyleSheet, View } from 'react-native';
 
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AccountScreen, AccountScrollView, Field } from '@/components/me/AccountUI';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { IconBadge } from '@/components/apple/IconBadge';
+import { AccountScreen, AccountScrollView, Field, GroupedSection } from '@/components/me/AccountUI';
 import { StreakSparkCard } from '@/components/me/StreakSparkCard';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
@@ -21,12 +23,6 @@ import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
 import { BASE_URL } from '@/lib/config';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const menu: { label: string; href: Href }[] = [
-  { label: '错题与收藏', href: '/mistakes' as Href },
-  { label: '浏览记录', href: '/history' },
-  { label: '设置', href: '/settings' },
-  { label: '帮助与反馈', href: '/feedback' },
-];
 const portrait = require('@/assets/brand3d/b04-avatar.jpg');
 const portraitDark = require('@/assets/brand3d/b04-avatar-dark.jpg');
 const profileEntrance = FadeIn.duration(180);
@@ -89,32 +85,32 @@ export default function MeScreen() {
   );
 
   return (
-    <AccountScreen title="我的" tab>
+    <AccountScreen title="我的" tab grouped>
       {pending && !user ? (
         <View accessible accessibilityLabel="正在加载账号"
-          style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.glassBorder }]}>
-          <Skeleton className="size-[62px] rounded-full" />
+          style={[styles.account, { backgroundColor: colors.surface, borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.06)' }]}>
+          <Skeleton className="size-16 rounded-full" />
           <View className="flex-1 gap-2">
             <Skeleton className="h-4 w-28 rounded" />
             <Skeleton className="h-3 w-40 rounded" />
           </View>
         </View>
       ) : user ? (
-        <View style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}>
+        <View style={[styles.account, { backgroundColor: colors.surface, borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.06)' }]}>
           {avatar}
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row flex-wrap items-center gap-1.5">
-              <Text className="text-base leading-[21px] font-semibold">{displayName || 'TransPaper 用户'}</Text>
+              <Text className="text-[18px] leading-[23px] font-bold">{displayName || 'TransPaper 用户'}</Text>
               {profile?.isAdmin && (
                 <Badge variant="blue" className="rounded-full">
                   <Text>管理员</Text>
                 </Badge>
               )}
             </View>
-            <Text className="text-xs text-text-secondary" numberOfLines={2}>{user.email}</Text>
+            <Text className="text-[13px] text-text-secondary" numberOfLines={2}>{user.email}</Text>
             {!!education && (
               <Badge variant="blue" className="max-w-full self-start rounded-full">
-                <GraduationCap size={14} color={colors.blueText} />
+                <AppIcon sf="graduationcap.fill" fallback={GraduationCap} size={13} color={colors.blueText} />
                 <Text className="shrink">{education}</Text>
               </Badge>
             )}
@@ -125,36 +121,81 @@ export default function MeScreen() {
               setNameError('');
               setError('');
             }}>
-            <Pencil size={17} color={colors.ink} />
+            <AppIcon sf="pencil" fallback={Pencil} size={17} color={colors.ink} />
           </Button>
         </View>
       ) : (
-        <PressableScale style={[styles.account, { backgroundColor: colors.surfaceSubtle, borderColor: colors.heroGlassBorder }]}
+        <PressableScale
+          style={[styles.account, { backgroundColor: colors.surface, borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.06)' }]}
           accessibilityLabel="访客，登录账号" onPress={() => router.push('/auth')}>
           {avatar}
           <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-base leading-[21px] font-semibold">访客</Text>
+            <Text className="text-[18px] leading-[23px] font-bold">访客</Text>
             <View className="flex-row items-center gap-0.5">
-              <Text className="text-xs text-blue-text">登录账号</Text>
-              <ChevronRight size={12} color={colors.blueText} />
+              <Text className="text-[13px] font-medium text-blue-text">登录账号</Text>
+              <AppIcon sf="chevron.right" fallback={ChevronRight} size={12} weight="semibold" color={colors.blueText} />
             </View>
           </View>
         </PressableScale>
       )}
-      <View>
-        <StreakSparkCard />
-        {menu.map(({ label, href }) => <DirectoryRow key={label} label={label} onPress={() => router.push(href)} />)}
+
+      <GroupedSection>
+        <StreakSparkCard
+          insetDivider
+          icon={<IconBadge sf="flame.fill" fallback={Flame} color={colors.orange} />}
+        />
+        <DirectoryRow
+          label="错题与收藏"
+          insetDivider
+          icon={<IconBadge sf="star.fill" fallback={Star} color={colors.orange} />}
+          onPress={() => router.push('/mistakes' as Href)}
+        />
+        <DirectoryRow
+          label="浏览记录"
+          isLast
+          insetDivider
+          icon={<IconBadge sf="clock.fill" fallback={Clock} color={colors.blueAccent} />}
+          onPress={() => router.push('/history')}
+        />
+      </GroupedSection>
+
+      <GroupedSection>
+        <DirectoryRow
+          label="设置"
+          insetDivider
+          icon={<IconBadge sf="gearshape.fill" fallback={Settings} color="#8E8E93" />}
+          onPress={() => router.push('/settings')}
+        />
+        <DirectoryRow
+          label="帮助与反馈"
+          isLast={!profile?.isAdmin}
+          insetDivider
+          icon={<IconBadge sf="questionmark.circle.fill" fallback={HelpCircle} color={colors.green} />}
+          onPress={() => router.push('/feedback')}
+        />
         {profile?.isAdmin && (
-          <DirectoryRow label="管理后台" onPress={() => void Linking.openURL(`${BASE_URL}/admin`)} />
+          <DirectoryRow
+            label="管理后台"
+            isLast
+            insetDivider
+            icon={<IconBadge sf="shield.lefthalf.filled" fallback={Shield} color="#5856D6" />}
+            onPress={() => void Linking.openURL(`${BASE_URL}/admin`)}
+          />
         )}
-        {user && <DirectoryRow label="退出登录" disabled={busy} onPress={() => void logout()} />}
-      </View>
+      </GroupedSection>
+
+      {user && (
+        <GroupedSection>
+          <DirectoryRow label="退出登录" destructive isLast disclosure={null} disabled={busy} onPress={() => void logout()} />
+        </GroupedSection>
+      )}
+
       <Modal visible={!!draft} transparent animationType="none" onRequestClose={() => { if (!busy) setDraft(null); }}>
         <Animated.View style={{ flex: 1, backgroundColor: colors.overlay }} entering={reducedMotion ? undefined : profileEntrance}>
           <SafeAreaView style={{ flex: 1 }}>
             <AccountScrollView contentContainerClassName="grow items-center justify-center p-4">
               {draft && (
-                <Card accessibilityViewIsModal className="w-full max-w-[420px] rounded-3xl p-4 shadow-sm">
+                <Card accessibilityViewIsModal className="w-full max-w-[420px] rounded-[28px] p-5 shadow-sm">
                   <CardTitle className="font-bold">编辑个人资料</CardTitle>
                   <Field label="姓名" placeholder="例如，张同学" value={draft.name} errorMessage={nameError}
                     onChangeText={(name) => { setDraft({ ...draft, name }); setNameError(''); }} editable={!busy} autoComplete="name" />
@@ -163,9 +204,9 @@ export default function MeScreen() {
                   <Field label="年级（选填）" placeholder="例如，高二" value={draft.grade}
                     onChangeText={(grade) => setDraft({ ...draft, grade })} editable={!busy} />
                   {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
-                  <View className="flex-row gap-2">
-                    <Button className="min-h-10 flex-1 rounded-full py-1.5" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
-                    <Button className="min-h-10 flex-1 rounded-full py-1.5" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
+                  <View className="flex-row gap-2.5 pt-1">
+                    <Button className="min-h-[44px] flex-1 rounded-full py-1.5" variant="outline" disabled={busy} onPress={() => setDraft(null)}><Text>取消</Text></Button>
+                    <Button className="min-h-[44px] flex-1 rounded-full py-1.5" disabled={busy} onPress={() => void save()}><Text>{busy ? '保存中…' : '保存'}</Text></Button>
                   </View>
                 </Card>
               )}
@@ -179,8 +220,8 @@ export default function MeScreen() {
 
 const styles = StyleSheet.create({
   account: {
-    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 24,
+    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
   },
-  avatar: { width: 62, height: 62, borderRadius: 31, borderWidth: StyleSheet.hairlineWidth },
+  avatar: { width: 64, height: 64, borderRadius: 32, borderWidth: StyleSheet.hairlineWidth },
 });

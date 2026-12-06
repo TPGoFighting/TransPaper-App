@@ -2,6 +2,7 @@ import { Package, Share2 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
+import { AppIcon } from '@/components/apple/AppIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { CardDescription, CardTitle } from '@/components/ui/Card';
@@ -49,10 +50,10 @@ export function ApkUpgradeModal({ visible, release, onDownload, onShare, onDismi
   return (
     <UpdateDialog visible={visible} onDismiss={onDismiss}>
       <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className="size-12 items-center justify-center rounded-2xl bg-blue-soft">
-          <Package size={24} color={colors.blueAccent} />
+        <View className="size-12 items-center justify-center rounded-2xl bg-blue-soft" style={{ borderCurve: 'continuous' }}>
+          <AppIcon sf="shippingbox.fill" fallback={Package} size={24} color={colors.blueAccent} />
         </View>
-        <Badge variant="blue" className="self-center"><Text>{version} · APK</Text></Badge>
+        <Badge variant="blue" className="self-center rounded-full"><Text>{version} · APK</Text></Badge>
       </View>
       <View className="gap-1">
         <CardTitle className="text-2xl font-bold">TransPaper 安装包</CardTitle>
@@ -70,20 +71,20 @@ export function ApkUpgradeModal({ visible, release, onDownload, onShare, onDismi
         </View>
       )}
       <View className="gap-2">
-        <Button className="h-auto py-3" disabled={action?.pending} onPress={() => void runAction('download')}>
+        <Button size="lg" className="rounded-full" disabled={action?.pending} onPress={() => void runAction('download')}>
           <Text className="text-center">下载安装包</Text>
         </Button>
         {action?.kind === 'download' && !action.pending && (
           <Text accessibilityLiveRegion="polite" className="text-sm text-red-text">无法打开下载链接，请重试。</Text>
         )}
-        <Button variant="outline" disabled={action?.pending} onPress={() => void runAction('share')}>
-          <Share2 size={17} color={colors.textSecondary} />
+        <Button variant="outline" className="rounded-full" disabled={action?.pending} onPress={() => void runAction('share')}>
+          <AppIcon sf="square.and.arrow.up" fallback={Share2} size={17} color={colors.textSecondary} />
           <Text>分享下载链接</Text>
         </Button>
         {action?.kind === 'share' && !action.pending && (
           <Text accessibilityLiveRegion="polite" className="text-sm text-red-text">无法分享下载链接，请重试。</Text>
         )}
-        <Button variant="ghost" onPress={onDismiss}>
+        <Button variant="ghost" className="rounded-full" onPress={onDismiss}>
           <Text className="text-text-secondary">稍后再说</Text>
         </Button>
       </View>

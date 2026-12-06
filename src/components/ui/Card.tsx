@@ -14,15 +14,16 @@ export function Card({ className, style, ...props }: ViewProps) {
   return (
     <View
       {...props}
-      className={cn('gap-2.5 rounded-[24px] bg-surface p-4', className)}
+      className={cn('gap-2.5 rounded-[20px] bg-surface p-4', className)}
       style={[{
+        borderCurve: 'continuous',
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.glassBorder,
+        borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.08)',
         ...(Platform.OS !== 'android' && {
           shadowColor: colors.scrim,
-          shadowOpacity: isDark ? 0.16 : 0.05,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: isDark ? 0.18 : 0.04,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: 2 },
         }),
       }, style]}
     />

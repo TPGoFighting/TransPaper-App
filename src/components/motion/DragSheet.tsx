@@ -18,10 +18,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { useResolveClassNames } from 'uniwind';
 
+import { AppIcon } from '@/components/apple/AppIcon';
+import { GlassSurface } from '@/components/apple/GlassSurface';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
-import { radii, spacing, type ThemeColors } from '@/theme/tokens';
+import { spacing, type ThemeColors } from '@/theme/tokens';
 
 import { project, rubberband } from './worklets';
 
@@ -80,7 +83,7 @@ export function DragSheet({ visible, ...props }: Props) {
 
 function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false, showCloseButton = true, children }: Props) {
   const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [viewportHeight, setViewportHeight] = useState(screenHeight);
@@ -258,9 +261,19 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
                   </Button>
                 )}
                 {showCloseButton && (
-                  <Button variant="ghost" size="icon" style={styles.closeButton} accessibilityLabel="关闭面板" onPress={dismiss}>
-                    <X size={16} color={colors.ink} />
-                  </Button>
+                  <PressableScale
+                    style={styles.closeTouch}
+                    accessibilityLabel="关闭面板"
+                    onPress={dismiss}>
+                    <GlassSurface
+                      glassStyle="regular"
+                      interactive
+                      fallbackColor={colors.surfaceSubtle}
+                      fallbackBorderColor={colors.border}
+                      style={styles.closeButton}>
+                      <AppIcon sf="xmark" fallback={X} size={16} weight="semibold" color={colors.ink} />
+                    </GlassSurface>
+                  </PressableScale>
                 )}
               </View>
             )}
@@ -310,25 +323,33 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   );
 }
 
-const createStyles = (colors: ThemeColors) => StyleSheet.create({
+const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderCurve: 'continuous',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: colors.glassBorder,
     overflow: 'hidden',
   },
   inner: { flex: 1 },
-  header: { minHeight: 52, paddingTop: 12, paddingBottom: 6, paddingHorizontal: spacing.xl },
-  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: radii.pill, backgroundColor: colors.border, marginBottom: 4 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 40 },
+  header: { minHeight: 54, paddingTop: 10, paddingBottom: 6, paddingHorizontal: spacing.xl },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: isDark ? 'rgba(235, 235, 245, 0.30)' : 'rgba(60, 60, 67, 0.26)',
+    marginBottom: 6,
+  },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44 },
   title: { flex: 1, color: colors.ink, fontSize: 17, fontWeight: '600', letterSpacing: -0.25 },
+  closeTouch: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22 },
   closeButton: {
-    width: 32, height: 32, minWidth: 32, minHeight: 32, borderRadius: 16,
-    backgroundColor: colors.surfaceSubtle, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    width: 44, height: 44, borderRadius: 22,
     overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
   },
   divider: { position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },

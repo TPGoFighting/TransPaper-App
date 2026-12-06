@@ -9,6 +9,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { AppIcon } from '@/components/apple/AppIcon';
+import { GlassSurface, useLiquidGlassActive } from '@/components/apple/GlassSurface';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { Text } from '@/components/ui/Text';
@@ -16,10 +18,11 @@ import { WorkbenchActionProvider } from '@/context/WorkbenchActionContext';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type TabLayout = { x: number; width: number };
-const dockSpring = { duration: 280, dampingRatio: 0.96 };
+const dockSpring = { duration: 280, dampingRatio: 0.94 };
 
 function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const liquidGlassActive = useLiquidGlassActive();
   const fade = useId();
   const { reportTabBarHeight } = useToast();
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
@@ -82,14 +85,45 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
         style={[styles.floating, { bottom, left: insets.left, right: insets.right }, motion]}>
         <View pointerEvents="box-none" style={styles.row}
           onLayout={({ nativeEvent: { layout } }) => reportTabBarHeight(layout.height + bottom - insets.bottom)}>
-          <View accessibilityRole="tablist" style={[styles.dock, { backgroundColor: colors.surfaceSubtle, borderColor: colors.glassBorder }]}>
+          <GlassSurface
+            accessibilityRole="tablist"
+            glassStyle="regular"
+            interactive
+            fallbackColor={colors.glassFill}
+            fallbackBorderColor={colors.glassBorder}
+            style={[
+              styles.dock,
+              Platform.OS !== 'android' && {
+                shadowColor: colors.scrim,
+                shadowOpacity: isDark ? 0.34 : 0.10,
+                shadowRadius: 18,
+                shadowOffset: { width: 0, height: 6 },
+              },
+            ]}>
             <Animated.View pointerEvents="none" style={[
-              styles.indicator, { backgroundColor: colors.surface, borderColor: colors.glassBorder, shadowColor: colors.scrim }, indicator,
+              styles.indicator,
+              liquidGlassActive
+                ? {
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 122, 255, 0.10)',
+                    borderWidth: 0,
+                  }
+                : {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.glassBorder,
+                    shadowColor: colors.scrim,
+                  },
+              indicator,
             ]} />
             {state.routes.map((route, index) => {
               const selected = state.index === index;
               const { options } = descriptors[route.key];
               const Icon = route.name === 'index' ? Home : route.name === 'library' ? BookOpen : User;
+              const sf = route.name === 'index'
+                ? (selected ? 'house.fill' : 'house')
+                : route.name === 'library'
+                  ? (selected ? 'books.vertical.fill' : 'books.vertical')
+                  : (selected ? 'person.fill' : 'person');
+              const tint = selected ? colors.blueAccent : colors.textSecondary;
               return (
                 <PressableScale
                   key={route.key}
@@ -109,13 +143,17 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
                     navigateToTab(route.key);
                   }}
                   onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}>
-                  <Icon color={selected ? colors.ink : colors.textSecondary} size={15} />
-                  <Text numberOfLines={1}
-                    className={selected ? 'shrink text-xs font-semibold' : 'shrink text-xs text-text-secondary'}>{options.title}</Text>
+                  <AppIcon sf={sf} fallback={Icon} color={tint} size={17} weight={selected ? 'semibold' : 'regular'} />
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: tint }}
+                    className={selected ? 'shrink text-[12px] font-semibold' : 'shrink text-[12px] font-medium'}>
+                    {options.title}
+                  </Text>
                 </PressableScale>
               );
             })}
-          </View>
+          </GlassSurface>
         </View>
       </Animated.View>
     </>
@@ -126,9 +164,12 @@ const styles = StyleSheet.create({
   scrim: { position: 'absolute', zIndex: 19, bottom: 0, left: 0, right: 0 },
   floating: { position: 'absolute', zIndex: 20, alignItems: 'center' },
   row: { width: '100%', maxWidth: 404, paddingHorizontal: 24 },
-  dock: { height: 54, flexDirection: 'row', alignItems: 'center', padding: 4, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
+  dock: {
+    height: 58, flexDirection: 'row', alignItems: 'center', padding: 4,
+    borderRadius: 999, borderCurve: 'continuous', overflow: 'hidden',
+  },
   indicator: {
-    position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
+    position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth,
     ...(Platform.OS !== 'android' && { shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }),
   },
   tab: {

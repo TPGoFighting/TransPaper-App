@@ -6,10 +6,11 @@ import { Alert, Platform, StyleSheet, View } from 'react-native';
 
 import type { PaperSummary } from '@/api/tpaper';
 import { PaperCard } from '@/components/PaperCard';
-import { AccountScreen, ActionButton } from '@/components/me/AccountUI';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { AccountScreen, ActionButton, GroupedSection } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
-import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
+import { Card, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { clearRecentPapers, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
@@ -65,8 +66,8 @@ export default function HistoryScreen() {
   }
 
   return (
-    <AccountScreen title="浏览记录" action={hasPapers && !loading && !failed
-      ? <Button variant="secondary" size="sm" className="h-auto min-h-9 shrink rounded-full py-1.5" onPress={confirmClear}><Text>清空记录</Text></Button> : undefined}>
+    <AccountScreen title="浏览记录" grouped action={hasPapers && !loading && !failed
+      ? <Button variant="secondary" size="sm" className="min-h-[40px] shrink rounded-full px-3.5 py-1.5" onPress={confirmClear}><Text>清空</Text></Button> : undefined}>
       {loading && papers === null && (
         <View accessible accessibilityLabel="正在加载浏览记录" accessibilityState={{ busy: true }} className="gap-2">
           {[0, 1, 2].map((index) => (
@@ -85,7 +86,7 @@ export default function HistoryScreen() {
         </Card>
       )}
       {!failed && papers?.length === 0 && (
-        <Card className="items-center rounded-3xl p-4">
+        <Card className="items-center rounded-[24px] p-5">
           <View style={[styles.emptyArtFrame, {
             borderColor: colors.glassBorder,
             backgroundColor: isDark ? colors.surfaceSubtle : '#F4F6FC',
@@ -93,20 +94,17 @@ export default function HistoryScreen() {
             <Image source={emptyStylus} style={styles.emptyArtImage} contentFit="cover" accessible={false} />
             {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
           </View>
-          <View className="gap-1">
-            <CardTitle className="text-center">暂无浏览记录</CardTitle>
-            <CardDescription className="text-center">看过的试卷会出现在这里。</CardDescription>
-          </View>
+          <CardTitle className="text-center">暂无浏览记录</CardTitle>
           <ActionButton label="前往试卷库" onPress={() => router.push('/library')} />
         </Card>
       )}
       {hasPapers && (
-        <View>
+        <GroupedSection>
           {papers?.map((paper) => {
             const viewedAt = paper.viewedAt ? new Date(paper.viewedAt) : undefined;
             const footer = viewedAt && Number.isFinite(viewedAt.getTime()) ? (
               <View className="flex-row items-center gap-1.5">
-                <Clock size={12.5} color={colors.textSecondary} />
+                <AppIcon sf="clock" fallback={Clock} size={13} color={colors.textSecondary} />
                 <Text className="flex-1 text-xs text-text-secondary">浏览于 {viewedAt.toLocaleString()}</Text>
               </View>
             ) : undefined;
@@ -115,7 +113,7 @@ export default function HistoryScreen() {
                 onPress={() => router.push({ pathname: '/paper/[slug]', params: { slug: paper.id } })} />
             );
           })}
-        </View>
+        </GroupedSection>
       )}
     </AccountScreen>
   );
@@ -123,7 +121,7 @@ export default function HistoryScreen() {
 
 const styles = StyleSheet.create({
   emptyArtFrame: {
-    width: 112, height: 112, borderRadius: 28,
+    width: 112, height: 112, borderRadius: 28, borderCurve: 'continuous',
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   emptyArtImage: { width: '100%', height: '100%' },

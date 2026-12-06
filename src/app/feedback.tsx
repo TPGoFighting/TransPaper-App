@@ -5,7 +5,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 
-import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
+import { AppIcon } from '@/components/apple/AppIcon';
+import { AccountScreen, ActionButton, Field, GroupedSection } from '@/components/me/AccountUI';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
 import { Separator } from '@/components/ui/Separator';
@@ -78,49 +79,52 @@ export default function FeedbackScreen() {
   }
 
   return (
-    <AccountScreen title="帮助与反馈" keyboardAvoiding>
-      <AccountSection title="常见问题">
-        <View>
-          {faq.map(([question, answer], index) => {
-            const open = expanded === index;
-            const Icon = open ? ChevronUp : ChevronDown;
-            return (
-              <View key={question}>
-                {index > 0 && <Separator />}
-                <Button variant="ghost" accessibilityState={{ expanded: open }} className="min-h-10 justify-start px-0 py-1.5"
-                  onPress={() => setExpanded(open ? undefined : index)}>
-                  <Text className="flex-1 text-sm">{question}</Text>
-                  <Icon size={18} color={colors.textSecondary} />
+    <AccountScreen title="帮助与反馈" keyboardAvoiding grouped>
+      <GroupedSection title="常见问题">
+        {faq.map(([question, answer], index) => {
+          const open = expanded === index;
+          const Icon = open ? ChevronUp : ChevronDown;
+          return (
+            <View key={question}>
+              {index > 0 && <Separator />}
+              <Button variant="ghost" accessibilityState={{ expanded: open }} className="min-h-[48px] justify-start px-0 py-1.5"
+                onPress={() => setExpanded(open ? undefined : index)}>
+                <Text className="flex-1 text-[15px]">{question}</Text>
+                <AppIcon sf={open ? 'chevron.up' : 'chevron.down'} fallback={Icon} size={15} weight="semibold" color={colors.textSecondary} />
+              </Button>
+              {open && <Text className="pb-3 text-sm leading-5 text-text-secondary">{answer}</Text>}
+            </View>
+          );
+        })}
+      </GroupedSection>
+      <GroupedSection title="提交反馈" contentPadding>
+        <View className="gap-3">
+          {!!questionContext && (
+            <View className="self-start rounded-full border border-border bg-surface-subtle px-3 py-1" style={{ borderCurve: 'continuous' }}>
+              <Text className="text-xs text-text-secondary" numberOfLines={1}>{questionContext}</Text>
+            </View>
+          )}
+          <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
+            {categories.map((item) => {
+              const selected = item === category;
+              return (
+                <Button key={item} variant={selected ? 'secondary' : 'outline'} size="sm" className="min-h-[44px] rounded-full px-3.5"
+                  disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                  onPress={() => setCategoryOverride({ key: contextKey, value: item })}>
+                  <Text className="text-[13px]">{item}</Text>
                 </Button>
-                {open && <Text className="pb-2 text-sm leading-5 text-text-secondary">{answer}</Text>}
-              </View>
-            );
-          })}
-        </View>
-      </AccountSection>
-      <AccountSection title="提交反馈">
-        {!!questionContext && (
-          <View className="self-start rounded-full border border-border bg-surface-subtle px-3 py-1">
-            <Text className="text-xs text-text-secondary" numberOfLines={1}>{questionContext}</Text>
+              );
+            })}
           </View>
-        )}
-        <View className="flex-row flex-wrap gap-1.5" accessibilityRole="radiogroup" accessibilityLabel="反馈类型">
-          {categories.map((item) => (
-            <Button key={item} variant={item === category ? 'secondary' : 'outline'} size="xs" className="min-h-9 rounded-full px-2.5"
-              disabled={sending} accessibilityRole="radio" accessibilityState={{ checked: item === category }}
-              onPress={() => setCategoryOverride({ key: contextKey, value: item })}>
-              <Text className="text-xs">{item}</Text>
-            </Button>
-          ))}
+          <Field label="问题描述" placeholder="例如，哪一道题显示异常？" multiline value={description}
+            errorMessage={descriptionError} onChangeText={(next) => { setDescription(next); setDescriptionError(''); }}
+            editable={!sending} maxLength={3000} />
+          <Field label="联系方式（选填）" placeholder="邮箱或其他联系方式" value={contact}
+            onChangeText={setContact} editable={!sending} maxLength={160} autoCapitalize="none" />
+          {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
+          <ActionButton label={sending ? '提交中…' : '提交反馈'} disabled={sending} onPress={() => void submit()} />
         </View>
-        <Field label="问题描述" placeholder="例如，哪一道题显示异常？" multiline value={description}
-          errorMessage={descriptionError} onChangeText={(next) => { setDescription(next); setDescriptionError(''); }}
-          editable={!sending} maxLength={3000} />
-        <Field label="联系方式（选填）" placeholder="邮箱或其他联系方式" value={contact}
-          onChangeText={setContact} editable={!sending} maxLength={160} autoCapitalize="none" />
-        {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
-        <ActionButton label={sending ? '提交中…' : '提交反馈'} disabled={sending} onPress={() => void submit()} />
-      </AccountSection>
+      </GroupedSection>
     </AccountScreen>
   );
 }

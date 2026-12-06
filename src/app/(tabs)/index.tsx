@@ -474,21 +474,21 @@ const styles = StyleSheet.create({
   giantPercent: { fontSize: 38, lineHeight: 40, fontWeight: '300', letterSpacing: -1.5, fontVariant: ['tabular-nums'] },
   percentUnit: { fontSize: 14, fontWeight: '500' },
   deck: {
-    marginHorizontal: 24, borderRadius: 28,
+    marginHorizontal: 24, borderRadius: 28, borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16, paddingTop: 18, paddingBottom: 16,
   },
   deckControls: { gap: 13 },
   tileRow: { flexDirection: 'row', gap: 10 },
   sculptedTile: {
-    flex: 1, minWidth: 0, height: 100, borderRadius: 20,
+    flex: 1, minWidth: 0, height: 100, borderRadius: 20, borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden',
     paddingHorizontal: 13, paddingBottom: 12, paddingTop: 12,
     justifyContent: 'flex-end', gap: 3,
   },
   tileJewel: {
     position: 'absolute', right: 10, top: 10, width: 44, height: 44,
-    borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 22, borderCurve: 'continuous', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   tileJewelImage: { width: '100%', height: '100%' },
   orbZoom: { width: 66, height: 66, marginLeft: -11, marginTop: -11 },
@@ -497,7 +497,7 @@ const styles = StyleSheet.create({
   tileKicker: { fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
   tileTitle: { fontSize: 14.5, fontWeight: '600', letterSpacing: -0.2 },
   quickAnchors: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 },
-  anchorButton: { minWidth: 44, minHeight: 32, justifyContent: 'center' },
+  anchorButton: { minWidth: 44, minHeight: 44, justifyContent: 'center' },
   anchorRight: { marginLeft: 'auto' },
   sheetContent: { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 20 },
 });

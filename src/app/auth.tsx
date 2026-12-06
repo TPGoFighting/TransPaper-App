@@ -154,14 +154,14 @@ export default function AuthScreen() {
   }
 
   return (
-    <AccountScreen title="账号" keyboardAvoiding>
+    <AccountScreen title="账号" keyboardAvoiding grouped>
       <View style={[styles.heroFrame, {
         borderColor: colors.glassBorder,
         backgroundColor: isDark ? '#040710' : '#EAEDF6',
       }]}>
         <Image source={isDark ? authHeroDark : authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
       </View>
-      <Card className="rounded-3xl shadow-xs">
+      <Card className="rounded-[24px] shadow-xs">
         <SegmentedControl options={modes} value={mode} onChange={(next) => {
           if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
         }} />
@@ -196,7 +196,7 @@ export default function AuthScreen() {
 
 const styles = StyleSheet.create({
   heroFrame: {
-    width: '100%', aspectRatio: 16 / 9, maxHeight: 164, borderRadius: 24,
+    width: '100%', aspectRatio: 16 / 9, maxHeight: 164, borderRadius: 20, borderCurve: 'continuous',
     overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
   },
   heroImage: { width: '100%', height: '100%' },
