@@ -215,3 +215,12 @@ test('code annotations merge nearby highlights and leave unrelated lines out of 
   assert.deepEqual(excerpt.marks.map(({ start, end }) => excerpt.text.slice(start, end)), ['value7', 'value9']);
   assert.deepEqual(excerpt.notes, highlights);
 });
+
+test('deduplicates redundant generic choice section badges while keeping distinct sections', () => {
+  const { shouldShowSectionBadge } = require('../src/lib/paper-view.ts');
+  assert.equal(shouldShowSectionBadge('一、选择题', 'single-choice', '单选题'), false);
+  assert.equal(shouldShowSectionBadge('一、单选题', 'single-choice', '单选题'), false);
+  assert.equal(shouldShowSectionBadge('二、多项选择题', 'multiple-choice', '多选题'), false);
+  assert.equal(shouldShowSectionBadge('全卷试题', 'single-choice', '单选题'), false);
+  assert.equal(shouldShowSectionBadge('二、程序阅读题', 'long-answer', '简答题'), true);
+});

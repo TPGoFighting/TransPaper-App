@@ -537,6 +537,66 @@ export function highlightCode(code: string, language?: string): CodeToken[] {
   return highlightCache.set(cacheKey, tokens);
 }
 
+export type CodeSegment = { text: string; kind?: SyntaxKind; backgroundColor?: string };
+export type CodeSnippetMark = { start: number; end: number; backgroundColor: string };
+
+export function splitCodeIntoHighlightedLines(
+  code: string,
+  lang?: string,
+  marks?: readonly CodeSnippetMark[],
+): CodeSegment[][] {
+  const tokens = highlightCode(code, lang);
+  const orderedMarks = marks?.length ? [...marks].sort((a, b) => a.start - b.start) : [];
+  const lines: CodeSegment[][] = [[]];
+  const pushSegment = (text: string, kind?: SyntaxKind, backgroundColor?: string) => {
+    if (!text) return;
+    const parts = text.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) lines.push([]);
+      const chunk = parts[i];
+      if (!chunk) continue;
+      const line = lines[lines.length - 1];
+      const prev = line[line.length - 1];
+      if (prev && prev.kind === kind && prev.backgroundColor === backgroundColor) {
+        prev.text += chunk;
+      } else {
+        line.push({ text: chunk, kind, backgroundColor });
+      }
+    }
+  };
+
+  let offset = 0;
+  let markIndex = 0;
+  for (const { text, kind } of tokens) {
+    const end = offset + text.length;
+    while (markIndex < orderedMarks.length && orderedMarks[markIndex].end <= offset) {
+      markIndex++;
+    }
+    let cursor = offset;
+    let scan = markIndex;
+    while (scan < orderedMarks.length && orderedMarks[scan].start < end) {
+      const mark = orderedMarks[scan];
+      if (mark.start > cursor) {
+        pushSegment(code.slice(cursor, mark.start), kind);
+      }
+      const stop = Math.min(end, mark.end);
+      pushSegment(code.slice(Math.max(cursor, mark.start), stop), kind, mark.backgroundColor);
+      cursor = stop;
+      if (mark.end <= end) {
+        scan++;
+        markIndex = scan;
+      } else {
+        break;
+      }
+    }
+    if (cursor < end) {
+      pushSegment(code.slice(cursor, end), kind);
+    }
+    offset = end;
+  }
+  return lines;
+}
+
 function codeMarkup(body: string, lang?: string) {
   const code = highlightCode(body, lang).map(({ text, kind }) => {
     const escaped = escapeHtml(text);
@@ -632,7 +692,7 @@ export const MATH_LAYOUT_CSS = `
   }
   :root:not([data-tpaper-katex="ready"]) .tpaper-math .katex-html { display: none; }
   .tpaper-math--rich { white-space: pre-wrap; }
-  .tpaper-math pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; tab-size: 4; word-break: normal; font: 400 12px/18px ui-monospace, Menlo, Consolas, monospace; }
+  .tpaper-math pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; tab-size: 4; font: 400 12px/18px ui-monospace, Menlo, Consolas, monospace; }
   .tpaper-math :not(pre) > code { font: 400 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tp-subtle, #F1F5F9); border-radius: 4px; padding: 1px 3px; }
   .tpaper-math pre code { font: inherit; }
   .tp-code-block { color: var(--tp-code-ink, #24292F); background: var(--tp-code-surface, #F6F8FA); border: 1px solid var(--tp-code-border, #D0D7DE); border-radius: 8px; }

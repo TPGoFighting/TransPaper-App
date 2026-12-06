@@ -14,6 +14,7 @@ type MathRichTextProps = {
   style?: StyleProp<TextStyle>;
   accessibilityRole?: TextProps['accessibilityRole'];
   interactive?: boolean;
+  codeVariant?: 'card' | 'option';
 };
 
 type SurfaceProps = {
@@ -34,7 +35,7 @@ export const MathFormula = memo(function MathFormula({ latex }: { latex: string 
 });
 
 export const MathRichText = memo(function MathRichText(props: MathRichTextProps) {
-  const { text, style, accessibilityRole } = props;
+  const { text, style, accessibilityRole, codeVariant = 'card' } = props;
   const parts = useMemo(() => splitRichCode(text), [text]);
   if (!parts.some((part) => part.type === 'block')) return <RichTextFragment {...props} />;
 
@@ -43,7 +44,15 @@ export const MathRichText = memo(function MathRichText(props: MathRichTextProps)
     <View style={[styles.codeFlow, { flex }]} accessibilityRole={accessibilityRole}>
       {parts.map((part, index) => {
         if (part.type === 'block') {
-          return <CodeCard key={index} code={part.body} lang={part.lang ?? codeLanguage(part.body)} showAction={false} />;
+          return (
+            <CodeCard
+              key={index}
+              code={part.body}
+              lang={part.lang ?? codeLanguage(part.body)}
+              showAction={false}
+              compact={codeVariant === 'option'}
+            />
+          );
         }
         const body = part.body.replace(/^\n|\n$/g, '');
         return body.trim() ? <RichTextFragment key={index} {...props} text={body} accessibilityRole={undefined} /> : null;
@@ -52,7 +61,7 @@ export const MathRichText = memo(function MathRichText(props: MathRichTextProps)
   );
 });
 
-function RichTextFragment({ text, style, accessibilityRole, interactive = false }: MathRichTextProps) {
+function RichTextFragment({ text, style, accessibilityRole, interactive = false, codeVariant = 'card' }: MathRichTextProps) {
   const { colors, fontScale, appFontFamily, webFontFamily } = useTheme();
   const inline = useMemo(() => parseNativeInline(text), [text]);
   const codeStyle = useMemo(
@@ -67,7 +76,7 @@ function RichTextFragment({ text, style, accessibilityRole, interactive = false 
     const standalone = inline.length === 1 && inline[0].type === 'inline' ? inline[0] : undefined;
     return (
       <Text
-        selectable
+        selectable={codeVariant !== 'option'}
         accessibilityRole={accessibilityRole}
         style={[
           { color: colors.ink, fontSize: resolvedFontSize, lineHeight: resolvedLineHeight },

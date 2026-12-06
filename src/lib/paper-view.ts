@@ -95,3 +95,18 @@ export function filterAndSortLibraryPapers({
   }
   return matches;
 }
+
+export function shouldShowSectionBadge(
+  section: string | undefined,
+  questionType: string,
+  questionTypeLabel: string,
+): boolean {
+  const cleaned = section?.replace(/^\s*[一二三四五六七八九十百\d]+[、.．]\s*/, '').trim() ?? '';
+  if (!cleaned || cleaned === '全卷试题') return false;
+  const normalized = cleaned.replace(/^单项选择题?$/, '单选题').replace(/^多项选择题?$/, '多选题');
+  if (normalized === questionTypeLabel) return false;
+  if ((questionType === 'single-choice' || questionType === 'multiple-choice') && /^选择题?$/.test(normalized)) {
+    return false;
+  }
+  return true;
+}

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const {
-  codeLanguage, hasMathSyntax, highlightCode, isLikelyCodeBlock, parseNativeInline, renderMathMarkup, splitRichCode,
+  codeLanguage, hasMathSyntax, highlightCode, isLikelyCodeBlock, MATH_LAYOUT_CSS, parseNativeInline, renderMathMarkup, splitCodeIntoHighlightedLines, splitRichCode,
 } = require('../src/components/exam/math-html.ts');
 
 test('keeps generated WinUI identifiers and signatures in native inline code', () => {
@@ -124,4 +124,16 @@ test('keeps CJK prose and prices outside adjacent formulas', () => {
   assert.ok(html.startsWith('价格为 $5 和 $10。随后 <span class="katex">'));
   assert.match(html, /<\/span> 均为正数，则 <span class="katex">/);
   assert.equal([...html.matchAll(katex)].length, 2);
+});
+
+test('splits highlighted code into exact lines and preserves multi-line highlight marks', () => {
+  const code = '<StackPanel>\n  <TextBlock x:Name="statusLabel" Text="连接正常" />\n</StackPanel>';
+  const start = code.indexOf('x:Name');
+  const end = code.indexOf('</StackPanel>') + 6;
+  const lines = splitCodeIntoHighlightedLines(code, 'XAML', [{ start, end, backgroundColor: '#FEF08A' }]);
+  assert.equal(lines.length, 3);
+  assert.equal(lines.map((line) => line.map((segment) => segment.text).join('')).join('\n'), code);
+  assert.ok(lines[1].some((segment) => segment.text === 'x:Name' && segment.kind === 'attribute' && segment.backgroundColor === '#FEF08A'));
+  assert.ok(lines[2].some((segment) => segment.backgroundColor === '#FEF08A'));
+  assert.match(MATH_LAYOUT_CSS, /\.tpaper-math pre\s*\{[^}]*white-space:\s*pre-wrap/);
 });

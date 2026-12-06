@@ -7,9 +7,13 @@ import { WebView } from 'react-native-webview';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ThemeColors } from '@/theme/tokens';
+import { scaleFontSize } from '@/theme/typography';
 
 import { AutoSizeWebView } from './AutoSizeWebView';
-import { codeLanguage, codePalette, highlightCode, splitVisualCode, syntaxColor } from './math-html';
+import {
+  codeLanguage, codePalette, splitCodeIntoHighlightedLines, splitVisualCode, syntaxColor,
+  type CodeSegment, type CodeSnippetMark,
+} from './math-html';
 import { sanitizeVisualHtml, VISUAL_CSS } from './visual-html';
 
 export const VisualBlock = memo(function VisualBlock({ html }: { html: string }) {
@@ -157,41 +161,105 @@ report();
   );
 }
 
-type SnippetMark = { start: number; end: number; backgroundColor: string };
+const MONOSPACE_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
-export const CodeCard = memo(function CodeCard({ code, lang, showAction = true, marks }: {
-  code: string; lang?: string; showAction?: boolean; marks?: SnippetMark[];
+function renderCodeSegments(segments: readonly CodeSegment[], isDark: boolean, isWeb: boolean): ReactNode[] {
+  return segments.map((segment, index) => {
+    const color = segment.kind ? syntaxColor(segment.kind, isDark) : undefined;
+    const backgroundColor = segment.backgroundColor;
+    if (!color && !backgroundColor) return segment.text;
+    const tokenStyle = { color, backgroundColor };
+    return isWeb ? <span key={index} style={tokenStyle}>{segment.text}</span>
+      : <Text key={index} style={tokenStyle}>{segment.text}</Text>;
+  });
+}
+
+function WrappedCodeLines({
+  lines, isDark, isWeb, styles, fontSize, lineHeight, palette,
+}: {
+  lines: readonly CodeSegment[][];
+  isDark: boolean;
+  isWeb: boolean;
+  styles: ReturnType<typeof createStyles>;
+  fontSize: number;
+  lineHeight: number;
+  palette: ReturnType<typeof codePalette>;
 }) {
-  const { colors, isDark } = useTheme();
+  const gutterWidth = lines.length >= 100 ? 30 : 22;
+  if (isWeb) {
+    return (
+      <div
+        dir="ltr"
+        style={{
+          display: 'flex', flexDirection: 'column', gap: 2, padding: '10px 12px',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+          color: palette.ink, fontSize, lineHeight: `${lineHeight}px`, tabSize: 4,
+        }}
+      >
+        {lines.map((segments, index) => (
+          <div key={index} style={{ display: 'flex', alignItems: 'flex-start', minWidth: 0 }}>
+            <span style={{
+              width: gutterWidth, flexShrink: 0, paddingRight: 8, textAlign: 'right',
+              color: palette.secondary, opacity: 0.65, userSelect: 'none', fontVariantNumeric: 'tabular-nums',
+            }}>
+              {index + 1}
+            </span>
+            <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'break-word', wordBreak: 'break-word' }}>
+              {segments.length ? renderCodeSegments(segments, isDark, true) : ' '}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const fontMetrics = { fontSize, lineHeight };
+  return (
+    <View style={styles.codeLines}>
+      {lines.map((segments, index) => (
+        <View key={index} style={styles.codeLine}>
+          <Text selectable={false} style={[styles.lineNumber, { width: gutterWidth, lineHeight }]}>
+            {index + 1}
+          </Text>
+          <Text selectable style={[styles.codeLineText, fontMetrics]}>
+            {segments.length ? renderCodeSegments(segments, isDark, false) : ' '}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export const CodeCard = memo(function CodeCard({ code, lang, showAction = true, compact = false, marks }: {
+  code: string; lang?: string; showAction?: boolean; compact?: boolean; marks?: CodeSnippetMark[];
+}) {
+  const { colors, isDark, fontScale } = useTheme();
   const palette = useMemo(() => codePalette(isDark), [isDark]);
   const styles = useMemo(() => createStyles(palette, colors.blueAccent), [palette, colors.blueAccent]);
   const isWeb = Platform.OS === 'web';
+  const [wrapped, setWrapped] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const language = lang?.trim() || (showAction ? codeLanguage(code) : undefined);
-  const tokens = useMemo(() => highlightCode(code, language), [code, language]);
-  const renderedTokens: ReactNode[] = [];
-  let offset = 0;
-  for (const { text, kind } of tokens) {
-    const end = offset + text.length;
-    const color = kind ? syntaxColor(kind, isDark) : undefined;
-    const render = (start: number, stop: number, backgroundColor?: string) => {
-      const body = code.slice(start, stop);
-      const tokenStyle = { color, backgroundColor };
-      if (!color && !backgroundColor) return body;
-      return isWeb ? <span key={start} style={tokenStyle}>{body}</span>
-        : <Text key={start} style={tokenStyle}>{body}</Text>;
-    };
-    for (const mark of marks ?? []) {
-      if (mark.start >= end) break;
-      if (mark.end <= offset) continue;
-      if (mark.start > offset) renderedTokens.push(render(offset, mark.start));
-      const stop = Math.min(end, mark.end);
-      renderedTokens.push(render(Math.max(offset, mark.start), stop, mark.backgroundColor));
-      offset = stop;
-    }
-    if (offset < end) renderedTokens.push(render(offset, end));
-    offset = end;
-  }
+  const language = lang?.trim() || (!compact && showAction ? codeLanguage(code) : undefined);
+  const lines = useMemo(() => splitCodeIntoHighlightedLines(code, language, marks), [code, language, marks]);
+  const flatSegments = useMemo(() => {
+    const merged: CodeSegment[] = [];
+    lines.forEach((line, index) => {
+      if (index > 0) merged.push({ text: '\n' });
+      for (const segment of line) merged.push(segment);
+    });
+    return merged;
+  }, [lines]);
+  const maxLineLength = useMemo(
+    () => code.split('\n').reduce((max, line) => Math.max(max, line.length), 0),
+    [code],
+  );
+  const codeFontSize = scaleFontSize(compact ? 12 : 12.5, fontScale);
+  const codeLineHeight = Math.round(codeFontSize * 1.55);
+  const fontMetrics = { fontSize: codeFontSize, lineHeight: codeLineHeight };
+  const isMultiLine = lines.length >= 2;
+  const canToggleWrap = !compact && maxLineLength > 34;
+  const canFullscreen = !compact && (lines.length >= 4 || code.length >= 120);
+  const showHeader = !compact && Boolean(language || showAction || canToggleWrap || canFullscreen);
 
   async function copyOrShare() {
     try {
@@ -207,30 +275,266 @@ export const CodeCard = memo(function CodeCard({ code, lang, showAction = true, 
   }
 
   return (
-    <View style={styles.card}>
-      {(language || showAction) && (
+    <View style={[styles.card, compact && styles.cardCompact]}>
+      {showHeader && (
         <View style={styles.codeHeader}>
           <Text numberOfLines={1} style={styles.language}>{language || '代码'}</Text>
-          {showAction && (
-            <PressableScale onPress={() => void copyOrShare()} style={styles.codeAction}>
-              <Text style={styles.actionLabel}>{isWeb ? '复制' : '分享'}</Text>
-            </PressableScale>
-          )}
+          <View style={styles.headerActions}>
+            {canToggleWrap && (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={wrapped ? '切换为横向滑动查看代码' : '切换为自动折行查看代码'}
+                onPress={() => setWrapped((prev) => !prev)}
+                style={styles.headerChip}
+              >
+                <Text style={styles.headerChipLabel}>{wrapped ? '横滑' : '折行'}</Text>
+              </PressableScale>
+            )}
+            {canFullscreen && (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel="全屏查看代码"
+                onPress={() => setFullscreen(true)}
+                style={styles.headerChip}
+              >
+                <Text style={styles.headerChipLabel}>全屏</Text>
+              </PressableScale>
+            )}
+            {showAction && (
+              <PressableScale onPress={() => void copyOrShare()} style={styles.codeAction}>
+                <Text style={styles.actionLabel}>{isWeb ? '复制' : '分享'}</Text>
+              </PressableScale>
+            )}
+          </View>
         </View>
       )}
-      {isWeb ? (
-        <pre dir="ltr" style={{ fontFamily: 'monospace', color: palette.ink, fontSize: 12, lineHeight: '18px', padding: '10px 12px', margin: 0, maxWidth: '100%', overflowX: 'auto', whiteSpace: 'pre', tabSize: 4 }}>
-          <code style={{ font: 'inherit' }}>{renderedTokens}</code>
+      {compact ? (
+        isWeb ? (
+          <pre
+            dir="ltr"
+            style={{
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              color: palette.ink,
+              fontSize: codeFontSize,
+              lineHeight: `${codeLineHeight}px`,
+              padding: '7px 10px',
+              margin: 0,
+              maxWidth: '100%',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'break-word',
+              wordBreak: 'break-word',
+              tabSize: 4,
+            }}
+          >
+            <code style={{ font: 'inherit' }}>{renderCodeSegments(flatSegments, isDark, true)}</code>
+          </pre>
+        ) : (
+          <Text selectable={false} style={[styles.codeWrapped, styles.codeCompact, fontMetrics]}>
+            {renderCodeSegments(flatSegments, isDark, false)}
+          </Text>
+        )
+      ) : wrapped ? (
+        isMultiLine ? (
+          <WrappedCodeLines
+            lines={lines}
+            isDark={isDark}
+            isWeb={isWeb}
+            styles={styles}
+            fontSize={codeFontSize}
+            lineHeight={codeLineHeight}
+            palette={palette}
+          />
+        ) : isWeb ? (
+          <pre
+            dir="ltr"
+            style={{
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              color: palette.ink,
+              fontSize: codeFontSize,
+              lineHeight: `${codeLineHeight}px`,
+              padding: '10px 12px',
+              margin: 0,
+              maxWidth: '100%',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'break-word',
+              wordBreak: 'break-word',
+              tabSize: 4,
+            }}
+          >
+            <code style={{ font: 'inherit' }}>{renderCodeSegments(flatSegments, isDark, true)}</code>
+          </pre>
+        ) : (
+          <Text selectable style={[styles.codeWrapped, fontMetrics]}>
+            {renderCodeSegments(flatSegments, isDark, false)}
+          </Text>
+        )
+      ) : isWeb ? (
+        <pre
+          dir="ltr"
+          style={{
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            color: palette.ink,
+            fontSize: codeFontSize,
+            lineHeight: `${codeLineHeight}px`,
+            padding: '10px 12px',
+            margin: 0,
+            maxWidth: '100%',
+            overflowX: 'auto',
+            whiteSpace: 'pre',
+            tabSize: 4,
+          }}
+        >
+          <code style={{ font: 'inherit' }}>{renderCodeSegments(flatSegments, isDark, true)}</code>
         </pre>
       ) : (
         <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator directionalLockEnabled style={styles.codeScroll}>
-          <Text selectable style={styles.code}>{renderedTokens}</Text>
+          <Text selectable style={[styles.code, fontMetrics]}>{renderCodeSegments(flatSegments, isDark, false)}</Text>
         </ScrollView>
       )}
       {!!feedback && <Text accessibilityLiveRegion="polite" style={styles.feedback}>{feedback}</Text>}
+      {fullscreen && (
+        <CodeLightbox
+          code={code}
+          language={language}
+          lines={lines}
+          flatSegments={flatSegments}
+          initialWrapped={wrapped}
+          initialFontSize={codeFontSize}
+          isDark={isDark}
+          isWeb={isWeb}
+          palette={palette}
+          styles={styles}
+          accent={colors.blueAccent}
+          onCopyOrShare={copyOrShare}
+          onClose={() => setFullscreen(false)}
+        />
+      )}
     </View>
   );
 });
+
+function CodeLightbox({
+  language, lines, flatSegments, initialWrapped, initialFontSize, isDark, isWeb, palette, styles, accent, onCopyOrShare, onClose,
+}: {
+  code: string;
+  language?: string;
+  lines: readonly CodeSegment[][];
+  flatSegments: readonly CodeSegment[];
+  initialWrapped: boolean;
+  initialFontSize: number;
+  isDark: boolean;
+  isWeb: boolean;
+  palette: ReturnType<typeof codePalette>;
+  styles: ReturnType<typeof createStyles>;
+  accent: ThemeColors['blueAccent'];
+  onCopyOrShare: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { top, bottom } = useSafeAreaInsets();
+  const [modalWrapped, setModalWrapped] = useState(initialWrapped);
+  const [modalFontSize, setModalFontSize] = useState(() => Math.min(18, Math.max(11, Math.round(initialFontSize + 1))));
+  const modalLineHeight = Math.round(modalFontSize * 1.6);
+
+  return (
+    <Modal visible transparent={false} animationType="fade" onRequestClose={onClose}>
+      <View
+        accessibilityViewIsModal
+        style={[styles.modalRoot, { paddingTop: top, paddingBottom: bottom }]}
+      >
+        <View style={styles.modalHeader}>
+          <Text numberOfLines={1} style={styles.modalTitle}>
+            {(language || '代码') + ` · ${lines.length} 行`}
+          </Text>
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="缩小代码字号"
+              onPress={() => setModalFontSize((size) => Math.max(11, size - 1))}
+              style={styles.headerChip}
+            >
+              <Text style={styles.headerChipLabel}>A-</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="放大代码字号"
+              onPress={() => setModalFontSize((size) => Math.min(18, size + 1))}
+              style={styles.headerChip}
+            >
+              <Text style={styles.headerChipLabel}>A+</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={modalWrapped ? '切换为横向滑动查看代码' : '切换为自动折行查看代码'}
+              onPress={() => setModalWrapped((prev) => !prev)}
+              style={styles.headerChip}
+            >
+              <Text style={styles.headerChipLabel}>{modalWrapped ? '横滑' : '折行'}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isWeb ? '复制代码' : '分享代码'}
+              onPress={() => void onCopyOrShare()}
+              style={styles.headerChip}
+            >
+              <Text style={[styles.headerChipLabel, { color: accent }]}>{isWeb ? '复制' : '分享'}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭全屏代码"
+              onPress={onClose}
+              style={styles.modalClose}
+            >
+              <X color={palette.ink} size={20} />
+            </Pressable>
+          </View>
+        </View>
+        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
+          {modalWrapped ? (
+            lines.length >= 2 ? (
+              <WrappedCodeLines
+                lines={lines}
+                isDark={isDark}
+                isWeb={isWeb}
+                styles={styles}
+                fontSize={modalFontSize}
+                lineHeight={modalLineHeight}
+                palette={palette}
+              />
+            ) : (
+              <Text selectable style={[styles.codeWrapped, { fontSize: modalFontSize, lineHeight: modalLineHeight }]}>
+                {renderCodeSegments(flatSegments, isDark, false)}
+              </Text>
+            )
+          ) : isWeb ? (
+            <pre
+              dir="ltr"
+              style={{
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                color: palette.ink,
+                fontSize: modalFontSize,
+                lineHeight: `${modalLineHeight}px`,
+                padding: '12px 14px',
+                margin: 0,
+                maxWidth: '100%',
+                overflowX: 'auto',
+                whiteSpace: 'pre',
+                tabSize: 4,
+              }}
+            >
+              <code style={{ font: 'inherit' }}>{renderCodeSegments(flatSegments, isDark, true)}</code>
+            </pre>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator style={styles.codeScroll}>
+              <Text selectable style={[styles.code, { fontSize: modalFontSize, lineHeight: modalLineHeight }]}>
+                {renderCodeSegments(flatSegments, isDark, false)}
+              </Text>
+            </ScrollView>
+          )}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
 
 const visualStyles = StyleSheet.create({
   flow: { minWidth: 0, gap: 6 },
@@ -242,11 +546,47 @@ const visualStyles = StyleSheet.create({
 const codeTypography = { fontSize: 12, lineHeight: 18, paddingVertical: 10, paddingHorizontal: 12 } as const;
 const createStyles = (colors: ReturnType<typeof codePalette>, accent: ThemeColors['blueAccent']) => StyleSheet.create({
   card: { minWidth: 0, maxWidth: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.surface },
-  codeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
+  cardCompact: { borderRadius: 8 },
+  codeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, minHeight: 34, borderBottomWidth: 1, borderBottomColor: colors.border },
   language: { flexShrink: 1, color: colors.secondary, paddingVertical: 4, fontSize: 11, lineHeight: 15, fontWeight: '600' },
-  codeAction: { minHeight: 36, alignItems: 'center', justifyContent: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headerChip: { minHeight: 26, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  headerChipLabel: { color: colors.secondary, fontSize: 11, fontWeight: '600' },
+  codeAction: { minHeight: 32, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { color: accent, fontSize: 12, fontWeight: '700' },
   codeScroll: { flexGrow: 0 },
-  code: { ...codeTypography, flexShrink: 0, color: colors.ink, fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), writingDirection: 'ltr', includeFontPadding: false },
+  code: { ...codeTypography, flexShrink: 0, color: colors.ink, fontFamily: MONOSPACE_FONT, writingDirection: 'ltr', includeFontPadding: false },
+  codeWrapped: { ...codeTypography, flexShrink: 1, color: colors.ink, fontFamily: MONOSPACE_FONT, writingDirection: 'ltr', includeFontPadding: false },
+  codeCompact: { paddingVertical: 7, paddingHorizontal: 10 },
+  codeLines: { paddingVertical: 9, paddingHorizontal: 10, gap: 2 },
+  codeLine: { flexDirection: 'row', alignItems: 'flex-start', minWidth: 0 },
+  lineNumber: {
+    paddingRight: 8,
+    textAlign: 'right',
+    fontSize: 11,
+    color: colors.secondary,
+    opacity: 0.65,
+    fontFamily: MONOSPACE_FONT,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  codeLineText: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+    color: colors.ink,
+    fontFamily: MONOSPACE_FONT,
+    writingDirection: 'ltr',
+    includeFontPadding: false,
+  },
   feedback: { paddingHorizontal: 10, paddingBottom: 6, fontSize: 12, color: colors.secondary },
+  modalRoot: { flex: 1, backgroundColor: colors.surface },
+  modalHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  modalTitle: { flex: 1, minWidth: 0, color: colors.ink, fontSize: 13, fontWeight: '700' },
+  modalClose: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  modalScroll: { flex: 1 },
+  modalScrollContent: { flexGrow: 1, paddingBottom: 24 },
 });

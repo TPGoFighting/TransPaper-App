@@ -22,6 +22,7 @@ import { MathFormula, MathRichText } from '@/components/exam/MathContent';
 import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
 import { splitRichCode } from '@/components/exam/math-html';
 import { hasPaperTranslations } from '@/components/exam/paper-enricher';
+import { shouldShowSectionBadge } from '@/lib/paper-view';
 import { PassageCard } from '@/components/exam/PassageCard';
 import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
 import { PressableScale } from '@/components/motion/PressableScale';
@@ -242,8 +243,8 @@ const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary,
             <Text style={[styles.optionKey, highlighted && { color: colors.onPrimary }]}>{option.key}</Text>
           </Animated.View>
           <View style={styles.optionCopy}>
-            <MathRichText style={optionTextStyle} text={text} />
-            {!!secondary && <MathRichText style={styles.optionSecondary} text={secondary} />}
+            <MathRichText codeVariant="option" style={optionTextStyle} text={text} />
+            {!!secondary && <MathRichText codeVariant="option" style={styles.optionSecondary} text={secondary} />}
           </View>
           {accent && <VerdictIcon size={14} color={accent} strokeWidth={2.5} />}
         </View>
@@ -381,8 +382,7 @@ export function NativeExamRunner({
   const codeTrace = question.presentation?.layout === 'code-trace';
   const questionTypeLabel = questionTypes[question.type];
   const section = question.section?.replace(/^\s*[一二三四五六七八九十百\d]+[、.．]\s*/, '').trim() ?? '';
-  const normalizedSection = section.replace(/^单项选择题?$/, '单选题').replace(/^多项选择题?$/, '多选题');
-  const showSection = section && section !== '全卷试题' && normalizedSection !== questionTypeLabel;
+  const showSection = shouldShowSectionBadge(question.section, question.type, questionTypeLabel);
   const questionImageUri = question.image
     ? (/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`)
     : undefined;
