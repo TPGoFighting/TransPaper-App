@@ -12,6 +12,8 @@ const documentTypes = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'image/*',
   'text/plain',
+  'text/html',
+  'application/xhtml+xml',
 ];
 
 export async function pickWorkbenchFiles(kind: 'file' | 'camera' | 'photos'): WorkbenchSelection {
