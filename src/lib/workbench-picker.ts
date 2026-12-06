@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import type { uploadPaperFile } from '@/api/tpaper';
 
 export type PickedWorkbenchFile = Parameters<typeof uploadPaperFile>[0];
-export type WorkbenchSelection = Promise<PickedWorkbenchFile | null>;
+export type WorkbenchSelection = Promise<PickedWorkbenchFile[]>;
 
 const documentTypes = [
   'application/pdf',
@@ -14,21 +14,34 @@ const documentTypes = [
   'text/plain',
 ];
 
-export async function pickWorkbenchFile(kind: 'file' | 'camera' | 'photos'): WorkbenchSelection {
+export async function pickWorkbenchFiles(kind: 'file' | 'camera' | 'photos'): WorkbenchSelection {
   if (kind === 'file') {
-    const result = await DocumentPicker.getDocumentAsync({ type: documentTypes, copyToCacheDirectory: true });
-    const asset = result.assets?.[0];
-    return asset ? { uri: asset.uri, name: asset.name, mimeType: asset.mimeType } : null;
+    const result = await DocumentPicker.getDocumentAsync({
+      type: documentTypes,
+      multiple: true,
+      copyToCacheDirectory: true,
+    });
+    if (result.canceled || !result.assets?.length) return [];
+    return result.assets.map((asset) => ({ uri: asset.uri, name: asset.name, mimeType: asset.mimeType }));
   }
 
   if (kind === 'camera' && Platform.OS !== 'web') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) throw new Error('请在系统设置中允许相机权限');
   }
-  const openPicker = kind === 'camera' ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
-  const result = await openPicker({ mediaTypes: ['images'], quality: 0.8 });
-  const asset = result.assets?.[0];
-  if (!asset) return null;
-  const { uri, fileName, mimeType } = asset;
-  return { uri, name: fileName || uri.split('/').pop() || '试卷.jpg', mimeType };
+  const result = kind === 'camera'
+    ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
+    : await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        orderedSelection: true,
+        selectionLimit: 20,
+        quality: 0.8,
+      });
+  if (result.canceled || !result.assets?.length) return [];
+  return result.assets.map(({ uri, fileName, mimeType }, index) => ({
+    uri,
+    name: fileName || uri.split('/').pop() || `试卷_${index + 1}.jpg`,
+    mimeType,
+  }));
 }

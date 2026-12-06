@@ -110,3 +110,11 @@ export function shouldShowSectionBadge(
   }
   return true;
 }
+
+export function parseCustomQuestionCount(raw: string): number | undefined | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 50 ? parsed : null;
+}

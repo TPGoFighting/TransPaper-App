@@ -224,3 +224,15 @@ test('deduplicates redundant generic choice section badges while keeping distinc
   assert.equal(shouldShowSectionBadge('全卷试题', 'single-choice', '单选题'), false);
   assert.equal(shouldShowSectionBadge('二、程序阅读题', 'long-answer', '简答题'), true);
 });
+
+test('parses custom mock question counts within 1..50 and rejects invalid numbers', () => {
+  const { parseCustomQuestionCount } = require('../src/lib/paper-view.ts');
+  assert.equal(parseCustomQuestionCount(''), undefined);
+  assert.equal(parseCustomQuestionCount('   '), undefined);
+  assert.equal(parseCustomQuestionCount('15'), 15);
+  assert.equal(parseCustomQuestionCount('50'), 50);
+  assert.equal(parseCustomQuestionCount('0'), null);
+  assert.equal(parseCustomQuestionCount('51'), null);
+  assert.equal(parseCustomQuestionCount('12.5'), null);
+  assert.equal(parseCustomQuestionCount('abc'), null);
+});

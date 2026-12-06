@@ -11,7 +11,7 @@ import Animated, {
 
 import {
   fetchJobStatus,
-  uploadPaperFile,
+  uploadPaperFiles,
   uploadPaperText,
   type JobState,
   type MockDifficulty,
@@ -19,7 +19,7 @@ import {
   type UploadMode,
   type UploadOptions,
 } from '@/api/tpaper';
-import { MockChoice, MockConfigControls, MockFocusNoteInput } from '@/components/MockConfigControls';
+import { MockChoice, MockConfigControls, MockFocusNoteInput, parseCustomQuestionCount } from '@/components/MockConfigControls';
 import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PipelineProgressCard } from '@/components/PipelineProgressCard';
 import { DragSheet } from '@/components/motion/DragSheet';
@@ -33,7 +33,7 @@ import { Text } from '@/components/ui/Text';
 import { useActiveGeneration } from '@/context/ActiveGenerationContext';
 import { useWorkbenchAction, type WorkbenchAction } from '@/context/WorkbenchActionContext';
 import { sendPaperReadyNotification } from '@/lib/notifications';
-import { pickWorkbenchFile, type PickedWorkbenchFile, type WorkbenchSelection } from '@/lib/workbench-picker';
+import { pickWorkbenchFiles, type PickedWorkbenchFile, type WorkbenchSelection } from '@/lib/workbench-picker';
 import { recordMyPaperId, recordRecentPaper, saveActiveJob, type ActiveJob } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -49,8 +49,14 @@ const workshopModes = [
   { key: 'mock', label: 'AI 生成模拟卷' },
 ] as const;
 const difficultyLabels: Record<MockDifficulty, string> = { easy: '基础', standard: '标准', hard: '拔高' };
-const scaleLabels: Record<MockScale, string> = { quiz: '10 题', standard: '20 题', match: '与原卷一致' };
+const scaleLabels: Record<MockScale, string> = { match: '与原卷一致', material: '按资料规定', custom: '自定义' };
 type MockSource = 'mock-material' | 'mock-paper' | 'existing-paper';
+const MAX_QUEUED_FILES = 30;
+
+function isImagePickedFile(file: PickedWorkbenchFile): boolean {
+  return Boolean(file.mimeType?.startsWith('image/'))
+    || /\.(?:png|jpe?g|webp|heic|heif|bmp)$/i.test(file.name);
+}
 
 export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onReveal, workshopOpen, onWorkshopOpenChange, children }: {
   workMode: WorkMode;
@@ -66,7 +72,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const { showToast } = useToast();
   const [mockSource, setMockSource] = useState<MockSource>('mock-material');
   const [difficulty, setDifficulty] = useState<MockDifficulty>('standard');
-  const [scale, setScale] = useState<MockScale>('standard');
+  const [scale, setScale] = useState<MockScale>('material');
+  const [customQuestionCount, setCustomQuestionCount] = useState('');
+  const [customSpec, setCustomSpec] = useState('');
   const [focusNote, setFocusNote] = useState('');
   const [configOpen, setConfigOpen] = useState(false);
   const [localOpen, setLocalOpen] = useState(workshopOpen === undefined);
@@ -80,7 +88,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [importStatus, setImportStatus] = useState<'selecting' | 'uploading' | 'submittingText'>();
-  const [pendingFile, setPendingFile] = useState<PickedWorkbenchFile>();
+  const [selectedFiles, setSelectedFiles] = useState<PickedWorkbenchFile[]>([]);
+  const [lastPickKind, setLastPickKind] = useState<'file' | 'camera' | 'photos'>('file');
+  const [uploadingLabel, setUploadingLabel] = useState('');
   const [textSubmitFailed, setTextSubmitFailed] = useState(false);
   const { activeJob, setActiveJob, setGenerating, activateJob, restoring, restoreFailed, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [job, setJob] = useState<JobState | null>(null);
@@ -260,14 +270,14 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
     setBusy(true);
     setMinimized(false);
     setImportStatus(status);
-    setPendingFile(undefined);
     setTextSubmitFailed(false);
     setError('');
     try {
       const next = await select();
       if (next) {
         if (!await activateJob(next)) setError('无法保存任务，关闭应用后可能无法恢复');
-        setPendingFile(undefined);
+        setSelectedFiles([]);
+        setUploadingLabel('');
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '提交失败，请重试');
@@ -283,42 +293,80 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   function getUploadOptions(mode = workMode): UploadOptions | undefined {
     if (mode !== 'mock') return undefined;
     const effectiveMode: UploadMode = mockSource === 'mock-paper' ? 'mock-paper' : 'mock-material';
-    const effectiveScale: MockScale = effectiveMode === 'mock-material' && scale === 'match' ? 'standard' : scale;
+    const effectiveScale: MockScale = effectiveMode === 'mock-material' && scale === 'match' ? 'material' : scale;
+    const parsedCount = parseCustomQuestionCount(customQuestionCount);
+    if (effectiveScale === 'custom' && parsedCount === null) {
+      throw new Error('自定义题量必须为 1 到 50 之间的整数');
+    }
     return {
       mode: effectiveMode,
       mockConfig: {
         difficulty,
         scale: effectiveScale,
+        ...(effectiveScale === 'custom' && typeof parsedCount === 'number' ? { customQuestionCount: parsedCount } : {}),
+        ...(effectiveScale === 'custom' && customSpec.trim() ? { customSpec: customSpec.trim() } : {}),
         ...(focusNote.trim() ? { focusNote: focusNote.trim() } : {}),
       },
     };
   }
 
-  async function uploadFile(file: PickedWorkbenchFile, mode = workMode) {
-    setPendingFile(file);
-    setImportStatus('uploading');
+  function appendSelectedFiles(files: PickedWorkbenchFile[], kind: 'file' | 'camera' | 'photos') {
+    setLastPickKind(kind);
+    setSelectedFiles((prev) => {
+      const seen = new Set(prev.map((item) => item.uri));
+      const next = [...prev];
+      for (const file of files) {
+        if (seen.has(file.uri) || next.length >= MAX_QUEUED_FILES) continue;
+        seen.add(file.uri);
+        next.push(file);
+      }
+      return next;
+    });
+  }
+
+  async function uploadSelectedFiles(files: PickedWorkbenchFile[], mode = workMode) {
+    if (!files.length) return null;
     const options = getUploadOptions(mode);
-    const receipt = await uploadPaperFile({ ...file, options });
+    const label = files.length === 1
+      ? files[0].name
+      : `${files[0].name.replace(/\.[^.]+$/, '')} 等 ${files.length} 个文件`;
+    setUploadingLabel(label);
+    setImportStatus('uploading');
+    const receipt = await uploadPaperFiles(files, options);
     return {
       jobId: receipt.jobId,
-      fileName: receipt.fileName || file.name,
+      fileName: receipt.fileName || label,
       ...(options?.mode && { mode: options.mode }),
     };
   }
 
-  function chooseImport(kind: 'file' | 'camera' | 'photos', mode = workMode, selection?: WorkbenchSelection) {
-    void submit('selecting', async () => {
-      const file = await (selection ?? pickWorkbenchFile(kind));
-      return file ? uploadFile(file, mode) : null;
-    });
+  function chooseImport(kind: 'file' | 'camera' | 'photos', _mode = workMode, selection?: WorkbenchSelection) {
+    if (restoring || busy || activeJob || submitting.current) return;
+    setImportStatus('selecting');
+    setError('');
+    void (selection ?? pickWorkbenchFiles(kind))
+      .then((picked) => {
+        if (picked.length) appendSelectedFiles(picked, kind);
+      })
+      .catch((failure: unknown) => {
+        setError(failure instanceof Error ? failure.message : '选择文件失败，请重试');
+      })
+      .finally(() => {
+        setImportStatus(undefined);
+      });
+  }
+
+  function sendSelectedFiles(mode = workMode) {
+    if (!selectedFiles.length) return;
+    void submit('uploading', () => uploadSelectedFiles(selectedFiles, mode));
   }
 
   function sendText() {
     const text = draft.trim();
     if (!text) return;
     Keyboard.dismiss();
-    const options = getUploadOptions();
     void submit('submittingText', async () => {
+      const options = getUploadOptions();
       const receipt = await uploadPaperText(text, options);
       return {
         jobId: receipt.jobId,
@@ -403,8 +451,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   }, [consume, focused, pending, restoring]);
 
   const disabled = restoring || busy || globalSubmitting;
-  const importMessage = importStatus === 'selecting' ? '正在选择文件…'
-    : importStatus === 'uploading' ? `正在上传 ${pendingFile?.name ?? ''}`
+  const selecting = importStatus === 'selecting';
+  const importMessage = selecting ? '正在选择文件…'
+    : importStatus === 'uploading' ? `正在上传 ${uploadingLabel}`
       : importStatus === 'submittingText' ? '正在提交文本…' : '';
 
   const layout = reduced ? undefined : accordion;
@@ -413,8 +462,12 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const canMinimize = Boolean(activeJob && !readyId && !paused && !visibleError && !importStatus && !globalSubmitting);
   const showExpandedStatus = Boolean((activeJob && (!minimized || !canMinimize)) || readyId || paused || visibleError || importStatus || globalSubmitting);
   const showMinimizedPill = Boolean(canMinimize && minimized);
-  const retryInSheet = Boolean(pendingFile || (textSubmitFailed && showText));
+  const retryInSheet = Boolean(selectedFiles.length > 0 || (textSubmitFailed && showText));
   const ConfigIcon = configOpen ? ChevronUp : ChevronDown;
+  const effectiveDetailScale: MockScale = mockSource === 'mock-material' && scale === 'match' ? 'material' : scale;
+  const customDetail = effectiveDetailScale === 'custom'
+    ? (customQuestionCount.trim() ? `${customQuestionCount.trim()} 题` : (customSpec.trim() ? '自定义标准' : '自定义'))
+    : scaleLabels[effectiveDetailScale];
 
   return (
     <>
@@ -508,7 +561,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
         </Animated.View>
       </Animated.View>
 
-      <DragSheet visible={open && focused} title="制卷工坊" height={560} allowExpand onClose={close} onDismiss={finishClose}>
+      <DragSheet visible={open && focused} title="制卷工坊" height={580} allowExpand onClose={close} onDismiss={finishClose}>
         <ScrollView ref={sheetScroll} style={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           contentContainerStyle={styles.sheetContent} onContentSizeChange={() => {
             if (!showText || !revealNewDraft.current) return;
@@ -552,8 +605,8 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                           icon={<Icon size={13} color={selected ? colors.blueText : colors.textSecondary} />}
                           onPress={() => {
                             setMockSource(key);
-                            if (key === 'mock-material' && scale === 'match') setScale('standard');
-                            if (key !== 'mock-material' && scale === 'standard') setScale('match');
+                            if (key === 'mock-material' && scale === 'match') setScale('material');
+                            if (key === 'mock-paper' && scale === 'material') setScale('match');
                             if (key === 'existing-paper') setShowText(false);
                           }}
                         />
@@ -562,7 +615,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                   </View>
                   {mockSource !== 'existing-paper' ? (
                     <Animated.View layout={layout}>
-                      <DirectoryRow label="出题参数" detail={`${difficultyLabels[difficulty]} · ${scaleLabels[scale]}`}
+                      <DirectoryRow label="出题参数" detail={`${difficultyLabels[difficulty]} · ${customDetail}`}
                         expanded={configOpen} disabled={disabled} onPress={() => {
                           if (configOpen) Keyboard.dismiss();
                           setConfigOpen(!configOpen);
@@ -575,6 +628,11 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                             scale={scale}
                             onScaleChange={setScale}
                             allowMatch={mockSource === 'mock-paper'}
+                            allowMaterial
+                            customQuestionCount={customQuestionCount}
+                            onCustomQuestionCountChange={setCustomQuestionCount}
+                            customSpec={customSpec}
+                            onCustomSpecChange={setCustomSpec}
                             disabled={disabled}
                           />
                           {focusNoteExpanded || focusNote ? (
@@ -612,33 +670,70 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
               {!(workMode === 'mock' && mockSource === 'existing-paper') && (
                 <Animated.View layout={layout} style={styles.controls}>
                   <View className="flex-row gap-2">
-                    <ImportButton Icon={FileUp} title="导入文件" detail="PDF / Word"
-                      disabled={disabled} onPress={() => chooseImport('file')} />
+                    <ImportButton Icon={FileUp} title="导入文件" detail="支持多选"
+                      disabled={disabled || selecting} onPress={() => chooseImport('file')} />
                     <ImportButton Icon={ClipboardPaste} title="粘贴文本" expanded={showText}
-                      disabled={disabled} onPress={() => {
+                      disabled={disabled || selecting} onPress={() => {
                         if (showText) Keyboard.dismiss();
                         revealNewDraft.current = !showText;
                         setShowText(!showText);
                       }} />
                   </View>
                   <View className="flex-row gap-2">
-                    <ImportButton Icon={Camera} title="拍照识题" disabled={disabled} onPress={() => chooseImport('camera')} />
-                    <ImportButton Icon={Images} title="相册选图" disabled={disabled} onPress={() => chooseImport('photos')} />
+                    <ImportButton Icon={Camera} title="拍照识题" detail="支持连拍" disabled={disabled || selecting} onPress={() => chooseImport('camera')} />
+                    <ImportButton Icon={Images} title="相册选图" detail="支持多选" disabled={disabled || selecting} onPress={() => chooseImport('photos')} />
                   </View>
-                  {!!importMessage && (
-                    <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
-                  )}
-                  {!!error && pendingFile && !busy && (
-                    <View className="flex-row items-center gap-2">
-                      <View className="min-w-0 flex-1 gap-0.5">
-                        <Text className="text-sm font-semibold" numberOfLines={2}>{pendingFile.name}</Text>
-                        <Text accessibilityRole="alert" className="text-sm text-red-text">{error}</Text>
+                  {selectedFiles.length > 0 && (
+                    <View className="gap-2 rounded-2xl border border-border bg-surface-subtle p-3">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <Text className="text-xs font-semibold text-ink">已选 {selectedFiles.length} 个文件</Text>
+                        <View className="flex-row items-center gap-2">
+                          <PressableScale disabled={disabled} onPress={() => chooseImport(lastPickKind)}
+                            style={styles.queueMiniAction}>
+                            <Text className="text-xs font-medium text-blue-text">
+                              {lastPickKind === 'camera' ? '+ 继续拍照' : '+ 继续添加'}
+                            </Text>
+                          </PressableScale>
+                          <PressableScale disabled={disabled} onPress={() => setSelectedFiles([])}
+                            style={styles.queueMiniAction}>
+                            <Text className="text-xs text-text-secondary">清空</Text>
+                          </PressableScale>
+                        </View>
                       </View>
-                      <Button variant="outline" size="sm" disabled={disabled}
-                        onPress={() => void submit('uploading', () => uploadFile(pendingFile))}>
-                        <Text>重试</Text>
+                      <View className="gap-1.5">
+                        {selectedFiles.map((file, index) => (
+                          <View key={file.uri} className="flex-row items-center gap-2 rounded-xl bg-surface px-2.5 py-1.5">
+                            {isImagePickedFile(file) ? (
+                              <Image source={{ uri: file.uri }} style={styles.queueThumb} contentFit="cover" />
+                            ) : (
+                              <View style={[styles.queueThumb, { backgroundColor: colors.blueSoft }]}>
+                                <FileText size={15} color={colors.blueText} />
+                              </View>
+                            )}
+                            <Text className="text-xs font-semibold text-blue-text tabular-nums">#{index + 1}</Text>
+                            <Text className="min-w-0 flex-1 text-xs text-ink" numberOfLines={1}>{file.name}</Text>
+                            <PressableScale
+                              accessibilityLabel={`移除 ${file.name}`}
+                              hitSlop={6}
+                              disabled={disabled}
+                              onPress={() => setSelectedFiles((prev) => prev.filter((_, i) => i !== index))}
+                              style={styles.queueRemove}
+                            >
+                              <X size={14} color={colors.textSecondary} />
+                            </PressableScale>
+                          </View>
+                        ))}
+                      </View>
+                      {!!error && !busy && (
+                        <Text accessibilityRole="alert" className="text-xs text-red-text">{error}</Text>
+                      )}
+                      <Button className="rounded-full" disabled={disabled || selecting} onPress={() => sendSelectedFiles()}>
+                        <Text>{workMode === 'mock' ? `生成模拟卷（${selectedFiles.length}）` : `开始转录（${selectedFiles.length}）`}</Text>
                       </Button>
                     </View>
+                  )}
+                  {!!importMessage && (
+                    <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
                   )}
                 </Animated.View>
               )}
@@ -750,6 +845,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,
+  },
+  queueMiniAction: {
+    minHeight: 28,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+  },
+  queueThumb: {
+    width: 28,
+    height: 28,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueRemove: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
 });
 

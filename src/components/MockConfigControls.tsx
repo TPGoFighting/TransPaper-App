@@ -15,9 +15,11 @@ const DIFFICULTIES: readonly { key: MockDifficulty; label: string }[] = [
 
 const SCALES: readonly { key: MockScale; label: string }[] = [
   { key: 'match', label: '与原卷一致' },
-  { key: 'quiz', label: '10 题小测' },
-  { key: 'standard', label: '20 题标准' },
+  { key: 'material', label: '按资料规定' },
+  { key: 'custom', label: '自定义' },
 ];
+
+export { parseCustomQuestionCount } from '@/lib/paper-view';
 
 export function MockChoice({ label, selected, disabled, onPress, icon }: {
   label: string;
@@ -49,6 +51,11 @@ export function MockConfigControls({
   scale,
   onScaleChange,
   allowMatch = true,
+  allowMaterial = false,
+  customQuestionCount = '',
+  onCustomQuestionCountChange,
+  customSpec = '',
+  onCustomSpecChange,
   disabled = false,
 }: {
   difficulty: MockDifficulty;
@@ -56,10 +63,21 @@ export function MockConfigControls({
   scale: MockScale;
   onScaleChange: (value: MockScale) => void;
   allowMatch?: boolean;
+  allowMaterial?: boolean;
+  customQuestionCount?: string;
+  onCustomQuestionCountChange?: (value: string) => void;
+  customSpec?: string;
+  onCustomSpecChange?: (value: string) => void;
   disabled?: boolean;
 }) {
-  const scaleOptions = allowMatch ? SCALES : SCALES.filter((item) => item.key !== 'match');
-  const activeScale = !allowMatch && scale === 'match' ? 'standard' : scale;
+  const scaleOptions = SCALES.filter((item) => {
+    if (item.key === 'match') return allowMatch;
+    if (item.key === 'material') return allowMaterial;
+    return true;
+  });
+  const activeScale = scaleOptions.some((item) => item.key === scale)
+    ? scale
+    : (scaleOptions[0]?.key ?? 'custom');
 
   return (
     <View className="gap-1.5">
@@ -68,11 +86,34 @@ export function MockConfigControls({
           <MockChoice key={key} label={label} selected={key === difficulty} disabled={disabled} onPress={() => onDifficultyChange(key)} />
         ))}
       </View>
-      <View className="flex-row gap-1.5" accessibilityRole="radiogroup" aria-label="题量规模">
+      <View className="flex-row gap-1.5" accessibilityRole="radiogroup" aria-label="命题标准">
         {scaleOptions.map(({ key, label }) => (
           <MockChoice key={key} label={label} selected={key === activeScale} disabled={disabled} onPress={() => onScaleChange(key)} />
         ))}
       </View>
+      {activeScale === 'custom' && (
+        <View className="flex-row gap-1.5">
+          <Input
+            accessibilityLabel="自定义题数"
+            placeholder="题数(选填)"
+            value={customQuestionCount}
+            onChangeText={onCustomQuestionCountChange}
+            keyboardType="number-pad"
+            maxLength={2}
+            editable={!disabled}
+            className="w-24 bg-surface-subtle py-1 text-center text-xs tabular-nums"
+          />
+          <Input
+            accessibilityLabel="自定义出题标准"
+            placeholder="自定义标准（如：单选10题、填空5题、大题2题）"
+            value={customSpec}
+            onChangeText={onCustomSpecChange}
+            maxLength={300}
+            editable={!disabled}
+            className="min-w-0 flex-1 bg-surface-subtle py-1 text-xs"
+          />
+        </View>
+      )}
     </View>
   );
 }

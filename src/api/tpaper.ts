@@ -86,12 +86,14 @@ export interface Question {
 
 export type PaperGenerationKind = 'transcribed' | 'mock-material' | 'mock-paper';
 export type MockDifficulty = 'easy' | 'standard' | 'hard';
-export type MockScale = 'quiz' | 'standard' | 'match';
+export type MockScale = 'match' | 'material' | 'custom';
 export type UploadMode = 'transcribe' | 'mock-material' | 'mock-paper';
 
 export interface MockExamConfig {
   difficulty?: MockDifficulty;
   scale?: MockScale;
+  customQuestionCount?: number;
+  customSpec?: string;
   focusNote?: string;
 }
 
@@ -270,19 +272,18 @@ function encodeChunkBase64(bytes: Uint8Array): string {
   return encoded;
 }
 
-async function uploadChunkedPaper(
+async function uploadChunksToStaging(
   size: number,
   readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
   fileName: string,
   mimeType?: string | null,
-  options?: UploadOptions,
-): Promise<JobReceipt> {
+): Promise<{ uploadId: string; totalChunks: number; fileName: string; mimeType?: string }> {
   if (size > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
 
   const randomId = globalThis.crypto?.randomUUID?.()
     ?? [Math.random(), Math.random()].map(value => value.toString(36).slice(2)).join('');
   const uploadId = `up_${Date.now()}_${randomId}`;
-  const totalChunks = Math.ceil(size / uploadChunkSize);
+  const totalChunks = Math.max(1, Math.ceil(size / uploadChunkSize));
   let nextIndex = 0;
   let failed = false;
 
@@ -310,13 +311,29 @@ async function uploadChunkedPaper(
   }
 
   await Promise.all(Array.from({ length: Math.min(4, totalChunks) }, uploadChunks));
+  return {
+    uploadId,
+    totalChunks,
+    fileName,
+    ...(mimeType ? { mimeType } : {}),
+  };
+}
+
+async function uploadChunkedPaper(
+  size: number,
+  readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
+  fileName: string,
+  mimeType?: string | null,
+  options?: UploadOptions,
+): Promise<JobReceipt> {
+  const staged = await uploadChunksToStaging(size, readChunk, fileName, mimeType);
   const modePayload = options?.mode && options.mode !== 'transcribe'
     ? { mode: options.mode, mockConfig: options.mockConfig }
     : {};
   return request<JobReceipt>(
     '/upload/complete',
     '完成试卷上传',
-    jsonPost({ uploadId, totalChunks, fileName, mimeType: mimeType || undefined, ...modePayload }),
+    jsonPost({ ...staged, ...modePayload }),
     25_000,
     UPLOAD_BASE_URL,
   );
@@ -458,6 +475,71 @@ export async function uploadPaperFile({
   return parseApiResponse<JobReceipt>(action, status, body);
 }
 
+export async function uploadPaperFiles(
+  files: { uri: string; name: string; mimeType?: string | null }[],
+  options?: UploadOptions,
+): Promise<JobReceipt> {
+  if (!files.length) throw new Error('请先选择要上传的文件或图片');
+  if (files.length === 1) {
+    return uploadPaperFile({ ...files[0], options });
+  }
+  if (files.length > 30) throw new Error('单次最多上传 30 个文件');
+
+  let totalBytes = 0;
+  const descriptors: { uploadId: string; totalChunks: number; fileName: string; mimeType?: string }[] = [];
+  for (const item of files) {
+    if (Platform.OS === 'web') {
+      const readAction = '读取试卷文件';
+      const blob = await withTimeout(readAction, 15_000, async (signal) => {
+        try {
+          const response = await fetch(item.uri, { signal });
+          if (response.ok) return await response.blob();
+        } catch (error) {
+          throw toTransportError(readAction, error);
+        }
+        throw new Error(`读取文件 ${item.name} 失败，请重新选择`);
+      });
+      totalBytes += blob.size;
+      if (totalBytes > maxUploadSize) throw new Error('多文件总大小超过 62.5 MiB');
+      descriptors.push(await uploadChunksToStaging(
+        blob.size,
+        async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()),
+        item.name,
+        item.mimeType || blob.type,
+      ));
+    } else {
+      let bytes: Uint8Array;
+      try {
+        const sourceFile = new File(item.uri);
+        totalBytes += sourceFile.size;
+        if (totalBytes > maxUploadSize) throw new Error('多文件总大小超过 62.5 MiB');
+        bytes = await sourceFile.bytes();
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('62.5 MiB')) throw error;
+        throw toTransportError('读取试卷文件', error);
+      }
+      descriptors.push(await uploadChunksToStaging(
+        bytes.length,
+        (start, end) => bytes.subarray(start, end),
+        item.name,
+        item.mimeType,
+      ));
+    }
+  }
+
+  const compositeName = `${files[0].name.replace(/\.[^.]+$/, '')} 等 ${files.length} 个文件`;
+  const modePayload = options?.mode && options.mode !== 'transcribe'
+    ? { mode: options.mode, mockConfig: options.mockConfig }
+    : {};
+  return request<JobReceipt>(
+    '/upload/complete',
+    '完成多文件上传',
+    jsonPost({ files: descriptors, fileName: compositeName, ...modePayload }),
+    25_000,
+    UPLOAD_BASE_URL,
+  );
+}
+
 export function uploadPaperText(text: string, options?: UploadOptions): Promise<JobReceipt> {
   const body = new FormData();
   body.append('text', text);
@@ -472,6 +554,8 @@ export function generateMockPaper(payload: {
   sourcePaperId: string;
   difficulty?: MockDifficulty;
   scale?: MockScale;
+  customQuestionCount?: number;
+  customSpec?: string;
   wrongQuestionIds?: number[];
   focusNote?: string;
 }): Promise<JobReceipt> {

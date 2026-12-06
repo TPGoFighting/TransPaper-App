@@ -13,7 +13,7 @@ import {
   type SamplePaper,
 } from '@/api/tpaper';
 import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
-import { MockConfigControls, MockFocusNoteInput } from '@/components/MockConfigControls';
+import { MockConfigControls, MockFocusNoteInput, parseCustomQuestionCount } from '@/components/MockConfigControls';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { useToast } from '@/components/motion/ToastHost';
 import { Button } from '@/components/ui/Button';
@@ -45,6 +45,8 @@ function MockPaperSheetBody({
   const { activeJob, activateJob, restoring, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [difficulty, setDifficulty] = useState<MockDifficulty>('standard');
   const [scale, setScale] = useState<MockScale>('match');
+  const [customQuestionCount, setCustomQuestionCount] = useState('');
+  const [customSpec, setCustomSpec] = useState('');
   const [focusNote, setFocusNote] = useState('');
   const [scope, setScope] = useState<'all' | 'wrong'>('all');
   const [papers, setPapers] = useState<PaperSummary[]>([]);
@@ -103,6 +105,11 @@ function MockPaperSheetBody({
       setError('请先选择参考试卷');
       return;
     }
+    const parsedCount = parseCustomQuestionCount(customQuestionCount);
+    if (scale === 'custom' && parsedCount === null) {
+      setError('自定义题量必须为 1 到 50 之间的整数');
+      return;
+    }
 
     if (!beginSubmission()) return;
     Keyboard.dismiss();
@@ -113,6 +120,8 @@ function MockPaperSheetBody({
         sourcePaperId: effectiveSourceId,
         difficulty,
         scale,
+        ...(scale === 'custom' && typeof parsedCount === 'number' ? { customQuestionCount: parsedCount } : {}),
+        ...(scale === 'custom' && customSpec.trim() ? { customSpec: customSpec.trim() } : {}),
         ...(effectiveWrongIds ? { wrongQuestionIds: effectiveWrongIds } : {}),
         ...(focusNote.trim() ? { focusNote: focusNote.trim() } : {}),
       });
@@ -275,6 +284,11 @@ function MockPaperSheetBody({
           scale={scale}
           onScaleChange={setScale}
           allowMatch
+          allowMaterial={false}
+          customQuestionCount={customQuestionCount}
+          onCustomQuestionCountChange={setCustomQuestionCount}
+          customSpec={customSpec}
+          onCustomSpecChange={setCustomSpec}
           disabled={submitting}
         />
         <MockFocusNoteInput
