@@ -1,28 +1,18 @@
-import { Image } from 'expo-image';
-import { ArrowRight, Check, ChevronDown, ChevronUp, ScanLine } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+import { ArrowRight, Check, ChevronDown, ChevronUp, CircleAlert } from 'lucide-react-native';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, {
-  cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition,
-  useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 
 import type { JobState } from '@/api/tpaper';
-import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 
-const layout = LinearTransition.springify().damping(18);
-const reveal = FadeIn.duration(180);
-const hide = FadeOut.duration(140);
-const pipelineScan = require('@/assets/brand3d/pipeline-parsing-banner-transparent.webp');
-const resultMedallion = require('@/assets/brand3d/mascot-ready.webp');
-// Animated WebP keeps playing on web when autoplay is false.
-const pipelinePoster = require('@/assets/brand3d/pipeline-parsing-poster.webp');
-const readyPoster = require('@/assets/brand3d/mascot-ready-poster.webp');
+const reveal = FadeIn.duration(140);
+const hide = FadeOut.duration(120);
 const transcribeStages = ['读取试卷', '识别考点与答案', '生成交互题目', '校验试卷', '试卷就绪'];
 const mockStages = ['分析资料', '规划蓝图', '生成模拟题', '校验模拟卷', '模拟卷就绪'];
 const stageByStatus: Record<Exclude<JobState['status'], 'failed'>, number> = {
@@ -45,19 +35,6 @@ type PipelineProgressCardProps = {
   onDismiss?: () => void;
 };
 
-function ElapsedBadge({ suffix }: { suffix: string }) {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setSeconds((prev) => prev + 1), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <Text className="text-xs font-semibold text-text-secondary tabular-nums">
-      {seconds > 0 ? `${seconds}s · ` : ''}{suffix}
-    </Text>
-  );
-}
-
 export function PipelineProgressCard({
   job,
   isMock = false,
@@ -66,7 +43,7 @@ export function PipelineProgressCard({
   onMinimize,
   onDismiss,
 }: PipelineProgressCardProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const mockMode = isMock || job?.mode === 'mock-material' || job?.mode === 'mock-paper';
   const stages = mockMode ? mockStages : transcribeStages;
@@ -84,77 +61,34 @@ export function PipelineProgressCard({
       ? (mockMode ? '模拟卷生成失败' : '试卷生成失败')
       : paused ? '进度查询已暂停' : stageLabel;
   const DetailsIcon = expanded ? ChevronUp : ChevronDown;
-  const statusColor = ready ? colors.green : failed ? colors.red : paused ? colors.orange : colors.blueAccent;
-
-  const pulse = useSharedValue(0);
-
-  useEffect(() => {
-    if (!running || reduced) {
-      cancelAnimation(pulse);
-      pulse.set(0);
-      return;
-    }
-    pulse.set(0);
-    pulse.set(withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.cubic) }), -1, false));
-    return () => {
-      cancelAnimation(pulse);
-    };
-  }, [pulse, reduced, running]);
-  const iconRingStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 0.92 + pulse.get() * 0.55 }],
-    opacity: running && !reduced ? 0.58 * (1 - pulse.get()) : 0,
-  }));
-
   return (
-    <Animated.View layout={reduced ? undefined : layout} style={{ gap: 10 }}>
-      {!ready && !failed && (
-        <View style={[styles.bannerFrame, { borderColor: colors.glassBorder, backgroundColor: isDark ? colors.surfaceSubtle : '#EDF1F9' }]}>
-          <Image source={!reduced && running ? pipelineScan : pipelinePoster} autoplay={!reduced && running} useAppleWebpCodec={false}
-            contentFit="contain" style={styles.fillImage} accessible={false} />
-        </View>
-      )}
+    <View style={styles.card}>
       <View className="flex-row items-center gap-2.5">
-        {ready ? (
-          <View style={[styles.medallionFrame, { borderColor: colors.glassBorder }]}>
-            <Image source={reduced ? readyPoster : resultMedallion} autoplay={!reduced} useAppleWebpCodec={false} contentFit="contain"
-              style={styles.fillImage} accessible={false} />
-          </View>
-        ) : (
-          <View className="size-8 items-center justify-center rounded-full bg-blue-soft">
-            {running && !reduced && (
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.iconPulseRing, { borderColor: statusColor }, iconRingStyle]}
-              />
-            )}
-            <ScanLine color={statusColor} size={19} />
-          </View>
-        )}
-        <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-bold">{title}</Text>
+        {ready && <Check color={colors.ink} size={18} />}
+        {failed && <CircleAlert color={colors.redText} size={18} />}
+        <Text accessibilityRole="header" className="min-w-0 flex-1 text-[15px] leading-5 font-semibold">{title}</Text>
         {!ready && !failed && (
-          running
-            ? <ElapsedBadge suffix={`${Math.round(percent)}%`} />
-            : <Text className="text-xs font-semibold text-text-secondary tabular-nums">{Math.round(percent)}%</Text>
+          <Text className="text-sm font-semibold text-ink tabular-nums">{Math.round(percent)}%</Text>
         )}
       </View>
       {!ready && !failed && (
         <>
-          <ProgressLine value={percent} total={100} label="试卷生成进度" height={3} color={statusColor} active={running} />
-          {!paused && !!job?.liveActivity && (
-            <Text className="text-xs text-text-secondary" numberOfLines={1}>{job.liveActivity}</Text>
-          )}
-          {paused && <Text className="text-sm leading-5 text-text-secondary">{stageLabel}</Text>}
-          <View className="flex-row items-center justify-between gap-2">
+          <ProgressLine value={percent} total={100} label="试卷生成进度" active={running}
+            color={paused ? colors.textMuted : undefined} />
+          <View className="flex-row flex-wrap items-center justify-between gap-1">
             <Button variant="ghost" size="sm" className="px-0"
-              aria-expanded={expanded} onPress={() => setExpanded(!expanded)}>
-              <Text>{expanded ? '收起生成步骤' : '查看生成步骤'}</Text>
-              <DetailsIcon color={colors.textSecondary} size={16} />
+              accessibilityState={{ expanded }} onPress={() => {
+                void Haptics.selectionAsync().catch(() => {});
+                setExpanded(!expanded);
+              }}>
+              <Text className="text-xs text-text-secondary">生成步骤</Text>
+              <DetailsIcon color={colors.textSecondary} size={14} />
             </Button>
             {!paused && (onMinimize || onDismiss) && (
               <View className="flex-row items-center gap-1">
                 {onMinimize && (
                   <Button variant="ghost" size="xs" onPress={onMinimize} accessibilityLabel="后台进行中，最小化进度卡片">
-                    <Text className="text-xs text-blue-text">后台进行中</Text>
+                    <Text className="text-xs text-text-secondary">转到后台</Text>
                   </Button>
                 )}
                 {onDismiss && (
@@ -166,7 +100,8 @@ export function PipelineProgressCard({
             )}
           </View>
           {expanded && (
-            <Animated.View entering={reduced ? undefined : reveal} exiting={reduced ? undefined : hide} style={{ gap: 2 }}>
+            <Animated.View entering={reduced ? undefined : reveal} exiting={reduced ? undefined : hide} style={styles.steps}>
+              {!paused && !!job?.liveActivity && <Text className="text-xs text-text-secondary">{job.liveActivity}</Text>}
               {stages.map((label, index) => {
                 const done = index < stage;
                 const current = index === stage;
@@ -175,16 +110,27 @@ export function PipelineProgressCard({
                     key={label}
                     accessible
                     accessibilityLabel={`${label}，${done ? '已完成' : current ? (paused ? '已暂停' : '进行中') : '待开始'}`}
-                    className={current
-                      ? `min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-0.5 ${paused ? 'bg-orange-soft' : 'bg-blue-soft'}`
-                      : 'min-h-8 flex-row items-center gap-2 px-2 py-0.5'}>
-                    <View className={done ? 'size-5 items-center justify-center rounded-full bg-green-soft' : 'size-5 items-center justify-center rounded-full border border-border bg-surface'}>
-                      {done ? <Check color={colors.green} size={12} /> : (
-                        <Text className="text-[11px] font-semibold text-text-secondary tabular-nums">{index + 1}</Text>
+                    style={current ? { backgroundColor: paused ? colors.orangeSoft : colors.blueSoft, borderRadius: 10 } : undefined}
+                    className="min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-0.5">
+                    <View className="size-5 items-center justify-center">
+                      {done ? <Check color={colors.greenText} size={12} /> : (
+                        <Text
+                          style={current ? { color: paused ? colors.orangeText : colors.blueText } : undefined}
+                          className="text-[11px] font-semibold text-text-secondary tabular-nums">
+                          {index + 1}
+                        </Text>
                       )}
                     </View>
-                    <Text className={current ? 'min-w-0 flex-1 text-sm font-semibold' : 'min-w-0 flex-1 text-sm text-text-secondary'}>{label}</Text>
-                    {current && <Badge variant={paused ? 'orange' : 'blue'} className="self-center"><Text>{paused ? '已暂停' : '进行中'}</Text></Badge>}
+                    <Text
+                      style={current ? { color: paused ? colors.orangeText : colors.blueText } : undefined}
+                      className={current ? 'min-w-0 flex-1 text-sm font-semibold' : 'min-w-0 flex-1 text-sm text-text-secondary'}>
+                      {label}
+                    </Text>
+                    {current && (
+                      <Badge variant={paused ? 'orange' : 'blue'} className="self-center">
+                        <Text>{paused ? '已暂停' : '进行中'}</Text>
+                      </Badge>
+                    )}
                   </View>
                 );
               })}
@@ -193,27 +139,16 @@ export function PipelineProgressCard({
         </>
       )}
       {ready && onStart && (
-        <MetallicPillButton onPress={onStart} label="开始答题" icon={<ArrowRight color={colors.onNavy} size={16} />} />
+        <Button onPress={onStart} size="lg">
+          <Text>开始答题</Text>
+          <ArrowRight color={colors.onPrimary} size={16} />
+        </Button>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bannerFrame: {
-    width: '100%', height: 112, borderRadius: 18,
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
-  },
-  medallionFrame: {
-    width: 46, height: 46, borderRadius: 23,
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
-  },
-  fillImage: { width: '100%', height: '100%' },
-  iconPulseRing: {
-    position: 'absolute',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1.5,
-  },
+  card: { gap: 10 },
+  steps: { gap: 4 },
 });

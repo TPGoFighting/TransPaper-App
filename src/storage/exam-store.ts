@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import type { PaperSummary, SamplePaper, SubjectiveGrade, UploadMode } from '@/api/tpaper';
+import type { CanonicalExamHistoryItem } from '@/lib/progress-codec';
+
+export type ExamHistoryEntry = CanonicalExamHistoryItem;
 
 export interface ActiveJob {
   jobId: string;
@@ -17,7 +20,10 @@ export interface ExamProgress {
   drafts: Record<number, string>;
   starred: number[];
   wrongIds: number[];
-  history: { score: number; total: number; durationSec: number; date: string }[];
+  guessedIds?: number[];
+  resolvedWrongIds?: number[];
+  reviewDueAt?: number;
+  history: ExamHistoryEntry[];
 }
 
 export type NativeSession = {
@@ -31,6 +37,19 @@ export type NativeSession = {
 };
 
 export type ExamState = { progress: ExamProgress; session: NativeSession };
+
+export interface ExamSyncMeta {
+  updatedAt: number;
+  syncedAt?: number;
+  dirty?: boolean;
+  ownerUserId?: string;
+  webState?: Record<string, unknown>;
+}
+
+export type ExamRecordWithMeta = ExamProgress & {
+  session?: NativeSession;
+  _meta?: ExamSyncMeta;
+};
 
 export class ExamStorageLimitError extends Error {
   constructor() {
@@ -53,6 +72,7 @@ const PAPER_CACHE_LIMIT = 10;
 const PAPER_MEMORY_LIMIT = 12;
 const PROGRESS_SUMMARY_CACHE_LIMIT = 256;
 let cacheWrite = Promise.resolve();
+let progressWrite = Promise.resolve();
 export const languagePreferenceKey = '@tpaper/lang-pref';
 export type PaperLanguage = 'bi' | 'en' | 'zh';
 
@@ -60,7 +80,14 @@ const RECENT_PAPERS_LIMIT = 20;
 let recentWrite = Promise.resolve();
 let myPapersWrite = Promise.resolve();
 
-type ProgressSummaryItem = { answered: number; wrong: number; lastExamAt?: number; starred?: number };
+type ProgressSummaryItem = {
+  answered: number;
+  wrong: number;
+  lastExamAt?: number;
+  starred?: number;
+  resolvedWrong?: number;
+  reviewDueAt?: number;
+};
 const memoryPaperCache = new Map<string, SamplePaper>();
 const progressSummaryCache = new Map<string, { raw: string | null; summary: ProgressSummaryItem }>();
 let recentPapersCache: { raw: string | null; value: PaperSummary[] } | null = null;
@@ -110,8 +137,15 @@ export function loadActiveJob(): Promise<ActiveJob | null> {
   return readJson<ActiveJob>(ACTIVE_JOB_KEY);
 }
 
-export async function loadExamState(paperId: string): Promise<ExamState> {
-  const stored = await readJson<Partial<ExamProgress> & { session?: NativeSession }>(EXAM_PROGRESS_PREFIX + paperId);
+function normalizeExamState(stored: (Partial<ExamProgress> & { session?: NativeSession }) | null, legacySession?: NativeSession | null): ExamState {
+  const wrongIds = stored?.wrongIds ?? [];
+  const guessedIds = Array.isArray(stored?.guessedIds) && stored.guessedIds.length > 0 ? stored.guessedIds : undefined;
+  const resolvedWrongIds = Array.isArray(stored?.resolvedWrongIds) && stored.resolvedWrongIds.length > 0
+    ? stored.resolvedWrongIds
+    : undefined;
+  const reviewDueAt = typeof stored?.reviewDueAt === 'number' && Number.isFinite(stored.reviewDueAt) && stored.reviewDueAt > 0 && wrongIds.length > 0
+    ? stored.reviewDueAt
+    : undefined;
   return {
     progress: {
       answers: stored?.answers ?? {},
@@ -119,11 +153,55 @@ export async function loadExamState(paperId: string): Promise<ExamState> {
       pendingMultipleChoices: stored?.pendingMultipleChoices,
       drafts: stored?.drafts ?? {},
       starred: stored?.starred ?? [],
-      wrongIds: stored?.wrongIds ?? [],
+      wrongIds,
+      ...(guessedIds ? { guessedIds } : {}),
+      ...(resolvedWrongIds ? { resolvedWrongIds } : {}),
+      ...(reviewDueAt !== undefined ? { reviewDueAt } : {}),
       history: stored?.history ?? [],
     },
-    session: stored?.session ?? await readJson<NativeSession>(LEGACY_SESSION_PREFIX + paperId) ?? {},
+    session: stored?.session ?? legacySession ?? {},
   };
+}
+
+export async function loadExamRecord(paperId: string): Promise<ExamRecordWithMeta | null> {
+  const stored = await readJson<Partial<ExamRecordWithMeta>>(EXAM_PROGRESS_PREFIX + paperId);
+  if (!stored) return null;
+  const { progress, session } = normalizeExamState(stored, null);
+  return {
+    ...progress,
+    session,
+    ...(stored._meta ? { _meta: stored._meta } : {}),
+  };
+}
+
+export async function loadExamState(paperId: string): Promise<ExamState> {
+  const stored = await readJson<Partial<ExamRecordWithMeta>>(EXAM_PROGRESS_PREFIX + paperId);
+  const legacySession = stored?.session ? null : await readJson<NativeSession>(LEGACY_SESSION_PREFIX + paperId);
+  return normalizeExamState(stored, legacySession);
+}
+
+export async function listStoredExamRecords(): Promise<Array<{ paperId: string; record: ExamRecordWithMeta }>> {
+  const allKeys = await AsyncStorage.getAllKeys();
+  const progressKeys = allKeys.filter((key) => key.startsWith(EXAM_PROGRESS_PREFIX));
+  if (!progressKeys.length) return [];
+  const entries = await AsyncStorage.multiGet(progressKeys);
+  const result: Array<{ paperId: string; record: ExamRecordWithMeta }> = [];
+  for (const [key, raw] of entries) {
+    const paperId = key.slice(EXAM_PROGRESS_PREFIX.length);
+    if (!paperId) continue;
+    const stored = parseJson<Partial<ExamRecordWithMeta>>(raw);
+    if (!stored) continue;
+    const { progress, session } = normalizeExamState(stored, null);
+    result.push({
+      paperId,
+      record: {
+        ...progress,
+        session,
+        ...(stored._meta ? { _meta: stored._meta } : {}),
+      },
+    });
+  }
+  return result;
 }
 
 export function getResumeQuestionIndex(
@@ -162,11 +240,18 @@ export async function loadPaperProgressSummary(
     const starred = includeStarred
       ? (Array.isArray(progress?.starred) ? progress.starred.length : 0)
       : undefined;
+    const wrongCount = Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0;
+    const resolvedWrong = Array.isArray(progress?.resolvedWrongIds) ? progress.resolvedWrongIds.length : 0;
+    const reviewDueAt = wrongCount > 0 && typeof progress?.reviewDueAt === 'number' && progress.reviewDueAt > 0
+      ? progress.reviewDueAt
+      : undefined;
     const summary: ProgressSummaryItem = {
       answered: Object.values(progress?.answers ?? {}).filter((answer) => typeof answer === 'string' && answer.trim()).length,
-      wrong: Array.isArray(progress?.wrongIds) ? progress.wrongIds.length : 0,
+      wrong: wrongCount,
       ...(lastExamAt > 0 && { lastExamAt }),
       ...(includeStarred && { starred }),
+      ...(resolvedWrong > 0 && { resolvedWrong }),
+      ...(reviewDueAt !== undefined && { reviewDueAt }),
     };
     if (progressSummaryCache.has(cacheKey)) progressSummaryCache.delete(cacheKey);
     progressSummaryCache.set(cacheKey, { raw, summary });
@@ -178,9 +263,9 @@ export async function loadPaperProgressSummary(
   }));
 }
 
-export async function saveExamState(paperId: string, { progress, session }: ExamState): Promise<void> {
+async function writeExamRecord(paperId: string, record: ExamRecordWithMeta): Promise<void> {
   const key = EXAM_PROGRESS_PREFIX + paperId;
-  const value = JSON.stringify({ ...progress, session });
+  const value = JSON.stringify(record);
   if (Platform.OS === 'android' && (key.length + value.length) * 3 >= ANDROID_EXAM_RECORD_LIMIT) {
     let bytes = 0;
     for (const text of [key, value]) {
@@ -191,7 +276,110 @@ export async function saveExamState(paperId: string, { progress, session }: Exam
       }
     }
   }
+  progressSummaryCache.clear();
   await AsyncStorage.setItem(key, value);
+}
+
+function enqueueProgressWrite<T>(operation: () => Promise<T>): Promise<T> {
+  const write = progressWrite.then(operation);
+  progressWrite = write.then(() => undefined, () => undefined);
+  return write;
+}
+
+export function saveExamState(
+  paperId: string,
+  { progress, session }: ExamState,
+  options?: { ownerUserId?: string; preserveMeta?: boolean },
+): Promise<void> {
+  return enqueueProgressWrite(async () => {
+    const existing = await readJson<Partial<ExamRecordWithMeta>>(EXAM_PROGRESS_PREFIX + paperId);
+    const prevMeta = existing?._meta;
+    const ownerUserId = options?.ownerUserId ?? prevMeta?.ownerUserId;
+    const nextMeta: ExamSyncMeta = {
+      ...(options?.preserveMeta && prevMeta ? prevMeta : {}),
+      ...(prevMeta?.syncedAt !== undefined ? { syncedAt: prevMeta.syncedAt } : {}),
+      ...(prevMeta?.webState ? { webState: prevMeta.webState } : {}),
+      ...(ownerUserId ? { ownerUserId } : {}),
+      updatedAt: Date.now(),
+      dirty: true,
+    };
+    await writeExamRecord(paperId, { ...progress, session, _meta: nextMeta });
+  });
+}
+
+export function applySyncedExamRecord(
+  paperId: string,
+  { progress, session }: ExamState,
+  meta: { updatedAt: number; syncedAt: number; ownerUserId: string; webState?: Record<string, unknown> },
+): Promise<boolean> {
+  return enqueueProgressWrite(async () => {
+    const existing = await readJson<Partial<ExamRecordWithMeta>>(EXAM_PROGRESS_PREFIX + paperId);
+    const prevMeta = existing?._meta;
+    if (
+      prevMeta?.dirty
+      && (!prevMeta.ownerUserId || prevMeta.ownerUserId === meta.ownerUserId)
+      && (prevMeta.updatedAt ?? 0) > meta.updatedAt
+    ) {
+      return false;
+    }
+    await writeExamRecord(paperId, {
+      ...progress,
+      session,
+      _meta: {
+        updatedAt: meta.updatedAt,
+        syncedAt: meta.syncedAt,
+        dirty: false,
+        ownerUserId: meta.ownerUserId,
+        ...(meta.webState ? { webState: meta.webState } : {}),
+      },
+    });
+    return true;
+  });
+}
+
+export function markExamRecordSynced(paperId: string, syncedAt: number, ownerUserId: string): Promise<void> {
+  return enqueueProgressWrite(async () => {
+    const existing = await readJson<Partial<ExamRecordWithMeta>>(EXAM_PROGRESS_PREFIX + paperId);
+    if (!existing) return;
+    const { progress, session } = normalizeExamState(existing, null);
+    const prevMeta = existing._meta;
+    if ((prevMeta?.updatedAt ?? 0) > syncedAt) {
+      return;
+    }
+    await writeExamRecord(paperId, {
+      ...progress,
+      session,
+      _meta: {
+        ...(prevMeta ?? {}),
+        updatedAt: prevMeta?.updatedAt ?? syncedAt,
+        syncedAt,
+        dirty: false,
+        ownerUserId,
+      },
+    });
+  });
+}
+
+export function clearUserExamRecords(userId: string): Promise<void> {
+  if (!userId) return Promise.resolve();
+  return enqueueProgressWrite(async () => {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const progressKeys = allKeys.filter((key) => key.startsWith(EXAM_PROGRESS_PREFIX));
+    if (!progressKeys.length) return;
+    const entries = await AsyncStorage.multiGet(progressKeys);
+    const keysToRemove: string[] = [];
+    for (const [key, raw] of entries) {
+      const parsed = parseJson<Partial<ExamRecordWithMeta>>(raw);
+      const meta = parsed?._meta;
+      if (meta?.ownerUserId === userId && meta.dirty !== true) {
+        keysToRemove.push(key);
+      }
+    }
+    if (keysToRemove.length > 0) {
+      progressSummaryCache.clear();
+      await AsyncStorage.multiRemove(keysToRemove);
+    }
+  });
 }
 
 export async function loadRecentPapers(): Promise<PaperSummary[]> {

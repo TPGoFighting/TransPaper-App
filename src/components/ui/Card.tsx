@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -10,22 +10,12 @@ type ViewProps = ComponentPropsWithRef<typeof View>;
 type TextProps = ComponentPropsWithRef<typeof Text>;
 
 export function Card({ className, style, ...props }: ViewProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   return (
     <View
       {...props}
       className={cn('gap-2.5 rounded-[20px] bg-surface p-4', className)}
-      style={[{
-        borderCurve: 'continuous',
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.08)',
-        ...(Platform.OS !== 'android' && {
-          shadowColor: colors.scrim,
-          shadowOpacity: isDark ? 0.18 : 0.04,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: 2 },
-        }),
-      }, style]}
+      style={[styles.card, { borderColor: colors.border }, style]}
     />
   );
 }
@@ -45,3 +35,7 @@ export function CardDescription({ className, ...props }: TextProps) {
 export function CardContent(props: ViewProps) {
   return <View {...props} />;
 }
+
+const styles = StyleSheet.create({
+  card: { borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth },
+});

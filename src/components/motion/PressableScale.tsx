@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { Platform, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -10,7 +10,7 @@ type Props = Omit<PressableProps, 'style' | 'android_ripple'> & {
   style?: StyleProp<ViewStyle>;
 };
 
-const pressReleaseSpring = { duration: 260, dampingRatio: 0.96 };
+const pressReleaseTiming = { duration: 125, easing: EASE_OUT };
 const pressInTiming = { duration: 75, easing: EASE_OUT };
 const OUTER_STYLE_KEYS = new Set([
   'alignSelf', 'aspectRatio', 'flex', 'flexBasis', 'flexGrow', 'flexShrink',
@@ -41,16 +41,17 @@ export function PressableScale({
 }: Props) {
   const reducedMotion = useReducedMotion();
   const pressed = useSharedValue(0);
+  const { outerStyle, contentStyle } = useMemo(() => partitionStyle(style), [style]);
+  const opacity = contentStyle.opacity ?? 1;
   const pressMotion = useAnimatedStyle(() => {
     const p = disabled || reducedMotion ? 0 : pressed.get();
     return {
-      opacity: 1 - p * 0.12,
-      transform: [{ scale: 1 - p * 0.024 }],
+      opacity: opacity * (1 - p * 0.14),
+      transform: [{ scale: 1 - p * 0.016 }],
     };
   });
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
-  const { outerStyle, contentStyle } = useMemo(() => partitionStyle(style), [style]);
   const pressableStyle = useMemo(
     () => (Platform.OS === 'web' && !disabled ? [outerStyle, styles.webCursor] : outerStyle),
     [disabled, outerStyle],
@@ -62,7 +63,7 @@ export function PressableScale({
   }, [onPressIn, pressed, reducedMotion]);
 
   const handlePressOut = useCallback<NonNullable<PressableProps['onPressOut']>>((event) => {
-    if (!reducedMotion) pressed.set(withSpring(0, pressReleaseSpring));
+    if (!reducedMotion) pressed.set(withTiming(0, pressReleaseTiming));
     onPressOut?.(event);
   }, [onPressOut, pressed, reducedMotion]);
 
@@ -93,15 +94,10 @@ export function PressableScale({
         <Animated.View style={[
           styles.content,
           contentStyle,
-          focused && { outlineColor: colors.blueText, outlineStyle: 'solid', outlineWidth: 2, borderRadius: contentStyle.borderRadius },
+          focused && { outlineColor: colors.ink, outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2 },
           !reducedMotion && pressMotion,
+          reducedMotion && state.pressed && !disabled && { opacity: opacity * 0.78 },
         ]}>
-          {reducedMotion && state.pressed && !disabled && (
-            <View pointerEvents="none" accessible={false} style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: colors.blueAccent + '38', borderRadius: contentStyle.borderRadius },
-            ]} />
-          )}
           {typeof children === 'function' ? children(state) : children}
         </Animated.View>
       )}

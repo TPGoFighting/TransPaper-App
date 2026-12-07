@@ -1,11 +1,11 @@
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import type { PaperPassage, Question, StudyAnnotationColor, SubjectiveGrade } from '@/api/tpaper';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import type { PaperLanguage } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -34,41 +34,19 @@ function formatProse(text: string) {
   return parseNativeInline(text) === null || hasInlineCode(text) ? text : keepSlashTermsTogether(text);
 }
 
-const HANDWRITTEN_FONT = Platform.select({
-  ios: 'Kaiti SC',
-  android: 'serif',
-  default: 'serif',
-});
-
-function annotationPalette(color: StudyAnnotationColor, colors: ThemeColors) {
-  switch (color) {
-    case 'orange':
-      return { accent: colors.orange, fill: colors.orangeSoft, border: colors.orangeBorder, tag: colors.orangeText };
-    case 'blue':
-      return { accent: colors.blueAccent, fill: colors.blueSoft, border: colors.blueBorder, tag: colors.blueText };
-    case 'red':
-      return { accent: colors.red, fill: colors.redSoft, border: colors.redBorder, tag: colors.redText };
-  }
+function annotationHairline(color: StudyAnnotationColor, colors: ThemeColors) {
+  if (color === 'red') return colors.red;
+  return colors.ink;
 }
 
-function sectionPalette(tone: ExplanationTone, colors: ThemeColors) {
-  switch (tone) {
-    case 'blue':
-      return { accent: colors.blueAccent, fill: colors.blueSoft, title: colors.blueText };
-    case 'orange':
-      return { accent: colors.orange, fill: colors.orangeSoft, title: colors.orangeText };
-    case 'red':
-      return { accent: colors.red, fill: colors.redSoft, title: colors.redText };
-    case 'green':
-      return { accent: colors.green, fill: colors.greenSoft, title: colors.greenText };
-    case 'neutral':
-      return { accent: colors.border, fill: colors.surfaceSubtle, title: colors.ink };
-  }
+function sectionHairline(tone: ExplanationTone, colors: ThemeColors) {
+  if (tone === 'red') return colors.red;
+  if (tone === 'green') return colors.green;
+  return colors.border;
 }
 
 export function ExplanationSheet({ visible, onClose, question, language, passage, grade, score, paperId, paperTitle }: Props) {
   const { colors, fontScale, appFontFamily } = useTheme();
-  if (!visible) return null;
 
   const {
     annotations, answerUnconfirmed, answerVisualHtml,
@@ -86,104 +64,118 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
   const paragraphs = analysis && parseNativeInline(analysis) !== null
     ? analysis.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/)
     : [analysis];
+
   const proseStyle = {
     color: colors.ink,
-    fontSize: scaleFontSize(13.5, fontScale),
-    lineHeight: scaleFontSize(21.5, fontScale),
+    fontSize: scaleFontSize(14, fontScale),
+    lineHeight: scaleFontSize(22, fontScale),
     ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
   };
-  const handwrittenStyle = [
-    proseStyle,
-    {
-      fontFamily: HANDWRITTEN_FONT,
-      fontStyle: 'italic' as const,
-      fontSize: scaleFontSize(14, fontScale),
-    },
-  ];
+
   const referenceIsCode = splitRichCode(reference).some((part) => part.type === 'block');
   const compactReference = answerUnconfirmed || (!referenceIsCode && reference.length <= 32 && !reference.includes('\n') && parseNativeInline(reference) !== null);
+  const hasAnswerBlock = answerUnconfirmed || !!reference;
+  const hasGradeBlock = Boolean(grade || score !== undefined);
+  const effectiveScore = score ?? grade?.score ?? 0;
 
   return (
-    <DragSheet visible={visible} onClose={onClose} title="答案解析" allowExpand={true} showCloseButton={true}>
+    <DragSheet visible={visible} onClose={onClose} title="答案解析" allowExpand showCloseButton>
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled contentContainerStyle={styles.content}>
-        {(answerUnconfirmed || !!reference) && (
-          <Card className={compactReference
-            ? 'flex-row items-center justify-between gap-2 border-orange-border bg-orange-soft px-3 py-2.5'
-            : 'gap-2 border-orange-border bg-orange-soft px-3 py-2.5'}>
-            <CardTitle className="shrink-0 text-sm">参考答案</CardTitle>
-            {answerUnconfirmed ? <Text className="shrink text-right text-sm text-text-secondary">待核对（原卷缺少作答依据）</Text>
-              : referenceIsCode ? <MathRichText interactive style={proseStyle} text={reference} />
-              : <MathRichText interactive
-                style={[proseStyle, compactReference && styles.reference, { color: colors.orangeText }]}
-                text={formatProse(reference)} />}
-          </Card>
+        {hasAnswerBlock && (
+          <View
+            style={[
+              styles.answerBlock,
+              compactReference && styles.answerBlockCompact,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderLeftColor: colors.ink,
+              },
+            ]}>
+            <Text style={[styles.sectionEyebrow, { color: colors.textSecondary }]}>参考答案</Text>
+            {answerUnconfirmed ? (
+              <Text className="shrink text-right text-sm text-text-secondary">待核对（原卷缺少作答依据）</Text>
+            ) : referenceIsCode ? (
+              <MathRichText interactive style={proseStyle} text={reference} />
+            ) : (
+              <MathRichText
+                interactive
+                style={[
+                  proseStyle,
+                  styles.referenceValue,
+                  compactReference && styles.referenceCompact,
+                  { color: colors.ink },
+                ]}
+                text={formatProse(reference)}
+              />
+            )}
+          </View>
         )}
-        {(grade || score !== undefined) && (
-          <Card>
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
-              <CardTitle>{grade ? 'AI 批改' : '答题得分'}</CardTitle>
-              <Badge variant={(score ?? grade?.score ?? 0) >= points ? 'green' : 'red'}>
-                <Text>{score ?? grade?.score} / {points} 分</Text>
+
+        {hasGradeBlock && (
+          <View style={[styles.blockSection, { borderTopColor: colors.border }]}>
+            <View style={styles.gradeHeader}>
+              <Text style={[styles.sectionHeading, { color: colors.ink }]}>{grade ? 'AI 批改' : '答题得分'}</Text>
+              <Badge variant={effectiveScore >= points ? 'green' : 'red'} className="rounded-full">
+                <Text className="tabular-nums">{score ?? grade?.score} / {points} 分</Text>
               </Badge>
-            </CardHeader>
+            </View>
             {grade && (
-              <CardContent className="gap-3">
+              <View style={styles.gradeBody}>
                 {!!grade.feedback && <MathRichText interactive style={proseStyle} text={formatProse(grade.feedback)} />}
                 {!!grade.missingPoints.length && (
-                  <View className="gap-1">
-                    <Text className="font-semibold">遗漏知识点</Text>
+                  <View style={[styles.hairlineSection, { borderLeftColor: colors.red }]}>
+                    <Text style={[styles.subHeading, { color: colors.ink }]}>遗漏知识点</Text>
                     {grade.missingPoints.map((point, index) => (
                       <MathRichText key={index} interactive style={proseStyle} text={formatProse(point)} />
                     ))}
                   </View>
                 )}
-              </CardContent>
+              </View>
             )}
-          </Card>
+          </View>
         )}
+
         {!!annotations?.length && (
           <View style={styles.annotationsGroup}>
             {annotations.map((note, index) => {
-              const palette = annotationPalette(note.color, colors);
+              const hairline = annotationHairline(note.color, colors);
               const prefix = /^\s*(?:【([^】\n]+)】|\*\*([^*\n]+)\*\*|([^：:\n]+)[：:])\s*[：:]?\s*/.exec(note.text);
               const body = prefix && (prefix[1] ?? prefix[2] ?? prefix[3]).trim() === note.label.trim()
                 ? note.text.slice(prefix[0].length)
                 : note.text;
-              const containsCode = hasInlineCode(body) || splitRichCode(body).some((part) => part.type === 'block');
               return (
                 <View
                   key={`${note.color}-${index}`}
                   style={[
-                    styles.annotationCard,
-                    { backgroundColor: palette.fill, borderColor: palette.border, borderLeftColor: palette.accent },
+                    styles.hairlineSection,
+                    styles.annotationBlock,
+                    { backgroundColor: colors.surfaceSubtle, borderLeftColor: hairline },
                   ]}>
-                  <View style={[styles.annotationTag, { backgroundColor: colors.canvas }]}>
-                    <Text style={[styles.annotationTagText, { color: palette.tag }]}>{note.label}</Text>
-                  </View>
-                  {!!body && <MathRichText interactive style={containsCode ? proseStyle : handwrittenStyle} text={formatProse(body)} />}
+                  <Text style={[styles.annotationLabel, { color: note.color === 'red' ? colors.redText : colors.textSecondary }]}>
+                    {note.label}
+                  </Text>
+                  {!!body && <MathRichText interactive style={proseStyle} text={formatProse(body)} />}
                 </View>
               );
             })}
           </View>
         )}
+
         {!!analysis && (
-          <Card className="gap-2 p-3">
-            <CardHeader><CardTitle className="text-sm">题目解析</CardTitle></CardHeader>
-            <CardContent className="gap-2.5">
+          <View style={[styles.blockSection, (hasAnswerBlock || hasGradeBlock || !!annotations?.length) && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 16 }]}>
+            <Text style={[styles.sectionEyebrow, { color: colors.textSecondary }]}>题目解析</Text>
+            <View style={styles.analysisBody}>
               {structuredSections
                 ? sections.map((section, index) => {
-                    const palette = sectionPalette(section.tone, colors);
+                    const hairline = sectionHairline(section.tone, colors);
                     return (
                       <View
                         key={`${section.title ?? 'section'}-${index}`}
-                        style={[
-                          styles.sectionBlock,
-                          { borderLeftColor: palette.accent, backgroundColor: section.tone === 'neutral' ? 'transparent' : colors.surfaceSubtle },
-                        ]}>
+                        style={[styles.hairlineSection, { borderLeftColor: hairline }]}>
                         {!!section.title && (
-                          <View style={[styles.sectionPill, { backgroundColor: palette.fill }]}>
-                            <Text style={[styles.sectionTitle, { color: palette.title }]}>{section.title}</Text>
-                          </View>
+                          <Text style={[styles.subHeading, { color: section.tone === 'red' ? colors.redText : colors.ink }]}>
+                            {section.title}
+                          </Text>
                         )}
                         {!!section.body && (
                           <MathRichText interactive style={proseStyle} text={formatProse(section.body)} />
@@ -194,19 +186,23 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
                 : paragraphs.map((paragraph, index) => paragraph && (
                     <MathRichText key={index} interactive style={proseStyle} text={formatProse(paragraph)} />
                   ))}
-            </CardContent>
-          </Card>
+            </View>
+          </View>
         )}
+
         {!answerUnconfirmed && answerVisualHtml?.map((html, index) => <VisualBlock key={index} html={html} />)}
+
         {passage !== undefined && !!passageHighlights?.length && (
           <PassageCard passage={passage} highlights={passageHighlights} mode="annotated" language={language} />
         )}
+
         <View style={styles.reportRow}>
           <Button
             variant="ghost"
             size="sm"
             className="self-center rounded-full px-3"
             onPress={() => {
+              void Haptics.selectionAsync().catch(() => {});
               onClose();
               router.push({
                 pathname: '/feedback',
@@ -226,38 +222,77 @@ export function ExplanationSheet({ visible, onClose, question, language, passage
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
-  annotationsGroup: { gap: 8 },
-  annotationCard: {
+  content: { paddingHorizontal: 24, paddingTop: 6, paddingBottom: 28, gap: 18 },
+  answerBlock: {
+    borderLeftWidth: 2,
     borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: 3.5,
-    paddingHorizontal: 12,
+    borderCurve: 'continuous',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  answerBlockCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  sectionEyebrow: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  sectionHeading: {
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  subHeading: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+  },
+  referenceValue: {
+    fontWeight: '700',
+  },
+  referenceCompact: {
+    flexShrink: 1,
+    textAlign: 'right',
+    fontSize: 16,
+  },
+  blockSection: {
+    gap: 10,
+  },
+  gradeHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gradeBody: {
+    gap: 12,
+  },
+  annotationsGroup: {
+    gap: 10,
+  },
+  annotationBlock: {
+    borderRadius: 10,
+    borderCurve: 'continuous',
     paddingVertical: 10,
+    paddingRight: 12,
+  },
+  annotationLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  analysisBody: {
+    gap: 14,
+  },
+  hairlineSection: {
+    borderLeftWidth: 2,
+    paddingLeft: 12,
     gap: 5,
   },
-  annotationTag: {
-    alignSelf: 'flex-start',
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  annotationTagText: { fontSize: 11.5, fontWeight: '700' },
-  sectionBlock: {
-    borderLeftWidth: 3,
-    borderRadius: 8,
-    paddingLeft: 10,
-    paddingRight: 8,
-    paddingVertical: 8,
-    gap: 5,
-  },
-  sectionPill: {
-    alignSelf: 'flex-start',
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  sectionTitle: { fontSize: 12, fontWeight: '700' },
-  reference: { flexShrink: 1, textAlign: 'right', fontWeight: '700' },
   reportRow: { paddingTop: 4, alignItems: 'center' },
 });

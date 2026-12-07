@@ -1,12 +1,17 @@
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
+import { ChevronDown } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { AccountScreen, AccountSection, ActionButton, Field } from '@/components/me/AccountUI';
 import { GitHubLogo, GoogleLogo } from '@/components/me/SocialBrandIcons';
-import { useToast } from '@/components/motion/ToastHost';
+import { PressableScale } from '@/components/motion/PressableScale';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
+import { useToast } from '@/components/motion/ToastHost';
+import { EASE_OUT } from '@/components/motion/worklets';
 import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { useAuth, type ProfileDetails } from '@/context/AuthProvider';
@@ -26,6 +31,7 @@ type FieldErrors = Partial<Record<'name' | 'email' | 'password' | 'confirmPasswo
 const minPasswordLength = 8;
 const maxPasswordLength = 128;
 const otpCooldownSeconds = 60;
+const chevronTiming = { duration: 130, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 
 const authErrorMessages: Record<string, string> = {
   EMAIL_NOT_VERIFIED: '邮箱尚未验证，请先查收验证邮件后再登录。',
@@ -61,6 +67,7 @@ export default function AuthScreen() {
   const { colors, isDark } = useTheme();
   const { showToast } = useToast();
   const { providers, updateProfile } = useAuth();
+  const reducedMotion = useReducedMotion();
   const [selectedMode, setMode] = useState<Mode | null>(null);
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
@@ -72,6 +79,7 @@ export default function AuthScreen() {
   const [name, setName] = useState('');
   const [school, setSchool] = useState('');
   const [grade, setGrade] = useState('');
+  const [optionalOpen, setOptionalOpen] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -82,6 +90,17 @@ export default function AuthScreen() {
   const usingOtp = mode === 'otp';
   const otpUnavailable = usingOtp && !providers.emailOtp;
   const registering = mode === 'register';
+
+  const chevronProgress = useSharedValue(0);
+  useEffect(() => {
+    const target = optionalOpen ? 1 : 0;
+    chevronProgress.set(reducedMotion ? target : withTiming(target, chevronTiming));
+  }, [chevronProgress, optionalOpen, reducedMotion]);
+
+  const chevronStyle = useAnimatedStyle(() => {
+    'worklet';
+    return { transform: [{ rotate: `${chevronProgress.get() * 180}deg` }] };
+  });
 
   useEffect(() => {
     if (!resendAt) return;
@@ -117,6 +136,7 @@ export default function AuthScreen() {
       setResendAt(Date.now() + otpCooldownSeconds * 1000);
       setResendSeconds(otpCooldownSeconds);
       setNotice('验证码已发送，请查收邮件。');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (failure) {
       setError(resolveAuthErrorMessage(failure instanceof Error ? failure : {}, fallback));
     } finally {
@@ -158,6 +178,7 @@ export default function AuthScreen() {
           showToast('账号已创建，学校和年级可在「我的」中补填。', 'error');
         }
       }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       router.replace('/me');
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
@@ -203,7 +224,6 @@ export default function AuthScreen() {
           setError(resolveAuthErrorMessage(result.error, '登录失败，请重试。'));
           return;
         }
-        // The browser callback may be cancelled without creating a session.
         const session = await authClient.getSession();
         if (session.data) router.replace('/me');
         return;
@@ -274,6 +294,7 @@ export default function AuthScreen() {
           showToast('账号已创建，学校和年级可在「我的」中补填。', 'error');
         }
       }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       router.replace('/me');
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
@@ -284,48 +305,96 @@ export default function AuthScreen() {
     }
   }
 
+  const optionalSummary = [school.trim(), grade.trim()].filter(Boolean).join(' · ');
+
   return (
     <AccountScreen title="账号" keyboardAvoiding grouped>
-      <View style={[styles.heroFrame, {
-        borderColor: colors.glassBorder,
-        backgroundColor: isDark ? '#040710' : '#EAEDF6',
-      }]}>
+      <View
+        style={[
+          styles.heroFrame,
+          registering && styles.heroFrameCompact,
+          { borderColor: colors.border, backgroundColor: colors.surfaceSubtle },
+        ]}>
         <Image source={isDark ? authHeroDark : authHero} style={styles.heroImage} contentFit="cover" accessible={false} />
       </View>
+
       {pendingVerifyEmail ? (
-        <Card className="rounded-[24px] shadow-xs">
+        <Card className="rounded-[24px]">
           <Text accessibilityRole="header" className="text-lg font-bold text-ink">验证注册邮箱</Text>
           <Text className="text-sm text-text-secondary">{pendingVerifyEmail}</Text>
           <View className="flex-row items-start gap-2">
             <View className="min-w-0 flex-1">
-              <Field label="邮箱验证码" placeholder="6 位验证码" value={otp} errorMessage={fieldErrors.otp}
+              <Field
+                label="邮箱验证码"
+                placeholder="6 位验证码"
+                value={otp}
+                errorMessage={fieldErrors.otp}
                 onChangeText={(value) => { setOtp(value); setFieldErrors((previous) => ({ ...previous, otp: undefined })); }}
-                keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy} />
+                keyboardType="number-pad"
+                maxLength={6}
+                autoComplete="one-time-code"
+                editable={!busy}
+              />
             </View>
-            <ActionButton label={resendSeconds ? `${resendSeconds} 秒后重发` : '重新发送'}
-              className="mt-6" onPress={() => void sendOtp()} secondary
-              disabled={busy || resendSeconds > 0} />
+            <ActionButton
+              label={resendSeconds ? `${resendSeconds} 秒后重发` : '重新发送'}
+              className="mt-6"
+              onPress={() => void sendOtp()}
+              secondary
+              disabled={busy || resendSeconds > 0}
+            />
           </View>
-          {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
-          {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
+          {notice ? (
+            <View style={[styles.noticeBanner, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+              <Text accessibilityLiveRegion="polite" className="text-sm text-ink">{notice}</Text>
+            </View>
+          ) : null}
+          {error ? <Text accessibilityRole="alert" className="rounded-xl bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
           <ActionButton label={busy ? '验证中…' : '验证邮箱并登录'} onPress={() => void verifyPendingEmail()} disabled={busy} />
-          <ActionButton label="返回修改" secondary disabled={busy} onPress={() => {
-            setPendingVerifyEmail(null);
-            setOtp('');
-            setError('');
-            setNotice('');
-            setFieldErrors({});
-          }} />
+          <ActionButton
+            label="返回修改"
+            secondary
+            disabled={busy}
+            onPress={() => {
+              setPendingVerifyEmail(null);
+              setOtp('');
+              setError('');
+              setNotice('');
+              setFieldErrors({});
+            }}
+          />
         </Card>
       ) : (
-        <Card className="rounded-[24px] shadow-xs">
-          <SegmentedControl options={modes} value={mode} onChange={(next) => {
-            if (!busy) { setMode(next); setError(''); setFieldErrors({}); setNotice(''); }
-          }} />
-          {registering && <Field label="姓名" placeholder="例如，张同学" value={name} errorMessage={fieldErrors.name}
-            onChangeText={(value) => { setName(value); setFieldErrors((previous) => ({ ...previous, name: undefined })); }}
-            autoComplete="name" editable={!busy} />}
-          <Field label="邮箱" placeholder="name@example.com" value={email} errorMessage={fieldErrors.email}
+        <Card className="rounded-[24px]">
+          <SegmentedControl
+            options={modes}
+            value={mode}
+            onChange={(next) => {
+              if (!busy) {
+                void Haptics.selectionAsync().catch(() => {});
+                setMode(next);
+                setError('');
+                setFieldErrors({});
+                setNotice('');
+              }
+            }}
+          />
+          {registering && (
+            <Field
+              label="姓名"
+              placeholder="例如，张同学"
+              value={name}
+              errorMessage={fieldErrors.name}
+              onChangeText={(value) => { setName(value); setFieldErrors((previous) => ({ ...previous, name: undefined })); }}
+              autoComplete="name"
+              editable={!busy}
+            />
+          )}
+          <Field
+            label="邮箱"
+            placeholder="name@example.com"
+            value={email}
+            errorMessage={fieldErrors.email}
             onFocus={() => setMode(mode)}
             onChangeText={(value) => {
               setEmail(value);
@@ -333,60 +402,137 @@ export default function AuthScreen() {
               if (usingOtp) setNotice('');
               setFieldErrors((previous) => ({ ...previous, email: undefined, otp: undefined }));
             }}
-            keyboardType="email-address" autoCapitalize="none"
-            autoComplete="email" autoCorrect={false} editable={!busy} />
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoComplete="email"
+            autoCorrect={false}
+            editable={!busy}
+          />
           {usingOtp ? (
             <View className="flex-row items-start gap-2">
               <View className="min-w-0 flex-1">
-                <Field label="验证码" placeholder="6 位验证码" value={otp} errorMessage={fieldErrors.otp}
+                <Field
+                  label="验证码"
+                  placeholder="6 位验证码"
+                  value={otp}
+                  errorMessage={fieldErrors.otp}
                   onChangeText={(value) => { setOtp(value); setFieldErrors((previous) => ({ ...previous, otp: undefined })); }}
-                  keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy && !otpUnavailable} />
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  editable={!busy && !otpUnavailable}
+                />
               </View>
-              <ActionButton label={resendSeconds ? `${resendSeconds} 秒后重试` : '获取验证码'}
-                className="mt-6" onPress={() => void sendOtp()} secondary
-                disabled={busy || otpUnavailable || resendSeconds > 0} />
+              <ActionButton
+                label={resendSeconds ? `${resendSeconds} 秒后重试` : '获取验证码'}
+                className="mt-6"
+                onPress={() => void sendOtp()}
+                secondary
+                disabled={busy || otpUnavailable || resendSeconds > 0}
+              />
             </View>
           ) : (
             <>
-              <Field key={mode} label="密码" placeholder={registering ? `至少 ${minPasswordLength} 位密码` : '请输入密码'}
-                value={password} errorMessage={fieldErrors.password} secureToggle autoCapitalize="none" autoCorrect={false}
+              <Field
+                key={mode}
+                label="密码"
+                placeholder={registering ? `至少 ${minPasswordLength} 位密码` : '请输入密码'}
+                value={password}
+                errorMessage={fieldErrors.password}
+                secureToggle
+                autoCapitalize="none"
+                autoCorrect={false}
                 onFocus={() => setMode(mode)}
                 onChangeText={(value) => {
                   setPassword(value);
                   setFieldErrors((previous) => ({ ...previous, password: undefined, confirmPassword: undefined }));
                 }}
-                autoComplete={registering ? 'new-password' : 'current-password'} editable={!busy} />
+                autoComplete={registering ? 'new-password' : 'current-password'}
+                editable={!busy}
+              />
               {registering && (
-                <Field label="确认密码" placeholder="请再次输入密码"
-                  value={confirmPassword} errorMessage={fieldErrors.confirmPassword} secureToggle autoCapitalize="none" autoCorrect={false}
+                <Field
+                  label="确认密码"
+                  placeholder="请再次输入密码"
+                  value={confirmPassword}
+                  errorMessage={fieldErrors.confirmPassword}
+                  secureToggle
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   onChangeText={(value) => {
                     setConfirmPassword(value);
                     setFieldErrors((previous) => ({ ...previous, confirmPassword: undefined }));
                   }}
-                  autoComplete="new-password" editable={!busy} />
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
               )}
             </>
           )}
-          {registering && <>
-            <Field label="学校（选填）" placeholder="输入学校名称" value={school} onChangeText={setSchool} editable={!busy} />
-            <Field label="年级（选填）" placeholder="例如，高二" value={grade} onChangeText={setGrade} editable={!busy} />
-          </>}
+          {registering && (
+            <View style={[styles.optionalBox, { borderColor: colors.border, backgroundColor: colors.surfaceSubtle }]}>
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityState={{ expanded: optionalOpen }}
+                onPress={() => {
+                  void Haptics.selectionAsync().catch(() => {});
+                  setOptionalOpen((open) => !open);
+                }}
+                style={styles.optionalToggle}>
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  <Text className="text-[13px] font-medium text-ink">学校与年级（选填）</Text>
+                  {!optionalOpen && !!optionalSummary && (
+                    <Text className="shrink text-[12px] text-text-secondary" numberOfLines={1}>
+                      {optionalSummary}
+                    </Text>
+                  )}
+                </View>
+                <Animated.View style={chevronStyle}>
+                  <ChevronDown size={16} color={colors.textSecondary} />
+                </Animated.View>
+              </PressableScale>
+              {optionalOpen && (
+                <View style={[styles.optionalFields, { borderTopColor: colors.border }]}>
+                  <Field label="学校" placeholder="输入学校名称" value={school} onChangeText={setSchool} editable={!busy} />
+                  <Field label="年级" placeholder="例如，高二" value={grade} onChangeText={setGrade} editable={!busy} />
+                </View>
+              )}
+            </View>
+          )}
           {otpUnavailable ? <Text className="text-sm text-text-secondary">{authErrorMessages.SERVICE_UNAVAILABLE}</Text> : null}
-          {notice ? <Text accessibilityLiveRegion="polite" className="rounded-lg bg-blue-soft p-3 text-sm text-blue-text">{notice}</Text> : null}
-          {error ? <Text accessibilityRole="alert" className="rounded-lg bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
-          <ActionButton label={busy ? '处理中…' : usingOtp ? '验证并登录' : registering ? '创建账号并验证邮箱' : '登录'}
-            onPress={() => void authenticate()} disabled={busy || otpUnavailable} />
+          {notice ? (
+            <View style={[styles.noticeBanner, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+              <Text accessibilityLiveRegion="polite" className="text-sm text-ink">{notice}</Text>
+            </View>
+          ) : null}
+          {error ? <Text accessibilityRole="alert" className="rounded-xl bg-red-soft p-3 text-sm text-red-text">{error}</Text> : null}
+          <ActionButton
+            label={busy ? '处理中…' : usingOtp ? '验证并登录' : registering ? '创建账号并验证邮箱' : '登录'}
+            onPress={() => void authenticate()}
+            disabled={busy || otpUnavailable}
+          />
         </Card>
       )}
+
       {(providers.google || providers.github) && (
         <AccountSection title={registering ? '快捷注册与登录' : '其他登录方式'}>
           {providers.google && (
-            <ActionButton label={registering ? '使用 Google 注册' : '使用 Google 登录'}
-              icon={<GoogleLogo size={18} />} secondary disabled={busy} onPress={() => void authenticate('google')} />
+            <ActionButton
+              label={registering ? '使用 Google 注册' : '使用 Google 登录'}
+              icon={<GoogleLogo size={18} />}
+              secondary
+              disabled={busy}
+              onPress={() => void authenticate('google')}
+            />
           )}
           {providers.github && (
-            <ActionButton label={registering ? '使用 GitHub 注册' : '使用 GitHub 登录'}
-              icon={<GitHubLogo size={18} color={colors.blueText} />} secondary disabled={busy} onPress={() => void authenticate('github')} />
+            <ActionButton
+              label={registering ? '使用 GitHub 注册' : '使用 GitHub 登录'}
+              icon={<GitHubLogo size={18} color={colors.ink} />}
+              secondary
+              disabled={busy}
+              onPress={() => void authenticate('github')}
+            />
           )}
         </AccountSection>
       )}
@@ -396,8 +542,40 @@ export default function AuthScreen() {
 
 const styles = StyleSheet.create({
   heroFrame: {
-    width: '100%', height: 164, borderRadius: 20, borderCurve: 'continuous',
-    overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
+    width: '100%',
+    height: 136,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  heroFrameCompact: {
+    height: 84,
   },
   heroImage: { width: '100%', height: '100%' },
+  noticeBanner: {
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 12,
+  },
+  optionalBox: {
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  optionalToggle: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  optionalFields: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    padding: 12,
+    gap: 12,
+  },
 });

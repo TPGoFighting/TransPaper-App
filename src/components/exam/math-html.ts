@@ -1,6 +1,6 @@
 import katex from 'katex';
 
-export const KATEX_STYLESHEET = 'https://tpaper.tpgofighting.top/katex/katex.min.css';
+export const KATEX_STYLESHEET = 'https://transpaper.space/katex/katex.min.css';
 
 const KATEX_MACROS = { '\\oiint': '\\bigcirc\\!\\!\\!\\!\\!\\!\\!\\!\\iint' };
 

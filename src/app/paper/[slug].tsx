@@ -9,13 +9,36 @@ import { AppIcon } from '@/components/apple/AppIcon';
 import { GlassSurface } from '@/components/apple/GlassSurface';
 import { getAnsweredChoiceScore } from '@/components/exam/choice-answers';
 import { ExamPortal } from '@/components/exam/ExamPortal';
+import {
+  buildSnapshotFromHistoryEntry,
+  ExamReportSheet,
+  historyEntryKey,
+  pickLatestHistoryEntry,
+  type HistoryStreakSample,
+} from '@/components/exam/ExamReportSheet';
 import { NativeExamRunner, type ExamMode } from '@/components/exam/NativeExamRunner';
 import { MockPaperSheet } from '@/components/MockPaperSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { useAuth } from '@/context/AuthProvider';
+import { detectWeakTypeStreaks, type ExamReportSnapshot } from '@/lib/exam-report';
+import type { CanonicalExamAiDiagnosis } from '@/lib/progress-codec';
+import { pullPaperProgressFromCloud, schedulePushPaperProgress } from '@/lib/progress-sync';
 import { recordLocalCheckinToday } from '@/storage/checkin-helper';
-import { ExamStorageLimitError, getCachedPaperSync, getResumeQuestionIndex, loadExamState, recordRecentPaper, saveExamState, saveLastStudiedPaper, type ExamProgress, type ExamState, type NativeSession } from '@/storage/exam-store';
+import {
+  ExamStorageLimitError,
+  getCachedPaperSync,
+  getResumeQuestionIndex,
+  listStoredExamRecords,
+  loadExamState,
+  recordRecentPaper,
+  saveExamState,
+  saveLastStudiedPaper,
+  type ExamHistoryEntry,
+  type ExamProgress,
+  type ExamState,
+  type NativeSession,
+} from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 
@@ -25,32 +48,36 @@ const pendingWrites = new Map<string, Promise<void>>();
 const enrichmentTimeoutMs = 120_000;
 
 export default function PaperRoute() {
-  const { slug, mode, start, resume, review, starred } = useLocalSearchParams<{
+  const { slug, mode, start, resume, review, starred, report, reportIndex } = useLocalSearchParams<{
     slug: string; mode?: string; start?: string; resume?: string; review?: string; starred?: string;
+    report?: string; reportIndex?: string;
   }>();
   const directMode = start === '1' || resume === '1' ? (mode === 'exam' ? 'exam' : 'practice') : undefined;
   const directReview = review === '1';
   const directStarred = starred === '1';
   return (
     <PaperScreen
-      key={`${slug}:${directReview ? 'review' : directStarred ? 'starred' : directMode ?? ''}`}
+      key={`${slug}:${directReview ? 'review' : directStarred ? 'starred' : directMode ?? ''}:${report ?? ''}:${reportIndex ?? ''}`}
       slug={slug}
       directMode={directMode}
       directReview={directReview}
       directStarred={directStarred}
+      reportParam={report}
+      reportIndexParam={reportIndex}
     />
   );
 }
 
 function PaperScreen({
-  slug, directMode, directReview, directStarred,
+  slug, directMode, directReview, directStarred, reportParam, reportIndexParam,
 }: {
   slug?: string; directMode?: ExamMode; directReview: boolean; directStarred: boolean;
+  reportParam?: string; reportIndexParam?: string;
 }) {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { showToast } = useToast();
-  const { session: authSession } = useAuth();
+  const { authedFetch, session: authSession } = useAuth();
   const authUserId = authSession?.user.id;
   const [runner, setRunner] = useState<RunnerEntry>();
   const [paper, setPaper] = useState<SamplePaper | undefined>(() => (slug ? getCachedPaperSync(slug) ?? undefined : undefined));
@@ -58,10 +85,29 @@ function PaperScreen({
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [portalMenuOpen, setPortalMenuOpen] = useState(false);
-  const [mockOpen, setMockOpen] = useState(false);
+  const [mockState, setMockState] = useState<{ open: boolean; scope: 'all' | 'wrong'; wrongIds?: number[] }>({
+    open: false,
+    scope: 'all',
+  });
+  const [otherHistories, setOtherHistories] = useState<HistoryStreakSample[]>([]);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    entry: ExamHistoryEntry;
+    snapshot: ExamReportSnapshot;
+    answerMap?: Record<number, string>;
+  } | null>(null);
+  const [externalJump, setExternalJump] = useState<{
+    index: number;
+    mode?: ExamMode;
+    reviewing?: boolean;
+    nonce: number;
+  } | undefined>(undefined);
+  const pendingReportAction = useRef<(() => void) | null>(null);
+  const jumpNonce = useRef(0);
   const [sharing, setSharing] = useState(false);
   const shareInFlight = useRef(false);
   const latestState = useRef<ExamState | undefined>(undefined);
+  const locallyModified = useRef(false);
   const committingExam = useRef(false);
   const deferredSave = useRef<{ timer: ReturnType<typeof setTimeout>; paperId: string; state: ExamState } | null>(null);
 
@@ -103,14 +149,59 @@ function PaperScreen({
           : getResumeQuestionIndex(loaded.questions, progress.lastPracticeQuestionId, progress.answers);
         openRunner(loaded, { index, mode: directMode });
       }
+      if (reportParam === 'latest' || (reportIndexParam !== undefined && reportIndexParam !== '')) {
+        let target: ExamHistoryEntry | null = null;
+        if (reportParam === 'latest') {
+          target = pickLatestHistoryEntry(saved.progress.history);
+        } else if (reportIndexParam !== undefined) {
+          const parsed = Number.parseInt(reportIndexParam, 10);
+          target = Number.isInteger(parsed) && parsed >= 0 && parsed < saved.progress.history.length
+            ? saved.progress.history[parsed]
+            : pickLatestHistoryEntry(saved.progress.history);
+        }
+        if (target) {
+          const useExamLive = target.mode !== 'practice' && Boolean(saved.session.exam?.result);
+          const live = useExamLive && saved.session.exam?.result
+            ? { answers: saved.session.exam.answers, grades: saved.session.exam.result.grades, guessedIds: saved.progress.guessedIds }
+            : { answers: saved.progress.answers, grades: saved.session.practiceGrades, guessedIds: saved.progress.guessedIds };
+          const snapshot = buildSnapshotFromHistoryEntry(loaded, target, saved.progress.history, live);
+          setReportModal({ open: true, entry: target, snapshot, answerMap: live.answers });
+        } else {
+          showToast('暂无可查看的诊断报告', 'info');
+        }
+      }
       void recordRecentPaper(summarizePaper(loaded)).catch(() => showToast('无法保存最近打开记录', 'error'));
+      if (authUserId) {
+        void pullPaperProgressFromCloud(authedFetch, authUserId, slug).then((synced) => {
+          if (!active || !synced || locallyModified.current || committingExam.current) return;
+          latestState.current = synced;
+          setExamState(synced);
+        }).catch(() => {});
+      }
     }, (failure: unknown) => {
       if (active) setError(failure instanceof Error ? failure.message : '加载试卷失败，请重试');
     });
     return () => { active = false; };
-  }, [attempt, directMode, directReview, directStarred, openRunner, showToast, slug]);
+  }, [attempt, authUserId, authedFetch, directMode, directReview, directStarred, openRunner, reportIndexParam, reportParam, showToast, slug]);
 
   const enriching = paper?.enriching;
+  useEffect(() => {
+    if (!slug) return;
+    let active = true;
+    void listStoredExamRecords().then((records) => {
+      if (!active) return;
+      const samples: HistoryStreakSample[] = [];
+      for (const item of records) {
+        if (item.paperId === slug) continue;
+        for (const entry of item.record.history) {
+          if (entry.typeStats) samples.push({ date: entry.date, typeStats: entry.typeStats });
+        }
+      }
+      setOtherHistories(samples);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [slug]);
+
   useEffect(() => {
     if (!slug || !enriching) return;
     let active = true;
@@ -142,14 +233,19 @@ function PaperScreen({
     return stop;
   }, [enriching, slug]);
 
-  const queueSave = useCallback((paperId: string, state: ExamState) => {
+  const queueSave = useCallback((paperId: string, state: ExamState, options?: { immediate?: boolean }) => {
     const write = (pendingWrites.get(paperId) ?? Promise.resolve())
-      .then(() => saveExamState(paperId, state));
+      .then(() => saveExamState(paperId, state, { ownerUserId: authUserId }))
+      .then(() => {
+        if (authUserId) {
+          schedulePushPaperProgress(authedFetch, authUserId, paperId, state, { immediate: options?.immediate });
+        }
+      });
     const pending = write.catch(() => undefined);
     pendingWrites.set(paperId, pending);
     void pending.then(() => { if (pendingWrites.get(paperId) === pending) pendingWrites.delete(paperId); });
     return write;
-  }, []);
+  }, [authUserId, authedFetch]);
 
   const clearDeferredSave = useCallback(() => {
     const pending = deferredSave.current;
@@ -158,27 +254,30 @@ function PaperScreen({
     deferredSave.current = null;
   }, []);
 
-  const flushDeferredSave = useCallback(() => {
+  const flushDeferredSave = useCallback((immediate = false) => {
     const pending = deferredSave.current;
     if (!pending) return;
     clearTimeout(pending.timer);
     deferredSave.current = null;
-    void queueSave(pending.paperId, pending.state).catch((failure: unknown) =>
+    void queueSave(pending.paperId, pending.state, { immediate }).catch((failure: unknown) =>
       showToast(failure instanceof ExamStorageLimitError ? failure.message : '答题进度保存失败', 'error'));
   }, [queueSave, showToast]);
 
-  useEffect(() => () => flushDeferredSave(), [flushDeferredSave]);
+  useEffect(() => () => flushDeferredSave(true), [flushDeferredSave]);
 
   const exitRunner = useCallback(() => {
     if (committingExam.current) return true;
-    flushDeferredSave();
+    flushDeferredSave(true);
+    if (authUserId && slug && latestState.current) {
+      schedulePushPaperProgress(authedFetch, authUserId, slug, latestState.current, { immediate: true });
+    }
     if (runner) {
       Keyboard.dismiss();
       setRunner(undefined);
       return true;
     }
     return false;
-  }, [flushDeferredSave, runner]);
+  }, [authUserId, authedFetch, flushDeferredSave, runner, slug]);
 
   useFocusEffect(useCallback(() => {
     if (Platform.OS !== 'android') return;
@@ -191,6 +290,7 @@ function PaperScreen({
     if (!slug || !current || committingExam.current) return;
     const next = update(current);
     if (next === current) return;
+    locallyModified.current = true;
     latestState.current = next;
     setExamState(next);
     clearDeferredSave();
@@ -229,10 +329,11 @@ function PaperScreen({
     const current = latestState.current;
     if (!slug || !current || committingExam.current) throw new Error('成绩暂时无法保存，请重试');
     committingExam.current = true;
+    locallyModified.current = true;
     clearDeferredSave();
     try {
       const next = update(current);
-      await queueSave(slug, next).catch((failure: unknown) => {
+      await queueSave(slug, next, { immediate: true }).catch((failure: unknown) => {
         if (failure instanceof ExamStorageLimitError) throw failure;
         throw new Error('成绩保存失败，请重试');
       });
@@ -312,7 +413,131 @@ function PaperScreen({
     () => (paper ? paper.questions.filter((question) => wrongIds.has(question.id)).length : 0),
     [paper, wrongIds],
   );
+  const resolvedWrongCount = progress?.resolvedWrongIds?.length ?? 0;
   const starredCount = starredIdList.length;
+  const allHistories = useMemo<HistoryStreakSample[]>(() => {
+    const current = (progress?.history ?? []).map((entry) => ({ date: entry.date, typeStats: entry.typeStats }));
+    return [...otherHistories, ...current];
+  }, [otherHistories, progress?.history]);
+
+  const handleOpenReport = useCallback((
+    entry: ExamHistoryEntry,
+    snapshot: ExamReportSnapshot,
+    answerMap?: Record<number, string>,
+  ) => {
+    setReportModal({ open: true, entry, snapshot, answerMap });
+  }, []);
+
+  const closeReport = useCallback(() => {
+    setReportModal((prev) => (prev ? { ...prev, open: false } : null));
+  }, []);
+
+  const finishReportDismiss = useCallback(() => {
+    const action = pendingReportAction.current;
+    pendingReportAction.current = null;
+    setReportModal((prev) => (prev?.open ? prev : null));
+    action?.();
+  }, []);
+
+  const runAfterReportClose = useCallback((action: () => void) => {
+    pendingReportAction.current = action;
+    closeReport();
+  }, [closeReport]);
+
+  const handleJumpFromReport = useCallback((questionId: number) => {
+    if (!paper) return;
+    const targetIndex = paper.questions.findIndex((q) => q.id === questionId);
+    if (targetIndex < 0) return;
+    const entryMode = reportModal?.entry.mode ?? 'practice';
+    runAfterReportClose(() => {
+      if (runner) {
+        jumpNonce.current += 1;
+        setExternalJump({ index: targetIndex, reviewing: false, nonce: jumpNonce.current });
+      } else {
+        openRunner(paper, { index: targetIndex, mode: entryMode });
+      }
+    });
+  }, [openRunner, paper, reportModal?.entry.mode, runAfterReportClose, runner]);
+
+  const handleReviewWrongFromReport = useCallback((targetWrongIds: number[]) => {
+    if (!paper || targetWrongIds.length === 0) return;
+    const idSet = new Set(targetWrongIds);
+    const validIds = paper.questions.filter((q) => !q.answerUnconfirmed && idSet.has(q.id)).map((q) => q.id);
+    if (validIds.length === 0) return;
+    const firstIndex = paper.questions.findIndex((q) => q.id === validIds[0]);
+    runAfterReportClose(() => {
+      if (runner) {
+        setRunner({ index: firstIndex, mode: 'practice', reviewIds: validIds, reviewKind: 'wrong' });
+        jumpNonce.current += 1;
+        setExternalJump({ index: firstIndex, mode: 'practice', reviewing: true, nonce: jumpNonce.current });
+      } else {
+        openRunner(paper, { index: firstIndex, mode: 'practice', reviewIds: validIds, reviewKind: 'wrong' });
+      }
+    });
+  }, [openRunner, paper, runAfterReportClose, runner]);
+
+  const handleGenerateWrongMock = useCallback((targetWrongIds: number[]) => {
+    const ids = targetWrongIds.length > 0 ? targetWrongIds : wrongIdList;
+    runAfterReportClose(() => {
+      setMockState({ open: true, scope: ids.length > 0 ? 'wrong' : 'all', wrongIds: ids });
+    });
+  }, [runAfterReportClose, wrongIdList]);
+
+  const handleRestartExamFromReport = useCallback(() => {
+    if (!paper || paper.questions.length === 0) return;
+    runAfterReportClose(() => {
+      updateSession((current) => ({
+        ...current,
+        exam: { answers: {}, startedAt: Date.now(), lastQuestionId: paper.questions[0].id },
+      }));
+      if (runner) {
+        setRunner({ index: 0, mode: 'exam' });
+        jumpNonce.current += 1;
+        setExternalJump({ index: 0, mode: 'exam', reviewing: false, nonce: jumpNonce.current });
+      } else {
+        openRunner(paper, { index: 0, mode: 'exam' });
+      }
+    });
+  }, [openRunner, paper, runAfterReportClose, runner, updateSession]);
+
+  const handleDiagnosisReady = useCallback((entry: ExamHistoryEntry, diagnosis: CanonicalExamAiDiagnosis) => {
+    const key = historyEntryKey(entry);
+    updateProgress((current) => {
+      let changed = false;
+      const nextHistory = current.history.map((item) => {
+        if (historyEntryKey(item) !== key) return item;
+        changed = true;
+        return { ...item, aiDiagnosis: diagnosis };
+      });
+      if (!changed) return current;
+      return { ...current, history: nextHistory };
+    });
+    setReportModal((prev) => {
+      if (!prev || historyEntryKey(prev.entry) !== key) return prev;
+      return { ...prev, entry: { ...prev.entry, aiDiagnosis: diagnosis } };
+    });
+    if (authUserId && slug && latestState.current) {
+      schedulePushPaperProgress(authedFetch, authUserId, slug, latestState.current, { immediate: true });
+    }
+  }, [authUserId, authedFetch, slug, updateProgress]);
+
+  const activeReportEntry = useMemo(() => {
+    if (!reportModal) return null;
+    const key = historyEntryKey(reportModal.entry);
+    return progress?.history.find((item) => historyEntryKey(item) === key) ?? reportModal.entry;
+  }, [progress?.history, reportModal]);
+
+  const activeReportSnapshot = useMemo(() => {
+    if (!reportModal) return null;
+    const mergedHistories = reportModal.entry.typeStats
+      && !allHistories.some((item) => item.date === reportModal.entry.date)
+      ? [...allHistories, { date: reportModal.entry.date, typeStats: reportModal.entry.typeStats }]
+      : allHistories;
+    return {
+      ...reportModal.snapshot,
+      weakTypeStreaks: detectWeakTypeStreaks(mergedHistories),
+    };
+  }, [allHistories, reportModal]);
 
   const handleResetProgress = useCallback(() => {
     const applyReset = () => {
@@ -420,6 +645,9 @@ function PaperScreen({
               reviewIds={runner.reviewIds}
               reviewKind={runner.reviewKind}
               openOverview={Boolean(runner.overview)}
+              allHistories={allHistories}
+              externalJump={externalJump}
+              onOpenReport={handleOpenReport}
               onExit={exitRunner}
               updateProgress={updateProgress}
               updateSession={updateSession}
@@ -447,7 +675,7 @@ function PaperScreen({
               onResetProgress={handleResetProgress}
               onOverview={() => openRunner(paper, { index: practiceIndex, overview: true })}
               onSection={(index) => openRunner(paper, { index })}
-              onMock={() => setMockOpen(true)}
+              onMock={() => setMockState({ open: true, scope: 'all' })}
               onShare={() => void shareLink()}
               sharing={sharing}
               menuOpen={portalMenuOpen}
@@ -457,11 +685,30 @@ function PaperScreen({
         )}
       </SafeAreaView>
       {paper && (
-        <MockPaperSheet
-          visible={mockOpen}
-          onClose={() => setMockOpen(false)}
+        <ExamReportSheet
+          visible={Boolean(reportModal?.open)}
+          onClose={closeReport}
+          onDismiss={finishReportDismiss}
           paper={paper}
-          wrongIds={wrongIdList}
+          entry={activeReportEntry}
+          snapshot={activeReportSnapshot}
+          wrongCount={wrongCount}
+          resolvedWrongCount={resolvedWrongCount}
+          wrongAnswerMap={reportModal?.answerMap}
+          onJumpToQuestion={handleJumpFromReport}
+          onReviewWrong={handleReviewWrongFromReport}
+          onGenerateWrongMock={handleGenerateWrongMock}
+          onRestartExam={handleRestartExamFromReport}
+          onDiagnosisReady={handleDiagnosisReady}
+        />
+      )}
+      {paper && (
+        <MockPaperSheet
+          visible={mockState.open}
+          onClose={() => setMockState((prev) => ({ ...prev, open: false }))}
+          paper={paper}
+          wrongIds={mockState.wrongIds ?? wrongIdList}
+          initialScope={mockState.scope}
           navigateToWorkbench
         />
       )}

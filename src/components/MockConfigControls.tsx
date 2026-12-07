@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import type { ComponentProps, ReactNode } from 'react';
 import { View } from 'react-native';
 
@@ -32,15 +33,26 @@ export function MockChoice({ label, selected, disabled, onPress, icon }: {
   return (
     <Button
       size="xs"
-      variant={selected ? 'secondary' : 'ghost'}
+      variant={selected ? 'secondary' : 'outline'}
       disabled={disabled}
-      className={'min-h-[44px] min-w-0 flex-1 gap-1 rounded-full px-1 ' + (selected ? 'bg-blue-soft' : 'bg-surface-subtle')}
-      style={selected ? { borderColor: colors.blueBorder + 'CC' } : undefined}
+      className="min-h-[44px] min-w-0 flex-1 gap-1 rounded-full px-1"
+      style={selected
+        ? { backgroundColor: colors.blueSoft, borderColor: colors.blueAccent, borderWidth: 1 }
+        : { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      onPress={onPress}>
+      onPress={() => {
+        if (selected) return;
+        void Haptics.selectionAsync().catch(() => {});
+        onPress();
+      }}>
       {icon}
-      <Text className={selected ? 'text-xs font-medium text-blue-text' : 'text-xs font-medium text-text-secondary'} numberOfLines={2}>{label}</Text>
+      <Text
+        style={{ color: selected ? colors.blueText : colors.textSecondary }}
+        className={selected ? 'text-center text-xs font-semibold' : 'text-center text-xs font-medium'}
+        numberOfLines={2}>
+        {label}
+      </Text>
     </Button>
   );
 }
@@ -95,7 +107,7 @@ export function MockConfigControls({
         <View className="flex-row gap-1.5">
           <Input
             accessibilityLabel="自定义题数"
-            placeholder="题数(选填)"
+            placeholder="题数（选填）"
             value={customQuestionCount}
             onChangeText={onCustomQuestionCountChange}
             keyboardType="number-pad"
@@ -105,7 +117,7 @@ export function MockConfigControls({
           />
           <Input
             accessibilityLabel="自定义出题标准"
-            placeholder="自定义标准（如：单选10题、填空5题、大题2题）"
+            placeholder="自定义出题标准"
             value={customSpec}
             onChangeText={onCustomSpecChange}
             maxLength={300}
@@ -125,7 +137,7 @@ export function MockFocusNoteInput(props: Pick<ComponentProps<typeof Input>,
     <Input
       {...props}
       accessibilityLabel="补充要求"
-      placeholder="补充要求（可选，如：重点考第三章）"
+      placeholder="补充要求（选填）"
       maxLength={300}
       className="bg-surface-subtle py-1 text-xs"
     />

@@ -9,11 +9,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT } from '@/components/motion/worklets';
+import { Button } from '@/components/ui/Button';
 import { DirectoryRow } from '@/components/ui/DirectoryRow';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
@@ -216,6 +216,7 @@ export function StreakSparkCard({
       });
     }).catch(() => {});
   }, []);
+
   return (
     <>
       <DirectoryRow
@@ -226,6 +227,7 @@ export function StreakSparkCard({
         isLast={isLast}
         insetDivider={insetDivider}
         onPress={() => {
+          void Haptics.selectionAsync().catch(() => {});
           setSelectedDate(undefined);
           loadSummary();
           setOpen(true);
@@ -235,7 +237,12 @@ export function StreakSparkCard({
         <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
           <View style={styles.flame} accessible={false}>
             <Animated.View style={flameMotion}>
-              <Flame size={34} color={colors.orange} fill={lit ? colors.orange : colors.orangeSoft} strokeWidth={1.7} />
+              <Flame
+                size={34}
+                color={lit ? colors.orange : colors.textSecondary}
+                fill={lit ? colors.orange : 'none'}
+                strokeWidth={1.7}
+              />
             </Animated.View>
             {!reduced && sparkIndices.map((index) => <Spark key={index} index={index} progress={burst} color={colors.orange} />)}
           </View>
@@ -244,30 +251,55 @@ export function StreakSparkCard({
               ? `${selectedDay.date} · ${selectedDay.checked ? '已打卡' : selectedDay.future ? '未到' : '未打卡'}`
               : streakText}
           </Text>
-          <View className="flex-row gap-0.5">
-            {week.map(({ date, label, checked, future }) => (
-              <PressableScale key={date} accessibilityState={{ selected: date === selectedDate }}
-                accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
-                onPress={() => setSelectedDate(date)}
-                style={[styles.day, {
-                  backgroundColor: checked ? colors.orangeSoft : colors.surfaceSubtle,
-                  borderColor: date === selectedDate || date === dateKey ? colors.blueBorder : 'transparent',
-                }]}>
-                <Text className={checked ? 'text-xs font-semibold text-orange-text' : 'text-xs text-text-secondary'}>{label}</Text>
-                <View className="size-3.5 items-center justify-center">
-                  {checked ? <Check size={14} color={colors.orange} /> : <View className="size-1.5 rounded-full bg-border" />}
-                </View>
-              </PressableScale>
-            ))}
+          <View className="flex-row gap-1.5">
+            {week.map(({ date, label, checked, future }) => {
+              const isFocused = date === selectedDate || (!selectedDate && date === dateKey);
+              return (
+                <PressableScale
+                  key={date}
+                  accessibilityState={{ selected: date === selectedDate }}
+                  accessibilityLabel={`${date}，${date === dateKey ? '今天，' : ''}${checked ? '已打卡' : future ? '未到' : '未打卡'}`}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    setSelectedDate(date);
+                  }}
+                  style={[
+                    styles.day,
+                    {
+                      backgroundColor: checked ? colors.surface : colors.surfaceSubtle,
+                      borderColor: isFocused ? colors.ink : colors.border,
+                      borderWidth: isFocused ? 1.5 : StyleSheet.hairlineWidth,
+                    },
+                  ]}>
+                  <Text
+                    style={{
+                      color: checked || isFocused ? colors.ink : colors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: checked || isFocused ? '600' : '500',
+                    }}>
+                    {label}
+                  </Text>
+                  <View className="size-3.5 items-center justify-center">
+                    {checked ? <Check size={13} color={colors.orange} strokeWidth={2.5} /> : <View className="size-1.5 rounded-full bg-border" />}
+                  </View>
+                </PressableScale>
+              );
+            })}
           </View>
           {lit ? (
-            <View className="min-h-[46px] flex-row items-center justify-center gap-2 rounded-full bg-green-soft">
-              <Check size={17} color={colors.greenText} />
-              <Text accessibilityLiveRegion="polite" className="font-semibold text-green-text">今日已点亮</Text>
+            <View
+              className="min-h-[46px] flex-row items-center justify-center gap-2 rounded-full bg-surface-subtle"
+              style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>
+              <Check size={16} color={colors.ink} strokeWidth={2.2} />
+              <Text accessibilityLiveRegion="polite" className="font-semibold text-ink">今日已点亮</Text>
             </View>
           ) : (
-            <MetallicPillButton label={saving ? '打卡中…' : '点亮今日火花'}
-              disabled={!loaded || saving} onPress={checkIn} />
+            <Button
+              className="min-h-[46px] rounded-full"
+              disabled={!loaded || saving}
+              onPress={checkIn}>
+              <Text>{saving ? '打卡中…' : '点亮今日火花'}</Text>
+            </Button>
           )}
           <View className="items-center gap-0.5 pt-1">
             <Text className="text-xs text-text-secondary tabular-nums">
@@ -286,5 +318,5 @@ export function StreakSparkCard({
 const styles = StyleSheet.create({
   sheetContent: { paddingHorizontal: 24, paddingBottom: 16, gap: 14 },
   flame: { width: 62, height: 62, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-  day: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2, borderWidth: 1, borderRadius: 999, borderCurve: 'continuous' },
+  day: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 50, alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14, borderCurve: 'continuous' },
 });

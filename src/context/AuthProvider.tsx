@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { BASE_URL, clearPapersMemoryCache } from '@/api/tpaper';
 import { authClient, hasExpoAuthDeps } from '@/lib/auth-client';
-import { saveCachedPapersCatalog } from '@/storage/exam-store';
+import { notifyProgressSynced, syncAllProgressWithCloud } from '@/lib/progress-sync';
+import { clearUserExamRecords, saveCachedPapersCatalog } from '@/storage/exam-store';
 
 type Session = NonNullable<ReturnType<typeof authClient.useSession>['data']>;
 export type ProfileDetails = { name: string; school: string; grade: string };
@@ -11,7 +12,11 @@ type Profile = Partial<ProfileDetails> & {
   isAdmin?: boolean;
   role?: string;
   membershipTier?: string;
+  membershipExpiresAt?: number | null;
+  isPaidMember?: boolean;
   credits?: number;
+  billingMode?: string;
+  freeRemaining?: { uploads: number; mocks: number };
 };
 type Provider = 'emailOtp' | 'github' | 'google';
 type Providers = Record<Provider, boolean>;
@@ -60,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [providers, setProviders] = useState<Providers>({ emailOtp: false, github: false, google: false });
   const request = useRef(0);
   const prevUserId = useRef<string | undefined | null>(null);
+  const lastSyncAt = useRef(0);
 
   useEffect(() => {
     if (prevUserId.current === null) {
@@ -86,6 +92,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshProfile().catch(() => {});
     return () => { request.current += 1; };
   }, [refreshProfile]);
+
+  useEffect(() => {
+    if (!userId) return;
+    lastSyncAt.current = Date.now();
+    void syncAllProgressWithCloud(authedFetch, userId).catch(() => {});
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      const now = Date.now();
+      if (now - lastSyncAt.current < 30_000) return;
+      lastSyncAt.current = now;
+      void syncAllProgressWithCloud(authedFetch, userId).catch(() => {});
+    });
+    return () => sub.remove();
+  }, [userId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -118,13 +139,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [userId]);
 
   const signOut = useCallback(async () => {
+    const signingOutUserId = userId;
     const result = await authClient.signOut();
     if (result.error) throw new Error('退出登录失败');
     request.current += 1;
     clearPapersMemoryCache();
     void saveCachedPapersCatalog([]).catch(() => {});
+    if (signingOutUserId) {
+      await clearUserExamRecords(signingOutUserId).catch(() => {});
+      notifyProgressSynced();
+    }
     setProfile(null);
-  }, []);
+  }, [userId]);
 
   const profile = useMemo(() => (storedProfile?.userId === userId ? storedProfile?.data ?? null : null), [storedProfile, userId]);
   const value = useMemo(() => ({

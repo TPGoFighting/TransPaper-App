@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { enrichPaperFromHtml } from '@/components/exam/paper-enricher';
 import { authClient, hasExpoAuthDeps } from '@/lib/auth-client';
 import { BASE_URL, UPLOAD_BASE_URL } from '@/lib/config';
+import type { CanonicalExamAiDiagnosis, CanonicalExamTypeStat } from '@/lib/progress-codec';
 
 import {
   cachePaper,
@@ -180,6 +181,73 @@ export interface SubjectiveGradePayload {
   referenceAnswer?: unknown;
   explanation?: unknown;
   points: number;
+}
+
+export interface ExamRubricTypeItem {
+  type: Question['type'];
+  count: number;
+  pointsEach: number;
+  weightPercent: number;
+}
+
+export interface ExamRubricSectionItem {
+  title: string;
+  weightPercent: number;
+  sampleTopics: string[];
+}
+
+export interface ExamRubric {
+  sourcePaperIds: string[];
+  sourceTitles: string[];
+  subject: string;
+  grade: string;
+  questionCount: number;
+  totalPoints: number;
+  durationMinutes: number;
+  typeMix: ExamRubricTypeItem[];
+  sectionWeights: ExamRubricSectionItem[];
+  difficultyMix: {
+    easy: number;
+    medium: number;
+    hard: number;
+  };
+  styleNotes: string[];
+  note?: string;
+}
+
+export interface DiagnosePaperRequest {
+  paperId?: string;
+  paperTitle: string;
+  subject?: string;
+  score: number;
+  total: number;
+  predictedScore?: number;
+  durationSec?: number;
+  typeStats?: Record<string, CanonicalExamTypeStat>;
+  wrongItems: {
+    id: number;
+    type: string;
+    section?: string;
+    question: string;
+    userAnswer?: string;
+    correctAnswer?: string;
+    points: number;
+    earned: number;
+    traps?: string[];
+  }[];
+  guessedCorrectItems?: {
+    id: number;
+    type: string;
+    section?: string;
+    question: string;
+    traps?: string[];
+  }[];
+}
+
+export interface DiagnosePaperResponse {
+  success: true;
+  source: 'ai' | 'heuristic';
+  diagnosis: CanonicalExamAiDiagnosis;
 }
 
 type JobReceipt = { jobId: string; fileName?: string; status?: JobStatus };
@@ -581,6 +649,8 @@ export function uploadPaperText(text: string, options?: UploadOptions): Promise<
 
 export function generateMockPaper(payload: {
   sourcePaperId: string;
+  sourcePaperIds?: string[];
+  examRubric?: ExamRubric;
   difficulty?: MockDifficulty;
   scale?: MockScale;
   customQuestionCount?: number;
@@ -589,6 +659,26 @@ export function generateMockPaper(payload: {
   focusNote?: string;
 }): Promise<JobReceipt> {
   return request<JobReceipt>('/mock', '启动模拟卷生成', jsonPost(payload), 25_000);
+}
+
+export function requestPaperDiagnosis(payload: DiagnosePaperRequest): Promise<DiagnosePaperResponse> {
+  return request<DiagnosePaperResponse>('/diagnose', '生成 AI 深度诊断', jsonPost(payload), 45_000);
+}
+
+export function requestExamRubric(
+  sourcePaperIds: string[],
+  note?: string,
+): Promise<{ success: true; source: 'ai' | 'heuristic'; rubric: ExamRubric }> {
+  const trimmed = note?.trim();
+  return request<{ success: true; source: 'ai' | 'heuristic'; rubric: ExamRubric }>(
+    '/rubric',
+    '提取考情 Rubric',
+    jsonPost({
+      sourcePaperIds,
+      ...(trimmed ? { note: trimmed } : {}),
+    }),
+    45_000,
+  );
 }
 
 export async function fetchJobStatus(jobId: string): Promise<JobState> {

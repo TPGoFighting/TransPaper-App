@@ -1,35 +1,61 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Check, ChevronDown, ChevronRight, ChevronUp, ClipboardList, Star, X } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ChevronRight, Minus, Plus, Sparkles, X } from 'lucide-react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+} from 'react-native';
 import {
   GestureDetector, GestureStateManager, ScrollView as RNGHScrollView, usePanGesture,
 } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation, cubicBezier, FadeIn, FadeOut, ReduceMotion, scrollTo, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion,
-  useSharedValue, withSequence, withSpring, withTiming,
+  cancelAnimation, FadeIn, FadeOut, ReduceMotion, scrollTo, useAnimatedRef, useAnimatedScrollHandler,
+  useAnimatedStyle, useReducedMotion, useSharedValue, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
-import { BASE_URL, gradeSubjectiveAnswer, type Question, type QuestionOption, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
+import { BASE_URL, gradeSubjectiveAnswer, type Question, type SamplePaper, type SubjectiveGrade } from '@/api/tpaper';
 import { AnswerSheetDrawer, type AnswerStatus } from '@/components/exam/AnswerSheetDrawer';
 import { isChoiceAnswer, isCorrectChoice, normalizeChoice, selectedChoices } from '@/components/exam/choice-answers';
-import { shouldUseTwoColumnOptions } from '@/components/exam/explanation-layout';
-import { MathFormula, MathRichText } from '@/components/exam/MathContent';
+import { ExamFooterControls } from '@/components/exam/ExamFooterControls';
+import { ExamHeaderBar } from '@/components/exam/ExamHeaderBar';
+import {
+  buildReportQuestionInputs,
+  buildSnapshotFromHistoryEntry,
+  pickLatestHistoryEntry,
+  type HistoryStreakSample,
+} from '@/components/exam/ExamReportSheet';
 import { ExplanationSheet } from '@/components/exam/ExplanationSheet';
 import { splitRichCode } from '@/components/exam/math-html';
 import { hasPaperTranslations } from '@/components/exam/paper-enricher';
-import { shouldShowSectionBadge } from '@/lib/paper-view';
-import { PassageCard } from '@/components/exam/PassageCard';
-import { CodeCard, VisualBlock } from '@/components/exam/VisualBlock';
+import { blankLabel, blankValues, localized, questionTypes, QuestionStage } from '@/components/exam/QuestionStage';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { useToast } from '@/components/motion/ToastHost';
 import { EASE_OUT, project, rubberband } from '@/components/motion/worklets';
-import { getResumeQuestionIndex, languagePreferenceKey, type ExamProgress, type ExamState, type NativeSession, type PaperLanguage } from '@/storage/exam-store';
+import {
+  buildExamReportSnapshot,
+  computePredictionDelta,
+  detectWeakTypeStreaks,
+  resolveWrongQuestionProgress,
+  REVIEW_REMINDER_DELAY_MS,
+  roundScore,
+  type ExamReportSnapshot,
+} from '@/lib/exam-report';
+import { shouldShowSectionBadge } from '@/lib/paper-view';
+import { cancelWrongReviewReminder, scheduleWrongReviewReminder } from '@/lib/review-reminder';
+import {
+  getResumeQuestionIndex,
+  languagePreferenceKey,
+  type ExamHistoryEntry,
+  type ExamProgress,
+  type ExamState,
+  type NativeSession,
+  type PaperLanguage,
+} from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { type ThemeColors } from '@/theme/tokens';
 import { scaleFontSize } from '@/theme/typography';
@@ -48,6 +74,14 @@ type Props = {
   reviewIds?: readonly number[];
   reviewKind?: 'wrong' | 'starred';
   openOverview: boolean;
+  allHistories?: readonly HistoryStreakSample[];
+  externalJump?: {
+    index: number;
+    mode?: ExamMode;
+    reviewing?: boolean;
+    nonce: number;
+  };
+  onOpenReport?: (entry: ExamHistoryEntry, snapshot: ExamReportSnapshot, answerMap?: Record<number, string>) => void;
   onExit: () => void;
   updateProgress: (update: (previous: ExamProgress) => ExamProgress, options?: StateUpdateOptions) => void;
   updateSession: (update: (previous: NativeSession) => NativeSession, options?: StateUpdateOptions) => void;
@@ -65,193 +99,17 @@ type PreparedSubmission = {
   questions: SamplePaper['questions'];
 };
 
-const questionTypes = {
-  'single-choice': '单选题',
-  'multiple-choice': '多选题',
-  'fill-blank': '填空题',
-  'long-answer': '主观题',
-};
-
-
-const languages = [['bi', '双语'], ['en', 'EN'], ['zh', '中']] as const;
 type Language = PaperLanguage;
-
-function localized(lang: Language, fallback: string, en?: string, zh?: string) {
-  const english = en?.trim();
-  const chinese = zh?.trim();
-  if (lang === 'en') return english || fallback || chinese || '';
-  if (lang === 'zh') return chinese || fallback || english || '';
-  const sharedCode = /\n\n```[\s\S]*$/.exec(english ?? '')?.[0];
-  if (english && sharedCode && chinese?.endsWith(sharedCode) && english !== chinese) {
-    return [english.slice(0, -sharedCode.length), chinese].join('\n\n');
-  }
-  return [...new Set([english, chinese].filter(Boolean))].join('\n\n') || fallback;
-}
-
-function blankValues(answer: string, count: number): string[] {
-  let values = [answer];
-  if (answer.startsWith('@blanks:')) {
-    try {
-      const saved: unknown = JSON.parse(answer.slice('@blanks:'.length));
-      if (Array.isArray(saved) && saved.every((value) => typeof value === 'string')) values = saved;
-    } catch {
-      // Preserve pre-existing plain-text responses.
-    }
-  }
-  return Array.from({ length: count }, (_, index) => values[index] ?? '');
-}
-
-function blankLabel(blank: NonNullable<Question['blanks']>[number], index: number) {
-  return blank.label?.trim() || '第 ' + (index + 1) + ' 空';
-}
 
 const AnimatedScrollView = Animated.createAnimatedComponent(RNGHScrollView);
 const scrollOverflowTolerance = 8;
 
 const emptyAnswers: ExamProgress['answers'] = {};
 const lightImpact = Haptics.ImpactFeedbackStyle.Light;
-const cardTurn = { duration: 150, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
-const pageSpring = { duration: 300, dampingRatio: 0.8, reduceMotion: ReduceMotion.System };
-const modalIn = FadeIn.duration(180);
-const modalOut = FadeOut.duration(140);
-const badgeSpring = { duration: 260, dampingRatio: 0.65 };
-const stampTiming = { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
-const chevronTransition = {
-  transitionProperty: 'transform',
-  transitionDuration: '180ms',
-  transitionTimingFunction: cubicBezier(0.77, 0, 0.175, 1),
-} as const;
-const scan = {
-  animationName: { from: { transform: [{ translateX: '-100%' }] }, to: { transform: [{ translateX: '400%' }] } },
-  animationDuration: '950ms', animationIterationCount: 'infinite', animationTimingFunction: 'linear',
-} as const;
-const twoDigits = (n: number) => String(n).padStart(2, '0');
-type RunnerStyles = ReturnType<typeof createStyles>;
-
-const ExamTimer = memo(function ExamTimer({
-  durationMinutes, getElapsedSec, style, warningStyle,
-}: {
-  durationMinutes: number;
-  getElapsedSec: () => number;
-  style: RunnerStyles['timer'];
-  warningStyle: RunnerStyles['timerWarning'];
-}) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setTick((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const limitSec = Math.max(0, Math.round(durationMinutes * 60));
-  const elapsedSec = getElapsedSec();
-  const remainingSec = limitSec - elapsedSec;
-  const overdue = remainingSec < 0;
-  const displaySec = Math.abs(remainingSec);
-  const minutes = Math.floor(displaySec / 60);
-  const seconds = displaySec % 60;
-  const warning = overdue || remainingSec < 300;
-  const text = overdue
-    ? `超时 +${twoDigits(minutes)}:${twoDigits(seconds)}`
-    : `剩余 ${twoDigits(minutes)}:${twoDigits(seconds)}`;
-  const a11yLabel = overdue
-    ? `已超时 ${minutes} 分 ${seconds} 秒`
-    : `剩余 ${minutes} 分 ${seconds} 秒`;
-  return (
-    <Text numberOfLines={1} style={[style, warning && warningStyle]} accessibilityLabel={a11yLabel}>
-      {text}
-    </Text>
-  );
-});
-
-function AccordionChevron({ expanded, reduced }: { expanded: boolean; reduced: boolean }) {
-  const { colors } = useTheme();
-  return (
-    <Animated.View style={[!reduced && chevronTransition, { transform: [{ rotate: expanded ? '180deg' : '0deg' }] }]}>
-      <ChevronDown size={17} color={colors.textSecondary} />
-    </Animated.View>
-  );
-}
-
-type ChoiceOptionRowProps = {
-  option: QuestionOption; text: string; secondary?: string; bilingual?: boolean; compact?: boolean;
-  selected: boolean; expected: boolean; showResult: boolean; editable: boolean;
-  styles: RunnerStyles;
-  onSelect: (optionKey: string) => 'correct' | 'wrong' | undefined;
-};
-
-const ChoiceOptionRow = memo(function ChoiceOptionRow({ option, text, secondary, bilingual, compact, selected, expected, showResult, editable, styles, onSelect }: ChoiceOptionRowProps) {
-  const { colors } = useTheme();
-  const correct = showResult && expected;
-  const wrong = showResult && selected && !expected;
-  const accent = correct ? colors.green : wrong ? colors.red : undefined;
-  const border = accent ?? colors.blueAccent;
-  const tint = correct ? colors.greenSoft : wrong ? colors.redSoft : colors.blueSoft;
-  const badgeFill = correct ? colors.greenText : wrong ? colors.redText : colors.blueAccent;
-  const highlighted = !!accent || selected;
-  const reduced = useReducedMotion();
-  const justAnsweredRef = useRef<'correct' | 'wrong' | undefined>(undefined);
-  const highlight = useSharedValue(Number(highlighted));
-  const badgeScale = useSharedValue(1);
-  const shake = useSharedValue(0);
-
-  useLayoutEffect(() => {
-    const opacity = Number(highlighted);
-    highlight.set(reduced ? opacity : withTiming(opacity, stampTiming));
-    if (!reduced && highlighted) {
-      badgeScale.set(0.88);
-      badgeScale.set(withSpring(1, badgeSpring));
-    }
-  }, [badgeScale, border, highlight, highlighted, reduced]);
-
-  useLayoutEffect(() => {
-    const verdict = justAnsweredRef.current;
-    justAnsweredRef.current = undefined;
-    if (!verdict) return;
-    const tone = verdict === 'correct' ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error;
-    void Haptics.notificationAsync(tone).catch(() => {});
-    if (verdict === 'wrong' && !reduced) {
-      const tick = { ...stampTiming, duration: 36 };
-      shake.set(withSequence(withTiming(-4, tick), withTiming(4, tick), withTiming(-2, tick), withTiming(0, tick)));
-    }
-  });
-
-  const handlePress = useCallback(() => {
-    const verdict = onSelect(option.key);
-    justAnsweredRef.current = verdict;
-    if (!verdict) void Haptics.selectionAsync().catch(() => {});
-  }, [onSelect, option.key]);
-
-  const optionHighlight = useAnimatedStyle(() => ({ opacity: highlight.get() }));
-  const badgeMotion = useAnimatedStyle(() => ({ transform: [{ scale: badgeScale.get() }] }));
-  const shakeStyle = useAnimatedStyle(() => { "worklet"; return { transform: [{ translateX: shake.get() }] }; });
-  const optionTextStyle = useMemo(
-    () => (bilingual ? [styles.optionText, styles.optionPrimary] : styles.optionText),
-    [bilingual, styles.optionPrimary, styles.optionText],
-  );
-  const VerdictIcon = correct ? Check : X;
-
-  return (
-    <Animated.View style={[compact && styles.optionGridItem, shakeStyle]}>
-      <PressableScale
-        disabled={!editable}
-        accessibilityState={{ selected }}
-        accessibilityLabel={`${option.key}，${text}${secondary ? `，${secondary}` : ''}${correct ? '，正确答案' : wrong ? '，错误选项' : ''}`}
-        onPress={handlePress}
-        style={[styles.option, compact && styles.optionCompact]}>
-        <Animated.View pointerEvents="none" style={[styles.optionHighlight, { borderColor: border, backgroundColor: tint }, optionHighlight]} />
-        <View style={[styles.optionLine, compact && styles.optionLineCompact]}>
-          <Animated.View style={[styles.optionKeyBadge, highlighted && { backgroundColor: badgeFill }, badgeMotion]}>
-            <Text style={[styles.optionKey, highlighted && { color: colors.onPrimary }]}>{option.key}</Text>
-          </Animated.View>
-          <View style={styles.optionCopy}>
-            <MathRichText codeVariant="option" style={optionTextStyle} text={text} />
-            {!!secondary && <MathRichText codeVariant="option" style={styles.optionSecondary} text={secondary} />}
-          </View>
-          {accent && <VerdictIcon size={14} color={accent} strokeWidth={2.5} />}
-        </View>
-      </PressableScale>
-    </Animated.View>
-  );
-});
+const cardTurn = { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
+const snapBackTiming = { duration: 140, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
+const modalIn = FadeIn.duration(140);
+const modalOut = FadeOut.duration(120);
 
 function normalizeBlankAnswer(value: string) {
   return value.replace(/\u3000/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -300,13 +158,28 @@ function requestGrade(question: Question, answer: string, passageContent?: strin
   });
 }
 
+function isPracticeQuestionEvaluated(
+  item: Question,
+  answers: ExamProgress['answers'],
+  grades?: Record<number, SubjectiveGrade>,
+  pendingMultiple?: Record<number, string>,
+): boolean {
+  if (item.answerUnconfirmed) return true;
+  if (isChoiceAnswer(item)) {
+    if (item.type === 'multiple-choice' && pendingMultiple?.[item.id] !== undefined) return false;
+    return Boolean(answers[item.id]?.trim());
+  }
+  return Boolean(answers[item.id]?.trim() && grades?.[item.id]);
+}
+
 function playSwipeHaptic() {
   void Haptics.impactAsync(lightImpact).catch(() => {});
 }
 
 export function NativeExamRunner({
-  paper, progress, session, initialIndex, initialMode, reviewIds, reviewKind, openOverview, onExit, updateProgress, updateSession,
-  updateExamState, commitExamState,
+  paper, progress, session, initialIndex, initialMode, reviewIds, reviewKind, openOverview,
+  allHistories, externalJump, onOpenReport, onExit,
+  updateProgress, updateSession, updateExamState, commitExamState,
 }: Props) {
   const { colors, fontScale, appFontFamily } = useTheme();
   const { showToast } = useToast();
@@ -315,8 +188,8 @@ export function NativeExamRunner({
   const { top, bottom } = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
-  const [{ index: positionIndex, lastDirection, entryVelocity }, setPosition] = useState({
-    index: initialIndex, lastDirection: 0, entryVelocity: 0,
+  const [{ index: positionIndex, lastDirection }, setPosition] = useState({
+    index: initialIndex, lastDirection: 0,
   });
   const index = Math.min(positionIndex, questions.length - 1);
   const [reviewing, setReviewing] = useState(Boolean(reviewIds));
@@ -331,10 +204,13 @@ export function NativeExamRunner({
   const [busy, setBusy] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [predictedScore, setPredictedScore] = useState<number | null>(null);
   const [gradingProgress, setGradingProgress] = useState<{ done: number; total: number } | null>(null);
   const preparedSubmission = useRef<PreparedSubmission | null>(null);
   const gradedCacheRef = useRef(new Map<string, SubjectiveGrade>());
   const lastEdgeHintAt = useRef(0);
+  const practiceStartedAtRef = useRef(0);
+  const [lastExternalJumpNonce, setLastExternalJumpNonce] = useState<number | undefined>(externalJump?.nonce);
   const activeTimerRef = useRef<{ startedAt: number; accumulatedMs: number; resumedAt: number | null } | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const scrollRef = useAnimatedRef<ComponentRef<typeof RNGHScrollView>>();
@@ -343,7 +219,6 @@ export function NativeExamRunner({
   const mounted = useRef(true);
   const translateY = useSharedValue(0);
   const questionOpacity = useSharedValue(1);
-  const starScale = useSharedValue(1);
   const scrollY = useSharedValue(0);
   const layoutHeight = useSharedValue(0);
   const contentHeight = useSharedValue(0);
@@ -356,7 +231,6 @@ export function NativeExamRunner({
   const committing = useSharedValue(false);
 
   const examMode = mode === 'exam';
-  const isWrongReview = reviewing && reviewKind !== 'starred';
   const exam = session.exam;
   const examStartedAt = exam?.startedAt;
   const examHasResult = Boolean(exam?.result);
@@ -383,6 +257,11 @@ export function NativeExamRunner({
   const questionTypeLabel = questionTypes[question.type];
   const section = question.section?.replace(/^\s*[一二三四五六七八九十百\d]+[、.．]\s*/, '').trim() ?? '';
   const showSection = shouldShowSectionBadge(question.section, question.type, questionTypeLabel);
+  const metadataLine = [
+    questionTypeLabel,
+    showSection && section ? section : null,
+    `${question.points} 分`,
+  ].filter(Boolean).join(' · ');
   const questionImageUri = question.image
     ? (/^(https?:|data:)/.test(question.image) ? question.image : `${BASE_URL}/${question.image.replace(/^\/+/, '')}`)
     : undefined;
@@ -400,6 +279,7 @@ export function NativeExamRunner({
   );
   const grade = question.answerUnconfirmed ? undefined : grades?.[question.id];
   const starred = progress.starred.includes(question.id);
+  const guessed = Boolean(progress.guessedIds?.includes(question.id));
   const isChoice = isChoiceAnswer(question);
   const showResult = Boolean(result || (!examMode && pendingChoice === undefined && answer));
   const canViewExplanation = !examMode || Boolean(result);
@@ -419,9 +299,42 @@ export function NativeExamRunner({
   const values = blanks?.length ? blankValues(answer, blanks.length) : undefined;
   const answered = useMemo(() => questions.filter(({ id }) => answers[id]?.trim()).length, [answers, questions]);
   const unansweredIndex = answered < questions.length ? questions.findIndex(({ id }) => !answers[id]?.trim()) : -1;
+  const gradableQuestions = useMemo(() => questions.filter((item) => !item.answerUnconfirmed), [questions]);
+  const gradableTotalPoints = useMemo(() => {
+    const sum = roundScore(gradableQuestions.reduce((acc, item) => acc + item.points, 0));
+    return sum > 0 ? sum : paper.totalPoints;
+  }, [gradableQuestions, paper.totalPoints]);
+  const predictionStep = gradableTotalPoints <= 20 ? 1 : gradableTotalPoints <= 40 ? 2 : 5;
+  const predictionPresets = useMemo(() => {
+    const seen = new Set<number>();
+    const list: { pctLabel: string; value: number }[] = [];
+    for (const pct of [0.6, 0.75, 0.85, 0.95]) {
+      const value = Math.max(0, Math.min(gradableTotalPoints, Math.round(gradableTotalPoints * pct)));
+      if (seen.has(value)) continue;
+      seen.add(value);
+      list.push({ pctLabel: `${Math.round(pct * 100)}%`, value });
+    }
+    return list;
+  }, [gradableTotalPoints]);
+  const allPracticeEvaluated = useMemo(
+    () => gradableQuestions.length > 0 && gradableQuestions.every((item) =>
+      isPracticeQuestionEvaluated(item, progress.answers, session.practiceGrades, progress.pendingMultipleChoices),
+    ),
+    [gradableQuestions, progress.answers, progress.pendingMultipleChoices, session.practiceGrades],
+  );
+  const latestModeHistory = useMemo(() => {
+    const matching = progress.history.filter((item) => (examMode ? item.mode !== 'practice' : item.mode === 'practice'));
+    return pickLatestHistoryEntry(matching.length > 0 ? matching : progress.history);
+  }, [examMode, progress.history]);
+  const latestResultDelta = useMemo(() => {
+    if (!examMode || !result || !latestModeHistory) return null;
+    if (Math.abs(latestModeHistory.score - result.score) >= 0.05) return null;
+    return computePredictionDelta(latestModeHistory.predictedScore, result.score);
+  }, [examMode, latestModeHistory, result]);
 
   useEffect(() => {
     mounted.current = true;
+    if (!practiceStartedAtRef.current) practiceStartedAtRef.current = Date.now();
     return () => { mounted.current = false; };
   }, []);
 
@@ -498,11 +411,11 @@ export function NativeExamRunner({
     const keyboard = Keyboard.metrics();
     if (!input || !scroll || !keyboard) return;
     scroll.getNativeScrollRef()?.measureInWindow((_x, viewportTop, _width, viewportSize) => {
-      input.measureInWindow((_left, top, _inputWidth, inputHeight) => {
+      input.measureInWindow((_left, topEdge, _inputWidth, inputHeight) => {
         if (TextInput.State.currentlyFocusedInput() !== input || scrollRef.current !== scroll) return;
         const bottomEdge = Math.min(viewportTop + viewportSize, keyboard.screenY) - 8;
-        const visibleBottom = Math.min(top + inputHeight, top + Math.max(0, bottomEdge - viewportTop));
-        const offset = visibleBottom > bottomEdge ? visibleBottom - bottomEdge : Math.min(0, top - viewportTop);
+        const visibleBottom = Math.min(topEdge + inputHeight, topEdge + Math.max(0, bottomEdge - viewportTop));
+        const offset = visibleBottom > bottomEdge ? visibleBottom - bottomEdge : Math.min(0, topEdge - viewportTop);
         if (offset) scheduleOnUI(() => {
           'worklet';
           scrollTo(scrollRef, 0, Math.max(0, scrollY.get() + offset), !reduceMotion);
@@ -527,19 +440,18 @@ export function NativeExamRunner({
     scrollY.set(0);
     contentHeight.set(0);
     cancelAnimation(translateY);
+    cancelAnimation(questionOpacity);
     if (lastDirection && !reduceMotion) {
-      translateY.set(lastDirection * 8);
-      questionOpacity.set(0.82);
-      translateY.set(entryVelocity
-        ? withSpring(0, { ...pageSpring, duration: 150, velocity: Math.max(-120, Math.min(120, entryVelocity)), overshootClamping: true })
-        : withTiming(0, cardTurn));
+      translateY.set(lastDirection * 10);
+      questionOpacity.set(0.8);
+      translateY.set(withTiming(0, cardTurn));
       questionOpacity.set(withTiming(1, cardTurn));
     } else {
       translateY.set(0);
       questionOpacity.set(1);
     }
     committing.set(false);
-  }, [index, lastDirection, entryVelocity, translateY, questionOpacity, scrollY, contentHeight, committing, reduceMotion]);
+  }, [index, lastDirection, translateY, questionOpacity, scrollY, contentHeight, committing, reduceMotion]);
 
   const closeExplanation = useCallback(() => setExplanationOpen(false), []);
   const handleTogglePassage = useCallback(() => {
@@ -547,7 +459,8 @@ export function NativeExamRunner({
     if (!pid) return;
     setPassageExpansion((current) => ({ ...current, [pid]: !(current[pid] ?? defaultPassageExpanded) }));
   }, [defaultPassageExpanded, question.passageId]);
-  const jump = useCallback((target: number, velocity = 0) => {
+
+  const jump = useCallback((target: number) => {
     if (target === index) return;
     Keyboard.dismiss();
     setDraftOpen(false);
@@ -555,22 +468,39 @@ export function NativeExamRunner({
     setZoomImageOpen(false);
     setError('');
     setPosition((current) => current.index === positionIndex
-      ? { index: target, lastDirection: target > index ? 1 : -1, entryVelocity: velocity }
+      ? { index: target, lastDirection: target > index ? 1 : -1 }
       : current);
   }, [index, positionIndex]);
 
-  const onStepQuestion = useCallback((direction: number, velocity = 0) => {
+  if (externalJump && externalJump.nonce !== lastExternalJumpNonce) {
+    setLastExternalJumpNonce(externalJump.nonce);
+    setDraftOpen(false);
+    setExplanationOpen(false);
+    setZoomImageOpen(false);
+    setError('');
+    if (externalJump.mode) setMode(externalJump.mode);
+    if (externalJump.reviewing !== undefined) setReviewing(externalJump.reviewing);
+    const clamped = Math.max(0, Math.min(questions.length - 1, externalJump.index));
+    setPosition({ index: clamped, lastDirection: 0 });
+  }
+
+  useEffect(() => {
+    if (externalJump) Keyboard.dismiss();
+  }, [externalJump]);
+
+  const onStepQuestion = useCallback((direction: number) => {
     const target = direction === 1 ? next : previous;
-    if (target !== undefined) jump(target, velocity);
+    if (target !== undefined) jump(target);
   }, [jump, next, previous]);
 
-  const onSwipe = useCallback((direction: number, velocity: number) => {
+  const onSwipe = useCallback((direction: number) => {
     playSwipeHaptic();
-    onStepQuestion(direction, velocity);
+    onStepQuestion(direction);
   }, [onStepQuestion]);
 
   const scrollEnabled = viewportHeight > 0 && contentSize.index === index
     && contentSize.height > viewportHeight + scrollOverflowTolerance;
+
   const showEdgeHint = useCallback((direction: number) => {
     const now = Date.now();
     if (now - lastEdgeHintAt.current < 4000) return;
@@ -580,8 +510,9 @@ export function NativeExamRunner({
       bottomOffset: 68,
     });
   }, [showToast]);
+
   const onScroll = useAnimatedScrollHandler((event) => {
-    "worklet";
+    'worklet';
     const prior = scrollY.get();
     const offset = event.contentOffset.y;
     scrollY.set(offset);
@@ -596,7 +527,7 @@ export function NativeExamRunner({
     manualActivation: true,
     maxPointers: 1,
     onTouchesDown: ({ allTouches, handlerTag, numberOfTouches }) => {
-      "worklet";
+      'worklet';
       if (committing.get() || numberOfTouches !== 1) {
         GestureStateManager.fail(handlerTag);
         return;
@@ -614,7 +545,7 @@ export function NativeExamRunner({
       });
     },
     onTouchesMove: ({ allTouches, handlerTag }) => {
-      "worklet";
+      'worklet';
       if (dragDirection.get() || !allTouches.length) return;
       const { absoluteX, absoluteY } = allTouches[0];
       const start = touchStart.get();
@@ -625,7 +556,6 @@ export function NativeExamRunner({
         return;
       }
       if (Math.abs(dy) < 12) return;
-      // A drag started inside the scroll range belongs to the ScrollView until release.
       const edges = edgesAtTouchStart.get();
       if (dy > 0 ? !edges.top : !edges.bottom) {
         GestureStateManager.fail(handlerTag);
@@ -635,13 +565,13 @@ export function NativeExamRunner({
       GestureStateManager.activate(handlerTag);
     },
     onActivate: () => {
-      "worklet";
+      'worklet';
       cancelAnimation(translateY);
       cancelAnimation(questionOpacity);
       startY.set(translateY.get());
     },
     onUpdate: ({ translationY }) => {
-      "worklet";
+      'worklet';
       const direction = dragDirection.get();
       if (reduceMotion || !direction) return;
       const dy = direction * Math.max(0, direction * translationY);
@@ -651,7 +581,7 @@ export function NativeExamRunner({
       questionOpacity.set(1 - Math.min(0.18, Math.abs(offset) / height * 0.4));
     },
     onDeactivate: ({ translationY, velocityY, canceled }) => {
-      "worklet";
+      'worklet';
       const direction = dragDirection.get();
       if (!direction) return;
       const velocity = canceled ? 0 : velocityY;
@@ -660,69 +590,180 @@ export function NativeExamRunner({
       const target = direction > 0 ? previous : next;
       if (!canceled && target !== undefined && direction * translationY >= 16 && direction * projected >= threshold) {
         committing.set(true);
-        scheduleOnRN(onSwipe, -direction, velocity);
+        scheduleOnRN(onSwipe, -direction);
       } else if (!reduceMotion) {
-        translateY.set(withSpring(0, { ...pageSpring, velocity }));
+        translateY.set(withTiming(0, snapBackTiming));
         questionOpacity.set(withTiming(1, cardTurn));
       }
     },
   });
 
   const canvasStyle = useAnimatedStyle(() => {
-    "worklet";
+    'worklet';
     const offset = translateY.get();
     return {
       opacity: questionOpacity.get(),
-      transform: [{ translateY: offset }, { scale: 1 - Math.min(0.025, Math.abs(offset) / height * 0.08) }],
+      transform: [{ translateY: offset }, { scale: 1 - Math.min(0.02, Math.abs(offset) / height * 0.06) }],
     };
   });
-  const starStyle = useAnimatedStyle(() => {
-    "worklet";
-    return { transform: [{ scale: starScale.get() }] };
-  });
 
-  function setAnswer(update: string | ((previous: string) => string), options?: StateUpdateOptions) {
+  const finalizePracticeReport = useCallback((
+    currentProgress: ExamProgress,
+    nextAnswers: ExamProgress['answers'],
+    nextGrades: Record<number, SubjectiveGrade> | undefined,
+    now: number,
+  ): { entry: ExamHistoryEntry; snapshot: ExamReportSnapshot } => {
+    const startedAt = practiceStartedAtRef.current || now;
+    const durationSec = Math.max(1, Math.round((now - startedAt) / 1000));
+    const dateIso = new Date(now).toISOString();
+    const inputs = buildReportQuestionInputs(questions, nextAnswers, nextGrades, currentProgress.guessedIds);
+    const baseSnapshot = buildExamReportSnapshot({
+      questions: inputs,
+      durationSec,
+    });
+    const guessedSnapshot = [...new Set((currentProgress.guessedIds ?? []).filter((id) =>
+      gradableQuestions.some((q) => q.id === id),
+    ))].sort((a, b) => a - b);
+    const wrongSnapshot = baseSnapshot.wrongQuestions.map((item) => item.id).sort((a, b) => a - b);
+    const entry: ExamHistoryEntry = {
+      score: baseSnapshot.score,
+      total: baseSnapshot.total,
+      durationSec,
+      date: dateIso,
+      mode: 'practice',
+      ...(guessedSnapshot.length > 0 ? { guessedIds: guessedSnapshot } : {}),
+      ...(wrongSnapshot.length > 0 ? { wrongIds: wrongSnapshot } : {}),
+      ...(Object.keys(baseSnapshot.typeStats).length > 0 ? { typeStats: baseSnapshot.typeStats } : {}),
+    };
+    const combinedHistories: HistoryStreakSample[] = [
+      ...(allHistories ?? currentProgress.history),
+      { date: dateIso, typeStats: baseSnapshot.typeStats },
+    ];
+    const snapshot: ExamReportSnapshot = {
+      ...baseSnapshot,
+      weakTypeStreaks: detectWeakTypeStreaks(combinedHistories),
+    };
+    return { entry, snapshot };
+  }, [allHistories, gradableQuestions, questions]);
+
+  const setAnswer = useCallback((update: string | ((previous: string) => string), options?: StateUpdateOptions) => {
     if (operation.current) return;
-    const resolve = (previous: ExamProgress['answers']) =>
-      typeof update === 'string' ? update : update(previous[question.id] ?? '');
+    const resolve = (previousAnswers: ExamProgress['answers']) =>
+      typeof update === 'string' ? update : update(previousAnswers[question.id] ?? '');
     if (examMode) {
       updateSession((current) => current.exam && !current.exam.result ? ({
-        ...current, exam: { ...current.exam, answers: { ...current.exam.answers, [question.id]: resolve(current.exam.answers) } },
+        ...current,
+        exam: { ...current.exam, answers: { ...current.exam.answers, [question.id]: resolve(current.exam.answers) } },
       }) : current, options);
     } else {
-      updateExamState(({ progress, session }) => {
-        const value = resolve(progress.answers);
-        const wrong = new Set(progress.wrongIds);
+      let clearedOutcome: 'one' | 'all' | null = null;
+      let completedReport: {
+        entry: ExamHistoryEntry;
+        snapshot: ExamReportSnapshot;
+        answers: Record<number, string>;
+        wrongCount: number;
+      } | null = null;
+      updateExamState(({ progress: currentProgress, session: currentSession }) => {
+        const value = resolve(currentProgress.answers);
+        const now = Date.now();
+        const wasAllEvaluated = !reviewing && gradableQuestions.length > 0 && gradableQuestions.every((item) =>
+          isPracticeQuestionEvaluated(item, currentProgress.answers, currentSession.practiceGrades, currentProgress.pendingMultipleChoices),
+        );
+        let nextWrongIds = currentProgress.wrongIds;
+        let nextResolvedWrongIds = currentProgress.resolvedWrongIds;
+        let nextReviewDueAt = currentProgress.reviewDueAt;
         if (question.answerUnconfirmed) {
-          wrong.delete(question.id);
+          nextWrongIds = currentProgress.wrongIds.filter((id) => id !== question.id);
+          if (nextWrongIds.length === 0) nextReviewDueAt = undefined;
         } else if (isChoice && value) {
-          if (isCorrectChoice(question, value)) {
-            if (isWrongReview || !wrong.has(question.id)) wrong.delete(question.id);
-          } else {
-            wrong.add(question.id);
+          const wasWrong = currentProgress.wrongIds.includes(question.id);
+          const correctChoice = isCorrectChoice(question, value);
+          const resolved = resolveWrongQuestionProgress(
+            currentProgress.wrongIds,
+            currentProgress.resolvedWrongIds,
+            question.id,
+            correctChoice,
+          );
+          nextWrongIds = resolved.wrongIds;
+          nextResolvedWrongIds = resolved.resolvedWrongIds;
+          if (wasWrong && correctChoice) {
+            clearedOutcome = nextWrongIds.length === 0 ? 'all' : 'one';
+          }
+          if (nextWrongIds.length === 0) {
+            nextReviewDueAt = undefined;
+          } else if (!correctChoice) {
+            nextReviewDueAt = currentProgress.reviewDueAt ?? (now + REVIEW_REMINDER_DELAY_MS);
           }
         }
-        const next = { ...progress, answers: { ...progress.answers, [question.id]: value }, wrongIds: [...wrong] };
+        const nextAnswers = { ...currentProgress.answers, [question.id]: value };
+        let nextPending = currentProgress.pendingMultipleChoices;
         if (practiceMultiple) {
-          const pending = { ...progress.pendingMultipleChoices };
-          delete pending[question.id];
-          next.pendingMultipleChoices = pending;
+          nextPending = { ...currentProgress.pendingMultipleChoices };
+          delete nextPending[question.id];
         }
-        if (!session.practiceGrades?.[question.id]) return { progress: next, session };
-        const practiceGrades = { ...session.practiceGrades };
-        delete practiceGrades[question.id];
-        return { progress: next, session: { ...session, practiceGrades } };
+        let nextPracticeGrades = currentSession.practiceGrades;
+        if (nextPracticeGrades?.[question.id]) {
+          nextPracticeGrades = { ...nextPracticeGrades };
+          delete nextPracticeGrades[question.id];
+        }
+        let nextHistory = currentProgress.history;
+        const nowAllEvaluated = !reviewing && isChoice && Boolean(value) && gradableQuestions.length > 0
+          && gradableQuestions.every((item) =>
+            isPracticeQuestionEvaluated(item, nextAnswers, nextPracticeGrades, nextPending),
+          );
+        if (!wasAllEvaluated && nowAllEvaluated) {
+          const report = finalizePracticeReport(currentProgress, nextAnswers, nextPracticeGrades, now);
+          nextHistory = [report.entry, ...currentProgress.history];
+          nextReviewDueAt = nextWrongIds.length > 0 ? now + REVIEW_REMINDER_DELAY_MS : undefined;
+          completedReport = { ...report, answers: nextAnswers, wrongCount: nextWrongIds.length };
+        }
+        const nextProgress: ExamProgress = {
+          ...currentProgress,
+          answers: nextAnswers,
+          wrongIds: nextWrongIds,
+          resolvedWrongIds: nextResolvedWrongIds,
+          reviewDueAt: nextReviewDueAt,
+          history: nextHistory,
+          ...(practiceMultiple ? { pendingMultipleChoices: nextPending } : {}),
+        };
+        if (nextPracticeGrades === currentSession.practiceGrades) {
+          return { progress: nextProgress, session: currentSession };
+        }
+        return { progress: nextProgress, session: { ...currentSession, practiceGrades: nextPracticeGrades } };
       }, options);
+      if (clearedOutcome === 'all') {
+        showToast('本卷错题已清零', 'success');
+        void cancelWrongReviewReminder(paper.id);
+      } else if (clearedOutcome === 'one') {
+        showToast('已封堵 1 道错题', 'success');
+      }
+      if (completedReport) {
+        const finished: {
+          entry: ExamHistoryEntry;
+          snapshot: ExamReportSnapshot;
+          answers: Record<number, string>;
+          wrongCount: number;
+        } = completedReport;
+        if (finished.wrongCount > 0) {
+          void scheduleWrongReviewReminder(paper.id, paper.title, finished.wrongCount);
+        } else {
+          void cancelWrongReviewReminder(paper.id);
+        }
+        onOpenReport?.(finished.entry, finished.snapshot, finished.answers);
+      }
     }
     setError('');
-  }
+  }, [
+    examMode, finalizePracticeReport, gradableQuestions, isChoice, onOpenReport,
+    paper.id, paper.title, practiceMultiple, question, reviewing, showToast, updateExamState, updateSession,
+  ]);
 
   function selectOption(key: string) {
     if (operation.current) return;
     const multiple = question.type === 'multiple-choice';
     if (multiple) {
-      const toggle = (previous: string) => {
-        const selected = selectedChoices(question, previous);
+      const toggle = (previousAnswer: string) => {
+        const selected = selectedChoices(question, previousAnswer);
         const normalizedKey = normalizeChoice(key);
         return (selected.some((option) => normalizeChoice(option) === normalizedKey)
           ? selected.filter((option) => normalizeChoice(option) !== normalizedKey)
@@ -751,28 +792,40 @@ export function NativeExamRunner({
   });
   const handleSelectOption = useCallback((optionKey: string) => selectOptionRef.current(optionKey), []);
 
-  function confirmMultipleChoice() {
+  const confirmMultipleChoice = useCallback(() => {
     if (!pendingChoice) return;
     setAnswer(pendingChoice);
     if (question.answerUnconfirmed) return;
-    const tone = isCorrectChoice(question, pendingChoice) ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error;
+    const tone = isCorrectChoice(question, pendingChoice)
+      ? Haptics.NotificationFeedbackType.Success
+      : Haptics.NotificationFeedbackType.Error;
     void Haptics.notificationAsync(tone).catch(() => {});
-  }
+  }, [pendingChoice, question, setAnswer]);
 
-  function toggleFavorite() {
+  const toggleFavorite = useCallback(() => {
     updateProgress((current) => ({
       ...current,
       starred: current.starred.includes(question.id)
         ? current.starred.filter((id) => id !== question.id)
         : [...current.starred, question.id],
     }));
-    if (!reduceMotion) {
-      starScale.set(1.15);
-      starScale.set(withSpring(1, { duration: 260, dampingRatio: 0.8, reduceMotion: ReduceMotion.System }));
-    }
-  }
+  }, [question.id, updateProgress]);
 
-  function switchMode(nextMode: ExamMode) {
+  const toggleGuessed = useCallback(() => {
+    if (!canEdit) return;
+    updateProgress((current) => {
+      const existing = current.guessedIds ?? [];
+      const next = existing.includes(question.id)
+        ? existing.filter((id) => id !== question.id)
+        : [...existing, question.id].sort((a, b) => a - b);
+      return {
+        ...current,
+        guessedIds: next.length > 0 ? next : undefined,
+      };
+    });
+  }, [canEdit, question.id, updateProgress]);
+
+  const switchMode = useCallback((nextMode: ExamMode) => {
     Keyboard.dismiss();
     setError('');
     if (nextMode === 'exam') setReviewing(false);
@@ -782,7 +835,16 @@ export function NativeExamRunner({
     jump(nextMode === 'exam'
       ? getResumeQuestionIndex(questions, exam?.lastQuestionId, exam?.answers ?? emptyAnswers)
       : getResumeQuestionIndex(questions, progress.lastPracticeQuestionId, progress.answers));
-  }
+  }, [exam?.answers, exam?.lastQuestionId, jump, progress.answers, progress.lastPracticeQuestionId, questions]);
+
+  const handleRestartExam = useCallback(() => {
+    setPredictedScore(null);
+    updateSession((current) => ({
+      ...current,
+      exam: { answers: {}, startedAt: Date.now(), lastQuestionId: questions[0].id },
+    }));
+    jump(0);
+  }, [jump, questions, updateSession]);
 
   function closeSubmit() {
     if (operation.current) return;
@@ -790,23 +852,89 @@ export function NativeExamRunner({
     setSubmitOpen(false);
   }
 
-  async function gradeAnswer() {
+  const commitPracticeGrade = useCallback((graded: SubjectiveGrade, submittedAnswer: string) => {
+    let clearedOutcome: 'one' | 'all' | null = null;
+    let completedReport: {
+      entry: ExamHistoryEntry;
+      snapshot: ExamReportSnapshot;
+      answers: Record<number, string>;
+      wrongCount: number;
+    } | null = null;
+    updateExamState((current) => {
+      if (current.progress.answers[question.id] !== submittedAnswer) return current;
+      const { progress: currentProgress, session: currentSession } = current;
+      const now = Date.now();
+      const wasAllEvaluated = !reviewing && gradableQuestions.length > 0 && gradableQuestions.every((item) =>
+        isPracticeQuestionEvaluated(item, currentProgress.answers, currentSession.practiceGrades, currentProgress.pendingMultipleChoices),
+      );
+      const isCorrect = graded.score >= question.points - 0.01;
+      const wasWrong = currentProgress.wrongIds.includes(question.id);
+      const resolved = resolveWrongQuestionProgress(
+        currentProgress.wrongIds,
+        currentProgress.resolvedWrongIds,
+        question.id,
+        isCorrect,
+      );
+      if (wasWrong && isCorrect) {
+        clearedOutcome = resolved.wrongIds.length === 0 ? 'all' : 'one';
+      }
+      let nextReviewDueAt = resolved.wrongIds.length === 0
+        ? undefined
+        : isCorrect
+          ? currentProgress.reviewDueAt
+          : (currentProgress.reviewDueAt ?? (now + REVIEW_REMINDER_DELAY_MS));
+      const nextPracticeGrades = { ...currentSession.practiceGrades, [question.id]: graded };
+      let nextHistory = currentProgress.history;
+      const nowAllEvaluated = !reviewing && gradableQuestions.length > 0 && gradableQuestions.every((item) =>
+        isPracticeQuestionEvaluated(item, currentProgress.answers, nextPracticeGrades, currentProgress.pendingMultipleChoices),
+      );
+      if (!wasAllEvaluated && nowAllEvaluated) {
+        const report = finalizePracticeReport(currentProgress, currentProgress.answers, nextPracticeGrades, now);
+        nextHistory = [report.entry, ...currentProgress.history];
+        nextReviewDueAt = resolved.wrongIds.length > 0 ? now + REVIEW_REMINDER_DELAY_MS : undefined;
+        completedReport = { ...report, answers: currentProgress.answers, wrongCount: resolved.wrongIds.length };
+      }
+      return {
+        progress: {
+          ...currentProgress,
+          wrongIds: resolved.wrongIds,
+          resolvedWrongIds: resolved.resolvedWrongIds,
+          reviewDueAt: nextReviewDueAt,
+          history: nextHistory,
+        },
+        session: { ...currentSession, practiceGrades: nextPracticeGrades },
+      };
+    });
+    if (clearedOutcome === 'all') {
+      showToast('本卷错题已清零', 'success');
+      void cancelWrongReviewReminder(paper.id);
+    } else if (clearedOutcome === 'one') {
+      showToast('已封堵 1 道错题', 'success');
+    }
+    if (completedReport) {
+      const finished: {
+        entry: ExamHistoryEntry;
+        snapshot: ExamReportSnapshot;
+        answers: Record<number, string>;
+        wrongCount: number;
+      } = completedReport;
+      if (finished.wrongCount > 0) {
+        void scheduleWrongReviewReminder(paper.id, paper.title, finished.wrongCount);
+      } else {
+        void cancelWrongReviewReminder(paper.id);
+      }
+      onOpenReport?.(finished.entry, finished.snapshot, finished.answers);
+    }
+  }, [finalizePracticeReport, gradableQuestions, onOpenReport, paper.id, paper.title, question.id, question.points, reviewing, showToast, updateExamState]);
+
+  const gradeAnswer = useCallback(async () => {
     if (operation.current || question.answerUnconfirmed || !answer.trim()) return;
     setError('');
     Keyboard.dismiss();
     const localGrade = tryLocalBlankGrade(question, answer);
     if (localGrade) {
-      updateExamState((current) => {
-        if (current.progress.answers[question.id] !== answer) return current;
-        const { progress, session } = current;
-        const wrong = new Set(progress.wrongIds);
-        if (localGrade.score >= question.points) wrong.delete(question.id);
-        else wrong.add(question.id);
-        return {
-          progress: { ...progress, wrongIds: [...wrong] },
-          session: { ...session, practiceGrades: { ...session.practiceGrades, [question.id]: localGrade } },
-        };
-      });
+      commitPracticeGrade(localGrade, answer);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       return;
     }
     operation.current = true;
@@ -814,24 +942,18 @@ export function NativeExamRunner({
     try {
       const graded = await requestGrade(question, answer, passageContent);
       if (!mounted.current) return;
-      updateExamState((current) => {
-        if (current.progress.answers[question.id] !== answer) return current;
-        const { progress, session } = current;
-        const wrong = new Set(progress.wrongIds);
-        if (graded.score >= question.points) wrong.delete(question.id);
-        else wrong.add(question.id);
-        return {
-          progress: { ...progress, wrongIds: [...wrong] },
-          session: { ...session, practiceGrades: { ...session.practiceGrades, [question.id]: graded } },
-        };
-      });
+      commitPracticeGrade(graded, answer);
+      const tone = graded.score >= question.points
+        ? Haptics.NotificationFeedbackType.Success
+        : Haptics.NotificationFeedbackType.Warning;
+      void Haptics.notificationAsync(tone).catch(() => {});
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '批改失败，请重试');
     } finally {
       operation.current = false;
       if (mounted.current) setBusy(false);
     }
-  }
+  }, [answer, commitPracticeGrade, passageContent, question]);
 
   async function submitExam() {
     if (operation.current || !exam || exam.result) return;
@@ -845,9 +967,9 @@ export function NativeExamRunner({
       if (!prepared || prepared.attempt.startedAt !== exam.startedAt || prepared.attempt.answers !== exam.answers) {
         const submittedAt = Date.now();
         const durationSec = getElapsedSec();
-        const grades: Record<number, SubjectiveGrade> = {};
+        const nextGrades: Record<number, SubjectiveGrade> = {};
         const correct = new Set<number>();
-        let score = 0;
+        let totalScore = 0;
         let total = paper.totalPoints;
         const pendingSubjective: { item: Question; response: string; cacheKey: string }[] = [];
         for (const item of questions) {
@@ -859,7 +981,7 @@ export function NativeExamRunner({
           if (!response) continue;
           if (isChoiceAnswer(item)) {
             if (isCorrectChoice(item, response)) {
-              score += item.points;
+              totalScore += item.points;
               correct.add(item.id);
             }
           } else {
@@ -867,8 +989,8 @@ export function NativeExamRunner({
             const cacheKey = `${exam.startedAt}:${item.id}:${response}`;
             const cachedGrade = localGrade ?? gradedCacheRef.current.get(cacheKey);
             if (cachedGrade) {
-              grades[item.id] = cachedGrade;
-              score += cachedGrade.score;
+              nextGrades[item.id] = cachedGrade;
+              totalScore += cachedGrade.score;
               if (cachedGrade.score >= item.points) correct.add(item.id);
             } else {
               pendingSubjective.push({ item, response, cacheKey });
@@ -883,12 +1005,15 @@ export function NativeExamRunner({
             while (cursor < pendingSubjective.length) {
               const task = pendingSubjective[cursor++];
               const itemPassage = task.item.passageId ? paper.passages?.[task.item.passageId] : undefined;
-              const itemGrade = await requestGrade(task.item, task.response,
-                typeof itemPassage === 'string' ? itemPassage : itemPassage?.content);
+              const itemGrade = await requestGrade(
+                task.item,
+                task.response,
+                typeof itemPassage === 'string' ? itemPassage : itemPassage?.content,
+              );
               if (!mounted.current) return;
               gradedCacheRef.current.set(task.cacheKey, itemGrade);
-              grades[task.item.id] = itemGrade;
-              score += itemGrade.score;
+              nextGrades[task.item.id] = itemGrade;
+              totalScore += itemGrade.score;
               if (itemGrade.score >= task.item.points) correct.add(task.item.id);
               completed += 1;
               setGradingProgress({ done: completed, total: pendingSubjective.length });
@@ -898,37 +1023,105 @@ export function NativeExamRunner({
           if (!mounted.current) return;
         }
         prepared = {
-          attempt: exam, submittedAt, durationSec,
-          result: { score: Math.round(score * 100) / 100, total, grades }, correct, questions,
+          attempt: exam,
+          submittedAt,
+          durationSec,
+          result: { score: Math.round(totalScore * 100) / 100, total, grades: nextGrades },
+          correct,
+          questions,
         };
         preparedSubmission.current = prepared;
       }
-      const { result, correct, submittedAt, durationSec, questions: scoredQuestions } = prepared;
+      const { result: finalResult, correct, submittedAt, durationSec, questions: scoredQuestions } = prepared;
+      const lockedPredicted = predictedScore !== null ? roundScore(Math.max(0, predictedScore)) : undefined;
+      const submittedIso = new Date(submittedAt).toISOString();
+      let committedEntry: ExamHistoryEntry | null = null;
+      let committedSnapshot: ExamReportSnapshot | null = null;
+      let nextWrongCount = 0;
       await commitExamState((current) => {
-        const { progress, session } = current;
-        if (!session.exam || session.exam.startedAt !== exam.startedAt || session.exam.answers !== exam.answers || session.exam.result) {
+        const { progress: currentProgress, session: currentSession } = current;
+        if (!currentSession.exam || currentSession.exam.startedAt !== exam.startedAt
+          || currentSession.exam.answers !== exam.answers || currentSession.exam.result) {
           throw new Error('作答已更新，请重新确认交卷');
         }
-        const wrong = new Set(progress.wrongIds);
-        scoredQuestions.forEach((item) => {
-          if (item.answerUnconfirmed || correct.has(item.id)) wrong.delete(item.id);
-          else wrong.add(item.id);
+        let nextWrongIds = currentProgress.wrongIds;
+        let nextResolvedWrongIds = currentProgress.resolvedWrongIds;
+        for (const item of scoredQuestions) {
+          if (item.answerUnconfirmed) {
+            nextWrongIds = nextWrongIds.filter((id) => id !== item.id);
+            continue;
+          }
+          const updated = resolveWrongQuestionProgress(
+            nextWrongIds,
+            nextResolvedWrongIds,
+            item.id,
+            correct.has(item.id),
+          );
+          nextWrongIds = updated.wrongIds;
+          nextResolvedWrongIds = updated.resolvedWrongIds;
+        }
+        const reportInputs = buildReportQuestionInputs(
+          scoredQuestions,
+          exam.answers,
+          finalResult.grades,
+          currentProgress.guessedIds,
+        );
+        const baseSnapshot = buildExamReportSnapshot({
+          questions: reportInputs,
+          durationSec,
+          predictedScore: lockedPredicted,
         });
+        const guessedSnapshot = [...new Set((currentProgress.guessedIds ?? []).filter((id) =>
+          scoredQuestions.some((q) => !q.answerUnconfirmed && q.id === id),
+        ))].sort((a, b) => a - b);
+        const wrongSnapshot = baseSnapshot.wrongQuestions.map((item) => item.id).sort((a, b) => a - b);
+        const entry: ExamHistoryEntry = {
+          score: finalResult.score,
+          total: finalResult.total,
+          durationSec,
+          date: submittedIso,
+          mode: 'exam',
+          ...(lockedPredicted !== undefined ? { predictedScore: lockedPredicted } : {}),
+          ...(guessedSnapshot.length > 0 ? { guessedIds: guessedSnapshot } : {}),
+          ...(wrongSnapshot.length > 0 ? { wrongIds: wrongSnapshot } : {}),
+          ...(Object.keys(baseSnapshot.typeStats).length > 0 ? { typeStats: baseSnapshot.typeStats } : {}),
+        };
+        const combinedHistories: HistoryStreakSample[] = [
+          ...(allHistories ?? currentProgress.history),
+          { date: submittedIso, typeStats: baseSnapshot.typeStats },
+        ];
+        committedEntry = entry;
+        committedSnapshot = {
+          ...baseSnapshot,
+          weakTypeStreaks: detectWeakTypeStreaks(combinedHistories),
+        };
+        nextWrongCount = nextWrongIds.length;
+        const reviewDueAt = nextWrongIds.length > 0 ? submittedAt + REVIEW_REMINDER_DELAY_MS : undefined;
         return {
           progress: {
-            ...progress,
-            wrongIds: [...wrong],
-            history: [{
-              score: result.score, total: result.total,
-              durationSec,
-              date: new Date(submittedAt).toISOString(),
-            }, ...progress.history],
+            ...currentProgress,
+            wrongIds: nextWrongIds,
+            resolvedWrongIds: nextResolvedWrongIds,
+            reviewDueAt,
+            history: [entry, ...currentProgress.history],
           },
-          session: { ...session, exam: { ...session.exam, result } },
+          session: { ...currentSession, exam: { ...currentSession.exam, result: finalResult } },
         };
       });
       preparedSubmission.current = null;
-      if (mounted.current) setSubmitOpen(false);
+      if (nextWrongCount > 0) {
+        void scheduleWrongReviewReminder(paper.id, paper.title, nextWrongCount);
+      } else {
+        void cancelWrongReviewReminder(paper.id);
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (mounted.current) {
+        setSubmitOpen(false);
+        setPredictedScore(null);
+        if (committedEntry && committedSnapshot) {
+          onOpenReport?.(committedEntry, committedSnapshot, exam.answers);
+        }
+      }
     } catch (failure) {
       if (mounted.current) setSubmitError(failure instanceof Error ? failure.message : '交卷失败，请重试');
     } finally {
@@ -942,24 +1135,22 @@ export function NativeExamRunner({
 
   const starredSet = useMemo(() => new Set(progress.starred), [progress.starred]);
   const wrongIdSet = useMemo(() => new Set(progress.wrongIds), [progress.wrongIds]);
-  const drawerTiles = useMemo(() => {
-    if (!drawerOpen) return [];
-    return questions.map((item) => {
-      const response = answers[item.id]?.trim();
-      const pending = !examMode && item.type === 'multiple-choice' ? progress.pendingMultipleChoices?.[item.id] : undefined;
-      let status: AnswerStatus;
-      if (pending !== undefined) status = pending.trim() ? 'answered' : 'unanswered';
-      else if (item.answerUnconfirmed || (examMode && !result)) status = response ? 'answered' : 'unanswered';
-      else if (!response) status = result ? 'wrong' : 'unanswered';
-      else if (isChoiceAnswer(item)) status = isCorrectChoice(item, response) ? 'correct' : 'wrong';
-      else {
-        const scored = grades?.[item.id];
-        if (scored) status = scored.score >= item.points ? 'correct' : 'wrong';
-        else status = !examMode && wrongIdSet.has(item.id) ? 'wrong' : 'answered';
-      }
-      return { id: item.id, starred: starredSet.has(item.id), status };
-    });
-  }, [answers, drawerOpen, examMode, grades, progress.pendingMultipleChoices, questions, result, starredSet, wrongIdSet]);
+  // Keep drawerTiles populated even while drawerOpen transitions to false so DragSheet exit animation stays populated.
+  const drawerTiles = useMemo(() => questions.map((item) => {
+    const response = answers[item.id]?.trim();
+    const pending = !examMode && item.type === 'multiple-choice' ? progress.pendingMultipleChoices?.[item.id] : undefined;
+    let status: AnswerStatus;
+    if (pending !== undefined) status = pending.trim() ? 'answered' : 'unanswered';
+    else if (item.answerUnconfirmed || (examMode && !result)) status = response ? 'answered' : 'unanswered';
+    else if (!response) status = result ? 'wrong' : 'unanswered';
+    else if (isChoiceAnswer(item)) status = isCorrectChoice(item, response) ? 'correct' : 'wrong';
+    else {
+      const scored = grades?.[item.id];
+      if (scored) status = scored.score >= item.points ? 'correct' : 'wrong';
+      else status = !examMode && wrongIdSet.has(item.id) ? 'wrong' : 'answered';
+    }
+    return { id: item.id, starred: starredSet.has(item.id), status };
+  }), [answers, examMode, grades, progress.pendingMultipleChoices, questions, result, starredSet, wrongIdSet]);
 
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const handleDrawerSelect = useCallback((target: number) => {
@@ -967,279 +1158,243 @@ export function NativeExamRunner({
     jump(target);
   }, [jump, reviewIndices]);
 
-  function onInputFocus() {
+  const handleSelectLanguage = useCallback((value: Language) => {
+    languageChanged.current = true;
+    setLanguage(value);
+    void AsyncStorage.setItem(languagePreferenceKey, value).catch(() => {});
+  }, []);
+
+  const handleOpenExplanation = useCallback(() => {
+    Keyboard.dismiss();
+    setExplanationOpen(true);
+  }, []);
+
+  const handleToggleDraft = useCallback(() => {
+    setDraftOpen((open) => !open);
+  }, []);
+
+  const handleChangeDraft = useCallback((value: string) => {
+    updateProgress((current) => ({
+      ...current,
+      drafts: { ...current.drafts, [question.id]: value },
+    }), { defer: true });
+  }, [question.id, updateProgress]);
+
+  const onInputFocus = useCallback(() => {
     requestAnimationFrame(revealFocusedInput);
-  }
+  }, [revealFocusedInput]);
+
+  const handleOpenSubmit = useCallback(() => {
+    Keyboard.dismiss();
+    setSubmitError('');
+    setPredictedScore(null);
+    setSubmitOpen(true);
+  }, []);
+
+  const handleOpenCurrentReport = useCallback(() => {
+    if (!onOpenReport) return;
+    void Haptics.selectionAsync().catch(() => {});
+    const histories = allHistories ?? progress.history;
+    if (examMode && result) {
+      const matched = latestModeHistory && Math.abs(latestModeHistory.score - result.score) < 0.05
+        ? latestModeHistory
+        : {
+          score: result.score,
+          total: result.total ?? gradableTotalPoints,
+          durationSec: 0,
+          date: new Date().toISOString(),
+          mode: 'exam' as const,
+        };
+      const snapshot = buildSnapshotFromHistoryEntry(paper, matched, histories, {
+        answers: exam?.answers ?? emptyAnswers,
+        grades: result.grades,
+        guessedIds: progress.guessedIds,
+      });
+      onOpenReport(matched, snapshot, exam?.answers ?? emptyAnswers);
+      return;
+    }
+    const inputs = buildReportQuestionInputs(questions, progress.answers, session.practiceGrades, progress.guessedIds);
+    const now = Date.now();
+    const liveSnapshot = buildExamReportSnapshot({
+      questions: inputs,
+      durationSec: Math.max(1, Math.round((now - (practiceStartedAtRef.current || now)) / 1000)),
+      histories,
+    });
+    const entry = latestModeHistory && latestModeHistory.mode === 'practice'
+      && Math.abs(latestModeHistory.score - liveSnapshot.score) < 0.05
+      ? latestModeHistory
+      : {
+        score: liveSnapshot.score,
+        total: liveSnapshot.total,
+        durationSec: liveSnapshot.durationSec,
+        date: new Date().toISOString(),
+        mode: 'practice' as const,
+        ...(Object.keys(liveSnapshot.typeStats).length > 0 ? { typeStats: liveSnapshot.typeStats } : {}),
+      };
+    onOpenReport(entry, liveSnapshot, progress.answers);
+  }, [
+    allHistories, exam?.answers, examMode, gradableTotalPoints, latestModeHistory, onOpenReport,
+    paper, progress.answers, progress.guessedIds, progress.history, questions, result, session.practiceGrades,
+  ]);
+
+  const adjustPrediction = useCallback((delta: number) => {
+    void Haptics.selectionAsync().catch(() => {});
+    setPredictedScore((prev) => {
+      const base = prev ?? Math.round(gradableTotalPoints * 0.75);
+      return roundScore(Math.max(0, Math.min(gradableTotalPoints, base + delta)));
+    });
+  }, [gradableTotalPoints]);
+
+  const handleFooterPrimary = useCallback(() => {
+    if (next !== undefined) onStepQuestion(1);
+    else if (examMode && !result) handleOpenSubmit();
+    else onExit();
+  }, [examMode, handleOpenSubmit, next, onExit, onStepQuestion, result]);
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       <ProgressLine value={answered} total={questions.length} />
-      <View style={styles.top}>
-        <Text style={styles.positionBadge} numberOfLines={1} accessibilityLabel={`第 ${index + 1} 题，共 ${questions.length} 题`}>
-          {twoDigits(index + 1)}/{twoDigits(questions.length)}
-        </Text>
-        <View style={styles.modeGroup}>
-          <PressableScale onPress={() => switchMode('practice')} disabled={busy || !examMode} accessibilityState={{ selected: !examMode }} style={styles.modeToggle}>
-            <Text numberOfLines={1} style={[styles.modeLabel, !examMode && styles.activeMode]}>
-              {reviewing ? (reviewKind === 'starred' ? '收藏回顾' : '错题回顾') : '刷题'}
-            </Text>
-          </PressableScale>
-          <PressableScale onPress={() => switchMode('exam')} disabled={busy || examMode} accessibilityState={{ selected: examMode }} style={styles.modeToggle}>
-            <Text numberOfLines={1} style={[styles.modeLabel, examMode && styles.activeMode]}>模拟考</Text>
-          </PressableScale>
-        </View>
-        {examMode && !result && exam && (
-          <ExamTimer
-            key={exam.startedAt}
-            durationMinutes={paper.durationMinutes}
-            getElapsedSec={getElapsedSec}
-            style={styles.timer}
-            warningStyle={styles.timerWarning}
-          />
-        )}
+      <ExamHeaderBar
+        index={index}
+        total={questions.length}
+        examMode={examMode}
+        reviewing={reviewing}
+        reviewKind={reviewKind}
+        busy={busy}
+        starred={starred}
+        exam={exam}
+        result={result}
+        durationMinutes={paper.durationMinutes}
+        totalPoints={paper.totalPoints}
+        getElapsedSec={getElapsedSec}
+        onSwitchMode={switchMode}
+        onToggleFavorite={toggleFavorite}
+        onRestartExam={handleRestartExam}
+      />
+
+      {onOpenReport && ((examMode && Boolean(result)) || (!examMode && allPracticeEvaluated && !reviewing)) && (
         <PressableScale
-          accessibilityLabel={starred ? '取消收藏此题' : '收藏此题'}
-          accessibilityState={{ selected: starred }}
-          onPress={toggleFavorite}
-          disabled={busy}
-          style={[styles.icon, styles.starButton, starred && styles.starred]}>
-          <Animated.View style={starStyle}>
-            <Star size={18} color={starred ? colors.yellow : colors.textSecondary} fill={starred ? colors.yellow : 'none'} />
-          </Animated.View>
+          accessibilityRole="button"
+          accessibilityLabel="查看诊断报告"
+          onPress={handleOpenCurrentReport}
+          style={styles.reportBar}>
+          <Sparkles size={14} color={colors.blueText} />
+          <Text style={styles.reportBarLabel}>查看诊断报告</Text>
+          {latestResultDelta && (
+            <Text style={[
+              styles.reportBarDelta,
+              latestResultDelta.status === 'exact'
+                ? { color: colors.greenText }
+                : latestResultDelta.status === 'over'
+                  ? { color: colors.redText }
+                  : { color: colors.blueText },
+            ]}>
+              {latestResultDelta.label}
+            </Text>
+          )}
+          <ChevronRight size={15} color={colors.blueText} />
         </PressableScale>
-      </View>
-      {result && (
-        <View style={styles.result}>
-          <View style={styles.resultTitleGroup}>
-            <View style={styles.resultMedallionFrame}>
-              <Image source={resultMedallion} style={styles.medallionImage} contentFit="cover" accessible={false} />
-            </View>
-            <Text accessibilityRole="header" style={styles.heading}>成绩 {result.score} / {result.total ?? paper.totalPoints} 分</Text>
-          </View>
-          <PressableScale style={styles.mode} onPress={() => {
-            updateSession((current) => ({
-              ...current, exam: { answers: {}, startedAt: Date.now(), lastQuestionId: questions[0].id },
-            }));
-            jump(0);
-          }}>
-            <Text style={styles.smallButton}>重新模拟</Text>
-          </PressableScale>
-        </View>
       )}
+
       <GestureDetector gesture={pan} touchAction="pan-y">
-        <View collapsable={false} style={styles.viewport} onLayout={(event) => {
-          const measuredHeight = event.nativeEvent.layout.height;
-          layoutHeight.set(measuredHeight);
-          setViewportHeight(measuredHeight);
-          if (Keyboard.isVisible()) requestAnimationFrame(revealFocusedInput);
-        }}>
+        <View
+          collapsable={false}
+          style={styles.viewport}
+          onLayout={(event) => {
+            const measuredHeight = event.nativeEvent.layout.height;
+            layoutHeight.set(measuredHeight);
+            setViewportHeight(measuredHeight);
+            if (Keyboard.isVisible()) requestAnimationFrame(revealFocusedInput);
+          }}>
           <Animated.View style={[styles.canvas, canvasStyle]} collapsable={false}>
-            <AnimatedScrollView key={question.id} ref={scrollRef} simultaneousWith={pan} scrollEnabled={scrollEnabled || keyboardVisible}
-              nestedScrollEnabled keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-              overScrollMode="never" bounces={false} scrollEventThrottle={16} onScroll={onScroll}
+            <AnimatedScrollView
+              key={question.id}
+              ref={scrollRef}
+              simultaneousWith={pan}
+              scrollEnabled={scrollEnabled || keyboardVisible}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets
+              overScrollMode="never"
+              bounces={false}
+              scrollEventThrottle={16}
+              onScroll={onScroll}
               onContentSizeChange={(_width, measuredHeight) => {
                 contentHeight.set(measuredHeight);
                 setContentSize((size) => size.index === index && size.height === measuredHeight
                   ? size : { index, height: measuredHeight });
               }}
               contentContainerStyle={styles.body}>
-              <View style={styles.badges}>
-                <Text style={styles.badge}>{questionTypeLabel}</Text>
-                {!!showSection && <Text style={styles.badge}>{section}</Text>}
-                <Text style={styles.badge}>{question.points} 分</Text>
-                {isBilingual && (
-                  <View style={styles.languageGroup} accessibilityRole="radiogroup" accessibilityLabel="题目语言">
-                    {languages.map(([value, label]) => (
-                      <PressableScale key={value} accessibilityRole="radio" accessibilityState={{ checked: lang === value }}
-                        onPress={() => {
-                          languageChanged.current = true;
-                          setLanguage(value);
-                          void AsyncStorage.setItem(languagePreferenceKey, value).catch(() => {});
-                        }}
-                        style={[styles.languageSegment, lang === value && styles.languageSelected]}>
-                        <Text numberOfLines={1} style={[styles.languageLabel, lang === value && styles.languageSelectedLabel]}>{label}</Text>
-                      </PressableScale>
-                    ))}
-                  </View>
-                )}
-              </View>
-              {passage !== undefined && (
-                <PassageCard
-                  passage={passage}
-                  mode="stem"
-                  language={lang}
-                  defaultExpanded={defaultPassageExpanded}
-                  expanded={question.passageId ? passageExpansion[question.passageId] ?? defaultPassageExpanded : undefined}
-                  onToggleExpand={question.passageId ? handleTogglePassage : undefined}
-                />
-              )}
-              <View style={styles.questionCard}>
-                <MathRichText interactive accessibilityRole="header" style={styles.stemPrimary} text={primaryStem} />
-                {translation && (
-                  <View style={styles.stemTranslation}>
-                    <MathRichText interactive style={styles.stemSecondary} text={translation} />
-                  </View>
-                )}
-              </View>
-              {!!question.formula && <MathFormula latex={question.formula} />}
-              {!!questionImageUri && (
-                <Pressable accessibilityRole="button" accessibilityLabel="点击放大查看配图" onPress={() => setZoomImageOpen(true)}>
-                  <Image
-                    source={questionImageUri}
-                    contentFit="contain"
-                    style={styles.questionImage}
-                    accessibilityLabel="试题配图"
-                  />
-                </Pressable>
-              )}
-              {question.stemVisualHtml?.map((html, i) => <VisualBlock key={i} html={html} />)}
-              {!!code?.body && <CodeCard code={code.body} lang={code.lang} />}
-              {isChoice ? (() => {
-                const useTwoColumnOptions = width >= 350 && shouldUseTwoColumnOptions(question, isBilingual, lang);
-                return (
-                  <View style={styles.answers}>
-                    <View style={useTwoColumnOptions ? styles.answersGrid : styles.answers}>
-                      {(question.options ?? []).map((option) => {
-                        const key = normalizeChoice(option.key);
-                        const chinese = option.textZh?.trim();
-                        const english = option.textEn?.trim() || (chinese && chinese !== option.text.trim() ? option.text : undefined);
-                        const bilingualOption = isBilingual && lang === 'bi' && Boolean(english && chinese && english !== chinese);
-                        return (
-                          <ChoiceOptionRow
-                            key={option.key}
-                            option={option}
-                            text={bilingualOption && english ? english : localized(lang, option.text, english, chinese)}
-                            secondary={bilingualOption && english !== chinese ? chinese : undefined}
-                            bilingual={bilingualOption}
-                            compact={useTwoColumnOptions}
-                            selected={chosen.includes(key)}
-                            expected={expectedChoices.includes(key)}
-                            showResult={showResult && !question.answerUnconfirmed}
-                            editable={canEdit}
-                            styles={styles}
-                            onSelect={handleSelectOption}
-                          />
-                        );
-                      })}
-                    </View>
-                    {practiceMultiple && pendingChoice !== undefined && (
-                      <PressableScale onPress={confirmMultipleChoice} disabled={!canEdit || !pendingChoice}
-                        style={[styles.action, styles.primary, (!canEdit || !pendingChoice) && styles.disabled]}>
-                        <Text style={styles.primaryText}>确认答案</Text>
-                      </PressableScale>
-                    )}
-                  </View>
-                );
-              })() : (
-                <View style={styles.answers}>
-                  <View style={styles.answerBox}>
-                    {blanks?.length && values ? (
-                      <View style={styles.blankFields}>
-                        {blanks.map((blank, i) => {
-                          const label = blankLabel(blank, i);
-                          return (
-                            <View key={i} style={styles.blankField}>
-                              <Text style={styles.smallButton}>{label}</Text>
-                              <TextInput accessibilityLabel={label} editable={canEdit} value={values[i]}
-                                style={[styles.input, styles.blankInput]}
-                                onFocus={onInputFocus}
-                                onChangeText={(value) => setAnswer((previous) => {
-                                  const next = blankValues(previous, blanks.length);
-                                  next[i] = value;
-                                  return next.some((item) => item.trim()) ? '@blanks:' + JSON.stringify(next) : '';
-                                }, { defer: true })}
-                              />
-                            </View>
-                          );
-                        })}
-                      </View>
-                    ) : <TextInput
-                      accessibilityLabel="作答"
-                      placeholder={codeTrace ? '输入核心 XAML / C# 代码或实现要点'
-                        : question.type === 'fill-blank' ? '填写答案' : '输入解题过程与答案'}
-                      placeholderTextColor={colors.textSecondary}
-                      autoCapitalize={codeTrace ? 'none' : undefined}
-                      autoCorrect={codeTrace ? false : undefined}
-                      spellCheck={codeTrace ? false : undefined}
-                      multiline
-                      editable={canEdit}
-                      style={[styles.input, question.presentation?.layout === 'derivation' && styles.inputDerivation,
-                        codeTrace && styles.inputCode]}
-                      value={answer}
-                      onFocus={onInputFocus}
-                      onChangeText={(value) => setAnswer(value, { defer: true })}
-                    />}
-                    {busy && <Animated.View pointerEvents="none" style={[styles.scanLine, !reduceMotion && scan]} />}
-                  </View>
-                  {!examMode && !question.answerUnconfirmed && (
-                    <PressableScale onPress={() => void gradeAnswer()} disabled={!canEdit || !answer.trim()}
-                      style={[styles.action, styles.primary, (!canEdit || !answer.trim()) && styles.disabled]}>
-                      <Text style={styles.primaryText}>{busy ? '批改中…' : '提交 / AI 批改'}</Text>
-                    </PressableScale>
-                  )}
-                </View>
-              )}
-              {!!error && <Text accessibilityLiveRegion="polite" style={styles.wrongText}>{error}</Text>}
-              {canViewExplanation && (
-                <PressableScale accessibilityRole="button" disabled={busy}
-                  onPress={() => { Keyboard.dismiss(); setExplanationOpen(true); }}
-                  style={[styles.accordion, styles.panel, styles.explanationAction, busy && styles.disabled]}>
-                  <View style={styles.accordionLine}>
-                    <Text style={[styles.smallButton, styles.accordionLabel, styles.explanationLabel]}>查看答案解析</Text>
-                    {score !== undefined && (
-                      <Text style={[styles.scoreStamp, score >= question.points ? styles.correctStamp : styles.wrongStamp]}>
-                        {score} / {question.points} 分
-                      </Text>
-                    )}
-                    <ChevronRight size={17} color={colors.textSecondary} />
-                  </View>
-                </PressableScale>
-              )}
-              <View style={styles.panel}>
-                <PressableScale accessibilityState={{ expanded: draftOpen }} onPress={() => setDraftOpen(!draftOpen)} style={styles.accordion}>
-                  <View style={styles.accordionLine}>
-                    <Text style={[styles.smallButton, styles.accordionLabel]}>草稿</Text>
-                    <AccordionChevron expanded={draftOpen} reduced={reduceMotion} />
-                  </View>
-                </PressableScale>
-                {draftOpen && <TextInput accessibilityLabel="逐题草稿" multiline placeholder="记录思路"
-                  placeholderTextColor={colors.textSecondary}
-                  style={[styles.input, styles.draft]} value={progress.drafts[question.id] ?? ''}
-                  onFocus={onInputFocus}
-                  onChangeText={(value) => updateProgress((current) => ({
-                    ...current, drafts: { ...current.drafts, [question.id]: value },
-                  }), { defer: true })}
-                />}
-              </View>
+              <QuestionStage
+                question={question}
+                width={width}
+                passage={passage}
+                passageExpanded={question.passageId ? passageExpansion[question.passageId] ?? defaultPassageExpanded : undefined}
+                defaultPassageExpanded={defaultPassageExpanded}
+                onTogglePassage={question.passageId ? handleTogglePassage : undefined}
+                metadataLine={metadataLine}
+                isBilingual={isBilingual}
+                lang={lang}
+                onSelectLanguage={handleSelectLanguage}
+                primaryStem={primaryStem}
+                translation={translation}
+                questionImageUri={questionImageUri}
+                onOpenZoomImage={() => setZoomImageOpen(true)}
+                code={code}
+                isChoice={isChoice}
+                chosen={chosen}
+                expectedChoices={expectedChoices}
+                showResult={showResult}
+                canEdit={canEdit}
+                onSelectOption={handleSelectOption}
+                practiceMultiple={practiceMultiple}
+                pendingChoice={pendingChoice}
+                onConfirmMultipleChoice={confirmMultipleChoice}
+                blanks={blanks}
+                values={values}
+                answer={answer}
+                codeTrace={codeTrace}
+                busy={busy}
+                examMode={examMode}
+                onChangeAnswer={setAnswer}
+                onInputFocus={onInputFocus}
+                onGradeAnswer={() => void gradeAnswer()}
+                error={error}
+                canViewExplanation={canViewExplanation}
+                score={score}
+                onOpenExplanation={handleOpenExplanation}
+                draftOpen={draftOpen}
+                draftValue={progress.drafts[question.id] ?? ''}
+                onToggleDraft={handleToggleDraft}
+                onChangeDraft={handleChangeDraft}
+                guessed={guessed}
+                onToggleGuessed={toggleGuessed}
+              />
             </AnimatedScrollView>
           </Animated.View>
         </View>
       </GestureDetector>
+
       {!keyboardVisible && (
-        <View style={[styles.footer, { paddingBottom: Math.max(bottom, 8) }]}>
-          <PressableScale disabled={busy || previous === undefined} onPress={() => onStepQuestion(-1)} style={[styles.action, styles.footerAction, styles.footerSide, (busy || previous === undefined) && styles.disabled]}>
-            <View style={styles.navLabel}><ChevronUp size={16} color={colors.ink} /><Text style={styles.smallButton}>上一题</Text></View>
-          </PressableScale>
-          <PressableScale disabled={busy} onPress={() => { Keyboard.dismiss(); setDrawerOpen(true); }} style={[styles.action, styles.footerAction]}>
-            <View style={styles.navLabel}><ClipboardList size={16} color={colors.ink} /><Text style={styles.smallButton}>答题卡</Text></View>
-          </PressableScale>
-          <PressableScale disabled={busy} onPress={() => {
-            if (next !== undefined) onStepQuestion(1);
-            else if (examMode && !result) {
-              Keyboard.dismiss();
-              setSubmitError('');
-              setSubmitOpen(true);
-            } else onExit();
-          }} style={[styles.action, styles.footerAction, styles.footerSide, styles.primary, busy && styles.disabled]}>
-            <View style={styles.navLabel}>
-              <Text style={styles.primaryText}>{next !== undefined ? '下一题' : examMode && !result ? '交卷' : '返回大盘'}</Text>
-              {next !== undefined && <ChevronDown size={16} color={colors.onPrimary} />}
-            </View>
-          </PressableScale>
-        </View>
+        <ExamFooterControls
+          bottomInset={bottom}
+          busy={busy}
+          hasPrevious={previous !== undefined}
+          hasNext={next !== undefined}
+          canSubmitExam={examMode && !result}
+          onPrevious={() => onStepQuestion(-1)}
+          onOpenDrawer={() => {
+            Keyboard.dismiss();
+            setDrawerOpen(true);
+          }}
+          onPrimaryAction={handleFooterPrimary}
+        />
       )}
+
       <Modal visible={submitOpen} transparent animationType="none" onRequestClose={closeSubmit}>
-        <Animated.View style={styles.submitBackdrop} entering={reduceMotion ? undefined : modalIn}
+        <Animated.View
+          style={styles.submitBackdrop}
+          entering={reduceMotion ? undefined : modalIn}
           exiting={reduceMotion ? undefined : modalOut}>
           <View accessibilityViewIsModal style={styles.submitPanel}>
             <View style={styles.submitMedallionFrame}>
@@ -1247,6 +1402,67 @@ export function NativeExamRunner({
             </View>
             <Text accessibilityRole="header" style={styles.heading}>确认交卷</Text>
             <Text style={styles.submitCount}>已答 {answered} / {questions.length} 题</Text>
+            {!busy && gradableTotalPoints > 0 && (
+              <View style={styles.predictBox}>
+                <View style={styles.predictHeader}>
+                  <Text style={styles.predictTitle}>预估分</Text>
+                  <Text style={styles.predictValue}>
+                    {predictedScore === null ? '跳过' : `${predictedScore} / ${gradableTotalPoints}`}
+                  </Text>
+                </View>
+                <View style={styles.predictPills}>
+                  <PressableScale
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: predictedScore === null }}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setPredictedScore(null);
+                    }}
+                    style={[styles.predictPill, predictedScore === null && styles.predictPillActive]}>
+                    <Text style={[styles.predictPillText, predictedScore === null && styles.predictPillTextActive]}>
+                      跳过
+                    </Text>
+                  </PressableScale>
+                  {predictionPresets.map(({ pctLabel, value }) => {
+                    const active = predictedScore === value;
+                    return (
+                      <PressableScale
+                        key={pctLabel}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: active }}
+                        onPress={() => {
+                          void Haptics.selectionAsync().catch(() => {});
+                          setPredictedScore(value);
+                        }}
+                        style={[styles.predictPill, active && styles.predictPillActive]}>
+                        <Text style={[styles.predictPillText, active && styles.predictPillTextActive]}>
+                          {pctLabel}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+                {predictedScore !== null && (
+                  <View style={styles.predictStepper}>
+                    <PressableScale
+                      accessibilityLabel={`减少 ${predictionStep} 分`}
+                      onPress={() => adjustPrediction(-predictionStep)}
+                      style={styles.stepButton}>
+                      <Minus size={14} color={colors.ink} />
+                      <Text style={styles.stepText}>{predictionStep}</Text>
+                    </PressableScale>
+                    <Text style={styles.stepCurrent}>{`${predictedScore} 分`}</Text>
+                    <PressableScale
+                      accessibilityLabel={`增加 ${predictionStep} 分`}
+                      onPress={() => adjustPrediction(predictionStep)}
+                      style={styles.stepButton}>
+                      <Plus size={14} color={colors.ink} />
+                      <Text style={styles.stepText}>{predictionStep}</Text>
+                    </PressableScale>
+                  </View>
+                )}
+              </View>
+            )}
             {!!submitError && <Text accessibilityRole="alert" style={styles.wrongText}>{submitError}</Text>}
             {busy ? (
               <View accessible accessibilityState={{ busy: true }} accessibilityLabel="评分中" style={styles.submitBusy}>
@@ -1257,18 +1473,31 @@ export function NativeExamRunner({
               </View>
             ) : (
               <>
-                <PressableScale style={[styles.action, styles.primary]} onPress={() => void submitExam()}>
+                <PressableScale
+                  style={[styles.action, styles.primary]}
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    void submitExam();
+                  }}>
                   <Text style={styles.primaryText}>{submitError ? '重试交卷' : '确认交卷'}</Text>
                 </PressableScale>
                 {unansweredIndex >= 0 && (
-                  <PressableScale style={styles.action} onPress={() => {
-                    closeSubmit();
-                    jump(unansweredIndex);
-                  }}>
+                  <PressableScale
+                    style={styles.action}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      closeSubmit();
+                      jump(unansweredIndex);
+                    }}>
                     <Text style={styles.smallButton}>查看未答题</Text>
                   </PressableScale>
                 )}
-                <PressableScale style={styles.action} onPress={closeSubmit}>
+                <PressableScale
+                  style={styles.action}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    closeSubmit();
+                  }}>
                   <Text style={styles.smallButton}>返回作答</Text>
                 </PressableScale>
               </>
@@ -1276,26 +1505,29 @@ export function NativeExamRunner({
           </View>
         </Animated.View>
       </Modal>
-      {explanationOpen && canViewExplanation && (
-        <ExplanationSheet visible={explanationOpen} onClose={closeExplanation}
-          question={question} passage={passage} language={lang} grade={grade} score={score}
-          paperId={paper.id} paperTitle={paper.title} />
-      )}
-      {drawerOpen && (
-        <AnswerSheetDrawer
-          visible={drawerOpen}
-          currentIndex={index}
-          tiles={drawerTiles}
-          onClose={closeDrawer}
-          onSelect={handleDrawerSelect}
-          onSubmitExam={examMode && !result ? () => {
-            Keyboard.dismiss();
-            setSubmitError('');
-            setSubmitOpen(true);
-          } : undefined}
-          submitLabel={examMode && !result ? `交卷（已答 ${answered}/${questions.length}）` : undefined}
-        />
-      )}
+
+      <ExplanationSheet
+        visible={explanationOpen && canViewExplanation}
+        onClose={closeExplanation}
+        question={question}
+        passage={passage}
+        language={lang}
+        grade={grade}
+        score={score}
+        paperId={paper.id}
+        paperTitle={paper.title}
+      />
+
+      <AnswerSheetDrawer
+        visible={drawerOpen}
+        currentIndex={index}
+        tiles={drawerTiles}
+        onClose={closeDrawer}
+        onSelect={handleDrawerSelect}
+        onSubmitExam={examMode && !result ? handleOpenSubmit : undefined}
+        submitLabel={examMode && !result ? `交卷（已答 ${answered}/${questions.length}）` : undefined}
+      />
+
       <Modal visible={zoomImageOpen && !!questionImageUri} transparent animationType="fade" onRequestClose={() => setZoomImageOpen(false)}>
         <View style={styles.lightboxBackdrop}>
           <ScrollView
@@ -1331,108 +1563,220 @@ export function NativeExamRunner({
 const createStyles = (colors: ThemeColors, fontScale = 1, appFontFamily?: string) => {
   const fontRule = appFontFamily ? { fontFamily: appFontFamily } : undefined;
   return StyleSheet.create({
-  root: { flex: 1, overflow: 'hidden' },
-  top: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingVertical: 6,
-    backgroundColor: colors.canvas, minHeight: 46, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
-  },
-  icon: { width: 34, height: 34, minWidth: 34, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, overflow: 'hidden' },
-  starred: { backgroundColor: colors.yellowSoft },
-  positionBadge: {
-    flexShrink: 1, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: colors.blueSoft,
-    color: colors.blueText, borderRadius: 999, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', fontVariant: ['tabular-nums'],
-    ...fontRule,
-  },
-  modeGroup: {
-    flexDirection: 'row', flexShrink: 1, backgroundColor: colors.surfaceSubtle, borderRadius: 999,
-    padding: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
-  },
-  modeToggle: { flexShrink: 1, minWidth: 50, minHeight: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 999, overflow: 'hidden' },
-  modeLabel: { color: colors.textSecondary, fontSize: scaleFontSize(12, fontScale), fontWeight: '600', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, overflow: 'hidden', ...fontRule },
-  timer: { flexShrink: 1, color: colors.ink, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', fontVariant: ['tabular-nums'], ...fontRule },
-  timerWarning: { color: colors.red },
-  starButton: { marginLeft: 'auto' },
-  mode: { paddingHorizontal: 12, paddingVertical: 4, justifyContent: 'center', borderRadius: 999, backgroundColor: colors.surfaceSubtle },
-  activeMode: { color: colors.ink, backgroundColor: colors.surface },
-  viewport: { flex: 1, overflow: 'hidden' },
-  canvas: { flex: 1 },
-  body: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20, gap: 12 },
-  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.blueSoft, color: colors.blueText, fontSize: scaleFontSize(11, fontScale), fontWeight: '600', overflow: 'hidden', ...fontRule },
-  languageGroup: { marginLeft: 'auto', flexDirection: 'row', padding: 2, borderRadius: 18, backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
-  languageSegment: { minWidth: 32, minHeight: 28, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center', borderRadius: 14 },
-  languageSelected: { backgroundColor: colors.blueSoft },
-  languageLabel: { color: colors.textSecondary, fontSize: scaleFontSize(11.5, fontScale), fontWeight: '700', ...fontRule },
-  languageSelectedLabel: { color: colors.blueAccent },
-  heading: { color: colors.ink, fontSize: scaleFontSize(18, fontScale), fontWeight: '700', lineHeight: scaleFontSize(25, fontScale), letterSpacing: -0.3, ...fontRule },
-  questionCard: { paddingTop: 6, paddingBottom: 14, backgroundColor: colors.canvas },
-  stemPrimary: { color: colors.ink, fontSize: scaleFontSize(15.5, fontScale), fontWeight: '600', lineHeight: scaleFontSize(23, fontScale), letterSpacing: -0.15, ...fontRule },
-  stemTranslation: { marginTop: 6 },
-  stemSecondary: { color: colors.textSecondary, fontSize: scaleFontSize(13.5, fontScale), fontWeight: '400', lineHeight: scaleFontSize(20, fontScale), ...fontRule },
-  questionImage: { width: '100%', height: 220, backgroundColor: colors.surface },
-  answers: { gap: 10 },
-  answersGrid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', gap: 10 },
-  optionGridItem: { flexBasis: '48%', flexGrow: 1, minWidth: 140 },
-  option: { minHeight: 50, borderRadius: 18, borderCurve: 'continuous', paddingHorizontal: 14, paddingVertical: 13, backgroundColor: colors.surfaceSubtle, justifyContent: 'center', overflow: 'hidden' },
-  optionCompact: { minHeight: 52, flexGrow: 1, paddingHorizontal: 12, paddingVertical: 11 },
-  optionLine: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  optionLineCompact: { gap: 8 },
-  optionHighlight: { ...StyleSheet.absoluteFill, borderRadius: 18, borderCurve: 'continuous', borderWidth: 1.5 },
-  optionKeyBadge: {
-    width: 26, height: 26, borderRadius: 13,
-    backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
-  },
-  optionKey: { color: colors.ink, fontWeight: '700', fontSize: scaleFontSize(12.5, fontScale), ...fontRule },
-  optionCopy: { flex: 1, minWidth: 0 },
-  optionText: { color: colors.ink, fontSize: scaleFontSize(13.5, fontScale), lineHeight: scaleFontSize(20, fontScale), ...fontRule },
-  optionPrimary: { fontWeight: '500' },
-  optionSecondary: { color: colors.textSecondary, fontSize: scaleFontSize(12.5, fontScale), fontWeight: '400', lineHeight: scaleFontSize(18, fontScale), ...fontRule },
-  wrongText: { color: colors.red, fontSize: scaleFontSize(13, fontScale), ...fontRule },
-  input: { minHeight: 96, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12, fontSize: scaleFontSize(14.5, fontScale), color: colors.ink, backgroundColor: colors.surface, textAlignVertical: 'top', ...fontRule },
-  inputDerivation: { minHeight: 132 },
-  inputCode: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) },
-  answerBox: { borderRadius: 18, overflow: 'hidden' },
-  blankFields: { gap: 8 },
-  blankField: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  blankInput: { flex: 1, minHeight: 48, textAlignVertical: 'center' },
-  scanLine: { position: 'absolute', top: 0, left: 0, width: '25%', height: 2, backgroundColor: colors.blueAccent },
-  draft: { margin: 10, backgroundColor: colors.surfaceSubtle },
-  panel: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, backgroundColor: colors.surface, overflow: 'hidden' },
-  explanationAction: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
-  explanationLabel: { color: colors.blueText },
-  accordion: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 18 },
-  accordionLabel: { fontSize: 14.5 },
-  accordionLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  scoreStamp: {
-    marginLeft: 'auto', borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3,
-    fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'], overflow: 'hidden',
-  },
-  correctStamp: { borderColor: colors.greenBorder, color: colors.greenText, backgroundColor: colors.greenSoft },
-  wrongStamp: { borderColor: colors.redBorder, color: colors.redText, backgroundColor: colors.redSoft },
-  result: { marginHorizontal: 20, marginTop: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, backgroundColor: colors.blueSoft, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  resultTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
-  resultMedallionFrame: { width: 38, height: 38, borderRadius: 19, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, backgroundColor: '#F6F7FC' },
-  submitMedallionFrame: { width: 64, height: 64, borderRadius: 32, alignSelf: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, backgroundColor: '#F6F7FC' },
-  medallionImage: { width: '100%', height: '100%' },
-  footer: { flexDirection: 'row', paddingHorizontal: 20, paddingTop: 10, gap: 10, backgroundColor: colors.canvas, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  submitBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16, backgroundColor: colors.overlay },
-  submitPanel: { width: '100%', maxWidth: 420, padding: 20, gap: 12, borderRadius: 22, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder },
-  submitCount: { color: colors.textSecondary, fontSize: 15, fontVariant: ['tabular-nums'] },
-  submitBusy: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  footerSide: { flex: 1 },
-  footerAction: { minHeight: 44 },
-  action: { minHeight: 46, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderRadius: 999, backgroundColor: colors.surfaceSubtle, overflow: 'hidden' },
-  navLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  primary: { backgroundColor: colors.primary },
-  smallButton: { flexShrink: 1, fontSize: scaleFontSize(13, fontScale), fontWeight: '600', color: colors.ink, ...fontRule },
-  primaryText: { flexShrink: 1, fontSize: scaleFontSize(13, fontScale), fontWeight: '600', color: colors.onPrimary, ...fontRule },
-  disabled: { opacity: 0.45 },
-  lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)' },
-  lightboxScroll: { flex: 1 },
-  lightboxContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
-  lightboxImage: { backgroundColor: 'transparent' },
-  lightboxClose: {
-    position: 'absolute', right: 20, width: 40, height: 40, borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)', alignItems: 'center', justifyContent: 'center',
-  },
-}); };
+    root: { flex: 1, overflow: 'hidden', backgroundColor: colors.canvas },
+    viewport: { flex: 1, overflow: 'hidden' },
+    canvas: { flex: 1 },
+    body: { paddingHorizontal: 22, paddingTop: 14, paddingBottom: 24, gap: 14 },
+    heading: {
+      color: colors.ink,
+      fontSize: scaleFontSize(18, fontScale),
+      fontWeight: '700',
+      lineHeight: scaleFontSize(25, fontScale),
+      letterSpacing: -0.3,
+      textAlign: 'center',
+      ...fontRule,
+    },
+    wrongText: {
+      color: colors.redText,
+      fontSize: scaleFontSize(13, fontScale),
+      textAlign: 'center',
+      ...fontRule,
+    },
+    submitBackdrop: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+      backgroundColor: colors.overlay,
+    },
+    submitPanel: {
+      width: '100%',
+      maxWidth: 420,
+      padding: 22,
+      gap: 12,
+      borderRadius: 24,
+      borderCurve: 'continuous',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    submitMedallionFrame: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      alignSelf: 'center',
+      overflow: 'hidden',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+    },
+    medallionImage: { width: '100%', height: '100%' },
+    submitCount: {
+      color: colors.textSecondary,
+      fontSize: 15,
+      textAlign: 'center',
+      fontVariant: ['tabular-nums'],
+    },
+    reportBar: {
+      marginHorizontal: 20,
+      marginTop: 8,
+      minHeight: 38,
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.blueSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.blueBorder,
+    },
+    reportBarLabel: {
+      flex: 1,
+      color: colors.blueText,
+      fontSize: scaleFontSize(12.5, fontScale),
+      fontWeight: '600',
+      ...fontRule,
+    },
+    reportBarDelta: {
+      fontSize: scaleFontSize(11.5, fontScale),
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+      ...fontRule,
+    },
+    predictBox: {
+      borderRadius: 16,
+      borderCurve: 'continuous',
+      padding: 12,
+      gap: 10,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    predictHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    predictTitle: {
+      color: colors.textSecondary,
+      fontSize: scaleFontSize(12.5, fontScale),
+      fontWeight: '600',
+      ...fontRule,
+    },
+    predictValue: {
+      color: colors.ink,
+      fontSize: scaleFontSize(13, fontScale),
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+      ...fontRule,
+    },
+    predictPills: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    predictPill: {
+      flexGrow: 1,
+      minWidth: 50,
+      minHeight: 32,
+      paddingHorizontal: 8,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    predictPillActive: {
+      backgroundColor: colors.blueSoft,
+      borderColor: colors.blueBorder,
+    },
+    predictPillText: {
+      color: colors.textSecondary,
+      fontSize: scaleFontSize(12, fontScale),
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+      ...fontRule,
+    },
+    predictPillTextActive: {
+      color: colors.blueText,
+      fontWeight: '700',
+    },
+    predictStepper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    stepButton: {
+      minHeight: 34,
+      paddingHorizontal: 14,
+      borderRadius: 999,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
+    stepText: {
+      color: colors.ink,
+      fontSize: 12.5,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    stepCurrent: {
+      color: colors.ink,
+      fontSize: 14,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    submitBusy: {
+      minHeight: 48,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    action: {
+      minHeight: 46,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      borderRadius: 999,
+      backgroundColor: colors.surfaceSubtle,
+      overflow: 'hidden',
+    },
+    primary: { backgroundColor: colors.primary },
+    smallButton: {
+      flexShrink: 1,
+      fontSize: scaleFontSize(13.5, fontScale),
+      fontWeight: '600',
+      color: colors.ink,
+      ...fontRule,
+    },
+    primaryText: {
+      flexShrink: 1,
+      fontSize: scaleFontSize(13.5, fontScale),
+      fontWeight: '600',
+      color: colors.onPrimary,
+      ...fontRule,
+    },
+    lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)' },
+    lightboxScroll: { flex: 1 },
+    lightboxContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+    lightboxImage: { backgroundColor: 'transparent' },
+    lightboxClose: {
+      position: 'absolute',
+      right: 20,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: 'rgba(255, 255, 255, 0.16)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });
+};

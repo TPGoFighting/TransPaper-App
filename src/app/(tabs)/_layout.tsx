@@ -5,7 +5,7 @@ import { BookOpen, Home, User } from 'lucide-react-native';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Keyboard, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
-  useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming,
+  useAnimatedStyle, useReducedMotion, useSharedValue, withTiming,
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -13,12 +13,13 @@ import { AppIcon } from '@/components/apple/AppIcon';
 import { GlassSurface, useLiquidGlassActive } from '@/components/apple/GlassSurface';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { useToast } from '@/components/motion/ToastHost';
+import { EASE_OUT } from '@/components/motion/worklets';
 import { Text } from '@/components/ui/Text';
 import { WorkbenchActionProvider } from '@/context/WorkbenchActionContext';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type TabLayout = { x: number; width: number };
-const dockSpring = { duration: 280, dampingRatio: 0.94 };
+const dockMotion = { duration: 140, easing: EASE_OUT };
 
 function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const { colors, isDark } = useTheme();
@@ -31,7 +32,8 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   const measured = useRef(false);
   const visible = useSharedValue(keyboardVisible ? 0 : 1);
   const activeX = useSharedValue(0);
-  const activeWidth = useSharedValue(0);
+  const activeScale = useSharedValue(1);
+  const indicatorVisible = useSharedValue(false);
   const reduced = useReducedMotion();
 
   useEffect(() => {
@@ -41,25 +43,32 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
   }, []);
 
   useEffect(() => {
-    visible.set(reduced ? Number(!keyboardVisible) : withTiming(Number(!keyboardVisible), { duration: 160 }));
+    visible.set(reduced ? Number(!keyboardVisible) : withTiming(Number(!keyboardVisible), dockMotion));
   }, [keyboardVisible, reduced, visible]);
 
   const active = layouts[activeKey];
+  const indicatorWidth = layouts[state.routes[0]?.key]?.width || active?.width || 1;
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      measured.current = false;
+      indicatorVisible.set(false);
+      return;
+    }
     const animate = measured.current && !reduced;
-    activeX.set(animate ? withSpring(active.x, dockSpring) : active.x);
-    activeWidth.set(animate ? withSpring(active.width, dockSpring) : active.width);
+    const scale = active.width / indicatorWidth;
+    activeX.set(animate ? withTiming(active.x, dockMotion) : active.x);
+    activeScale.set(animate ? withTiming(scale, dockMotion) : scale);
+    indicatorVisible.set(true);
     measured.current = true;
-  }, [active, activeWidth, activeX, reduced]);
+  }, [active, activeScale, activeX, indicatorVisible, indicatorWidth, reduced]);
 
   const motion = useAnimatedStyle(() => ({
-    opacity: visible.get(),
+    opacity: reduced ? Number(!keyboardVisible) : visible.get(),
     transform: [{ translateY: reduced ? 0 : 120 * (1 - visible.get()) }],
   }));
   const indicator = useAnimatedStyle(() => ({
-    width: activeWidth.get(),
-    transform: [{ translateX: activeX.get() }],
+    opacity: indicatorVisible.get() ? 1 : 0,
+    transform: [{ translateX: activeX.get() }, { scaleX: activeScale.get() }],
   }));
 
   const bottom = Math.max(insets.bottom, 10);
@@ -102,15 +111,15 @@ function AppTabBar({ state, descriptors, emitter, navigateToTab, insets }: Botto
             ]}>
             <Animated.View pointerEvents="none" style={[
               styles.indicator,
+              { width: indicatorWidth },
               liquidGlassActive
                 ? {
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 122, 255, 0.10)',
+                    backgroundColor: isDark ? 'rgba(78, 142, 255, 0.20)' : 'rgba(29, 99, 237, 0.12)',
                     borderWidth: 0,
                   }
                 : {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.glassBorder,
-                    shadowColor: colors.scrim,
+                    backgroundColor: colors.blueSoft,
+                    borderColor: colors.blueBorder,
                   },
               indicator,
             ]} />
@@ -167,10 +176,11 @@ const styles = StyleSheet.create({
   dock: {
     height: 58, flexDirection: 'row', alignItems: 'center', padding: 4,
     borderRadius: 999, borderCurve: 'continuous', overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   indicator: {
     position: 'absolute', top: 4, bottom: 4, left: 0, borderRadius: 999, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth,
-    ...(Platform.OS !== 'android' && { shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }),
+    transformOrigin: 'left center',
   },
   tab: {
     flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 3, zIndex: 1,

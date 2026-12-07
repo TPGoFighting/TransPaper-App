@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { ChevronLeft } from 'lucide-react-native';
+import type { SFSymbol, SymbolWeight } from 'expo-symbols';
+import { ChevronLeft, type LucideIcon } from 'lucide-react-native';
 import { type ComponentProps, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +16,37 @@ import { cn } from '@/lib/utils';
 import { useTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
 
+export function NeutralIconBadge({
+  sf,
+  fallback,
+  iconColor,
+  size = 16,
+  weight = 'medium',
+  dimmed = false,
+}: {
+  sf: SFSymbol;
+  fallback: LucideIcon;
+  iconColor?: string;
+  size?: number;
+  weight?: SymbolWeight;
+  dimmed?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View
+      style={[
+        styles.iconBadge,
+        {
+          backgroundColor: colors.surfaceSubtle,
+          borderColor: colors.border,
+          opacity: dimmed ? 0.45 : 1,
+        },
+      ]}>
+      <AppIcon sf={sf} fallback={fallback} size={size} color={iconColor ?? colors.ink} weight={weight} strokeWidth={1.85} />
+    </View>
+  );
+}
+
 export function AccountScreen({ title, children, action, tab = false, keyboardAvoiding = false, grouped = true }: {
   title: string; children: ReactNode; action?: ReactNode; tab?: boolean; keyboardAvoiding?: boolean; grouped?: boolean;
 }) {
@@ -24,7 +56,7 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
   return (
     <View style={{ flex: 1, backgroundColor: screenBg }}>
       <SafeAreaView edges={tab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={{ flex: 1 }}>
-        <View className={cn('min-h-[56px] w-full max-w-[640px] flex-row items-center gap-3 self-center px-5 py-2', tab && 'min-h-[60px] px-6 pt-3 pb-1')}>
+        <View className={cn('min-h-[56px] w-full max-w-[640px] flex-row items-center gap-3 self-center px-6 py-2', tab && 'min-h-[60px] px-6 pt-3 pb-1')}>
           {!tab && (
             <PressableScale
               accessibilityLabel="返回"
@@ -37,12 +69,12 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
                 glassStyle="regular"
                 interactive
                 fallbackColor={colors.surface}
-                fallbackBorderColor={isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.10)'}
+                fallbackBorderColor={colors.border}
                 style={[
                   styles.backButton,
                   Platform.OS !== 'android' && {
                     shadowColor: colors.scrim,
-                    shadowOpacity: isDark ? 0.25 : 0.06,
+                    shadowOpacity: isDark ? 0.22 : 0.05,
                     shadowRadius: 8,
                     shadowOffset: { width: 0, height: 2 },
                   },
@@ -57,7 +89,7 @@ export function AccountScreen({ title, children, action, tab = false, keyboardAv
         </View>
         <AccountScrollView keyboardAvoiding={keyboardAvoiding} bottomPadding={tab ? 120 + insets.bottom : 28}
           contentContainerClassName={cn(
-            'w-full max-w-[640px] gap-5 self-center px-5 pb-6 pt-3', tab && 'gap-5 px-5 pt-2',
+            'w-full max-w-[640px] gap-5 self-center px-6 pb-6 pt-3', tab && 'gap-5 px-6 pt-2',
           )}>
           {children}
         </AccountScrollView>
@@ -79,11 +111,11 @@ export function GroupedSection({
   className?: string;
   contentPadding?: boolean;
 }) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   return (
-    <View className="gap-1.5">
+    <View className="gap-2">
       {(title || right) && (
-        <View className="flex-row items-center justify-between gap-2 px-4">
+        <View className="flex-row items-center justify-between gap-2 px-1">
           {title ? (
             <Text accessibilityRole="header" className="text-[13px] font-medium text-text-secondary">
               {title}
@@ -100,7 +132,7 @@ export function GroupedSection({
           borderCurve: 'continuous',
           overflow: 'hidden',
           borderWidth: StyleSheet.hairlineWidth,
-          borderColor: isDark ? colors.glassBorder : 'rgba(60, 60, 67, 0.06)',
+          borderColor: colors.border,
         }}>
         {children}
       </View>
@@ -148,11 +180,21 @@ export function ActionButton({ label, onPress, disabled, secondary = false, icon
     <Button
       disabled={disabled}
       onPress={onPress}
-      variant={secondary ? 'secondary' : 'default'}
-      style={!secondary ? { backgroundColor: colors.blueAccent } : undefined}
+      variant={secondary ? 'outline' : 'default'}
+      style={
+        secondary
+          ? {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+              borderWidth: StyleSheet.hairlineWidth,
+            }
+          : { backgroundColor: colors.primary }
+      }
       className={cn('rounded-full', secondary ? 'min-h-[44px]' : 'min-h-[48px]', 'py-1.5', className)}>
       {icon}
-      <Text style={!secondary ? { color: '#FFFFFF' } : undefined} className="text-center font-semibold">{label}</Text>
+      <Text style={{ color: secondary ? colors.ink : colors.onPrimary }} className="text-center font-semibold">
+        {label}
+      </Text>
     </Button>
   );
 }
@@ -178,6 +220,16 @@ export function Field({ label, errorMessage, className, multiline, style, ...pro
 }
 
 const styles = StyleSheet.create({
+  iconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   backTouch: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22 },
   backButton: {
     width: 44, height: 44, borderRadius: 22,

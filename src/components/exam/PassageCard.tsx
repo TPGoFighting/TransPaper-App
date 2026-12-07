@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import { Fragment, memo, useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -43,7 +44,11 @@ export const PassageCard = memo(function PassageCard({
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
   const [fullOriginal, setFullOriginal] = useState(false);
   const isExpanded = expanded ?? internalExpanded;
-  const handleToggle = onToggleExpand ?? (() => setInternalExpanded((open) => !open));
+  const handleToggle = () => {
+    void Haptics.selectionAsync().catch(() => {});
+    if (onToggleExpand) onToggleExpand();
+    else setInternalExpanded((open) => !open);
+  };
   const original = typeof passage === 'string' ? passage : passage.content;
   const chinese = typeof passage === 'string' ? undefined : passage.contentZh?.trim();
   const content = language === 'zh' && chinese ? chinese : original;
@@ -61,14 +66,16 @@ export const PassageCard = memo(function PassageCard({
     styles.passage,
     {
       color: colors.ink,
-      fontSize: scaleFontSize(13, fontScale),
-      lineHeight: scaleFontSize(20, fontScale),
+      fontSize: scaleFontSize(13.5, fontScale),
+      lineHeight: scaleFontSize(21, fontScale),
       ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
     },
   ];
-  const ink = isDark ? '#93C5FD' : '#1D4ED8';
   const noteStyle = {
-    color: ink, fontSize: scaleFontSize(13, fontScale), lineHeight: scaleFontSize(19, fontScale),
+    color: colors.ink,
+    fontSize: scaleFontSize(13, fontScale),
+    lineHeight: scaleFontSize(19.5, fontScale),
+    ...(appFontFamily ? { fontFamily: appFontFamily } : undefined),
   };
 
   function renderReading(body: string, hasCode: boolean, secondary = false) {
@@ -88,8 +95,7 @@ export const PassageCard = memo(function PassageCard({
     );
     return (
       <View style={cardStyle}>
-        <PressableScale onPress={handleToggle} aria-expanded={isExpanded}
-          style={styles.toggle}>
+        <PressableScale onPress={handleToggle} aria-expanded={isExpanded} style={styles.toggle}>
           <View style={styles.labels}>
             <Text style={headingStyle}>阅读原文</Text>
             {!!title && <Text style={[styles.title, { color: colors.textSecondary }]}>{title}</Text>}
@@ -124,7 +130,7 @@ export const PassageCard = memo(function PassageCard({
             <Fragment key={i}>
               {keepSlashTermsTogether(before)}
               <Text style={{
-                backgroundColor: marker.fill + (isDark ? '45' : 'B3'),
+                backgroundColor: marker.fill + (isDark ? '38' : '99'),
                 textDecorationLine: 'underline',
                 textDecorationColor: isDark ? marker.darkLine : marker.lightLine,
               }}>{keepSlashTermsTogether(marked)}</Text>
@@ -133,14 +139,28 @@ export const PassageCard = memo(function PassageCard({
         });
         return (
           <View key={index} style={styles.excerpt}>
-            {!!text && (contentHasCode ? <CodeCard code={text} showAction={false} marks={orderedMarks.map(({ start, end, color }) => ({
-              start, end, backgroundColor: markerColors[color ?? 'yellow'].fill + (isDark ? '45' : 'B3'),
-            }))} /> : <Text selectable style={textStyle}>{markedText}{keepSlashTermsTogether(text.slice(cursor))}</Text>)}
+            {!!text && (contentHasCode ? (
+              <CodeCard
+                code={text}
+                showAction={false}
+                marks={orderedMarks.map(({ start, end, color }) => ({
+                  start,
+                  end,
+                  backgroundColor: markerColors[color ?? 'yellow'].fill + (isDark ? '38' : '99'),
+                }))}
+              />
+            ) : (
+              <Text selectable style={textStyle}>{markedText}{keepSlashTermsTogether(text.slice(cursor))}</Text>
+            ))}
             {notes.map(({ tag, note, color = 'yellow' }, i) => (
               <View key={i} style={styles.annotation}>
                 <View style={[styles.dot, { backgroundColor: markerColors[color].fill, borderColor: markerColors[color].lightLine }]} />
                 <View style={styles.annotationText}>
-                  {!!tag && <Text style={[styles.tag, { color: ink, backgroundColor: colors.blueSurface }]}>{tag}</Text>}
+                  {!!tag && (
+                    <Text style={[styles.tag, { color: colors.ink, backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      {tag}
+                    </Text>
+                  )}
                   <MathRichText interactive style={noteStyle} text={note} />
                 </View>
               </View>
@@ -150,10 +170,16 @@ export const PassageCard = memo(function PassageCard({
       })}
       {contentHasCode && (
         <>
-          <PressableScale onPress={() => setFullOriginal((open) => !open)} accessibilityRole="button"
-            aria-expanded={fullOriginal} style={styles.fullOriginal}>
-            <Text style={[headingStyle, { color: colors.blueText }]}>{fullOriginal ? '收起完整原文' : '展开完整原文'}</Text>
-            {fullOriginal ? <ChevronDown size={16} color={colors.blueText} /> : <ChevronRight size={16} color={colors.blueText} />}
+          <PressableScale
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => {});
+              setFullOriginal((open) => !open);
+            }}
+            accessibilityRole="button"
+            aria-expanded={fullOriginal}
+            style={styles.fullOriginal}>
+            <Text style={[headingStyle, { color: colors.ink }]}>{fullOriginal ? '收起完整原文' : '展开完整原文'}</Text>
+            {fullOriginal ? <ChevronDown size={16} color={colors.textSecondary} /> : <ChevronRight size={16} color={colors.textSecondary} />}
           </PressableScale>
           {fullOriginal && (compactCode
             ? <ScrollView nestedScrollEnabled style={styles.codeViewport}>{renderReading(content, true)}</ScrollView>
@@ -168,27 +194,33 @@ export const PassageCard = memo(function PassageCard({
 });
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 12 },
-  toggle: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, borderCurve: 'continuous' },
+  toggle: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   labels: { flex: 1 },
-  heading: { fontSize: 14, fontWeight: '700', lineHeight: 18 },
-  title: { fontSize: 13, lineHeight: 18 },
-  reading: { borderTopWidth: 1, padding: 10 },
+  heading: { fontSize: 13.5, fontWeight: '600', lineHeight: 18 },
+  title: { fontSize: 12.5, lineHeight: 18 },
+  reading: { borderTopWidth: StyleSheet.hairlineWidth, padding: 12 },
   readingBody: { gap: 8 },
   codeViewport: { maxHeight: 260, flexGrow: 0 },
   passage: {
     fontFamily: Platform.select({ ios: 'Georgia', default: 'serif' }),
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 21,
   },
-  annotated: { padding: 10, gap: 8 },
-  excerpt: { gap: 6 },
-  annotation: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  annotated: { padding: 12, gap: 10 },
+  excerpt: { gap: 8 },
+  annotation: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   annotationText: { flex: 1, minWidth: 0, gap: 4 },
-  dot: { width: 8, height: 8, marginTop: 5, borderRadius: 4, borderWidth: StyleSheet.hairlineWidth },
+  dot: { width: 7, height: 7, marginTop: 6, borderRadius: 3.5, borderWidth: StyleSheet.hairlineWidth },
   fullOriginal: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 4 },
   tag: {
-    alignSelf: 'flex-start', borderRadius: 10, overflow: 'hidden',
-    paddingHorizontal: 8, paddingVertical: 2, fontSize: 12, fontWeight: '600',
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
 });

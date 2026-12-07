@@ -43,7 +43,7 @@ export function DirectoryRow({
       >
         {icon}
         <Text
-          className="min-w-0 flex-1 text-[15.5px] leading-[21px] font-normal"
+          className="min-w-0 flex-1 text-[15.5px] leading-[21px] font-medium"
           style={destructive ? { color: colors.redText } : undefined}
         >
           {label}
@@ -51,7 +51,7 @@ export function DirectoryRow({
         <View style={styles.trailing}>
           {detail && <Text className="shrink text-right text-[14.5px] text-text-secondary tabular-nums">{detail}</Text>}
           {disclosure !== undefined ? disclosure : (
-            <AppIcon sf="chevron.right" fallback={ChevronRight} size={14} weight="semibold" color={colors.textMuted} />
+            <AppIcon sf="chevron.right" fallback={ChevronRight} size={13} weight="medium" color={colors.textMuted} />
           )}
         </View>
       </PressableScale>

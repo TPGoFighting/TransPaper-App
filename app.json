@@ -6,7 +6,7 @@
     "runtimeVersion": "1.4.0",
     "updates": {
       "enabled": true,
-      "url": "https://tpaper.tpgofighting.top/api/ota/manifest",
+      "url": "https://transpaper.space/api/ota/manifest",
       "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 3000
     },

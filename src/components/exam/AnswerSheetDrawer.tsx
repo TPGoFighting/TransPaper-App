@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { Check, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -62,10 +63,19 @@ const AnswerTile = memo(function AnswerTile({
         styles.tile,
         styles[status],
         current && styles.current,
+        current && (status === 'unanswered' || status === 'answered') && styles.currentTint,
         { width },
         pressed && styles.tilePressed,
       ]}>
-      <Text numberOfLines={1} style={[styles.number, status === 'answered' && styles.answeredNumber]}>{index + 1}</Text>
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.number,
+          status === 'answered' && !current && styles.answeredNumber,
+          current && (status === 'unanswered' || status === 'answered') && styles.currentNumber,
+        ]}>
+        {index + 1}
+      </Text>
       {status === 'correct' && <Check size={12} color={colors.greenText} />}
       {status === 'wrong' && <X size={12} color={colors.redText} />}
       {starred && <View style={[styles.marker, styles.star]} />}
@@ -110,6 +120,7 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
   }, [onClose]);
 
   const handleSelect = useCallback((index: number) => {
+    void Haptics.selectionAsync().catch(() => {});
     setFilter('all');
     onSelect(index);
     onClose();
@@ -127,7 +138,11 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
   return (
     <DragSheet visible={visible} title="答题卡" onClose={handleClose}>
       <View style={styles.sheetBody}>
-        <ScrollView ref={scroll} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
+        <ScrollView
+          ref={scroll}
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
           onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
           onContentSizeChange={(_width, height) => setContentHeight(height)}>
           <View style={styles.filterRow} accessibilityRole="tablist" accessibilityLabel="筛选题目">
@@ -138,7 +153,12 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
                   key={key}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
-                  onPress={() => setFilter(key)}
+                  onPress={() => {
+                    if (filter !== key) {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setFilter(key);
+                    }
+                  }}
                   style={({ pressed }) => [styles.filterChip, active && styles.filterChipActive, pressed && styles.tilePressed]}>
                   <Text style={[styles.filterLabel, active && styles.filterLabelActive]}>{label}</Text>
                 </Pressable>
@@ -151,23 +171,28 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
               return (
                 <View key={status} style={styles.legendItem}>
                   <View style={[styles.swatch, styles[status]]}>
-                    {status === 'correct' && <Check size={12} color={colors.greenText} />}
-                    {status === 'wrong' && <X size={12} color={colors.redText} />}
+                    {status === 'correct' && <Check size={11} color={colors.greenText} />}
+                    {status === 'wrong' && <X size={11} color={colors.redText} />}
                   </View>
                   <Text style={styles.legendLabel}>{labels[status]}</Text>
                 </View>
               );
             })}
             {hasStarred && (
-              <View style={styles.legendItem}><View style={styles.marker} /><Text style={styles.legendLabel}>标记</Text></View>
+              <View style={styles.legendItem}>
+                <View style={styles.marker} />
+                <Text style={styles.legendLabel}>收藏</Text>
+              </View>
             )}
           </View>
           {filteredTiles.length === 0 ? (
             <Text style={styles.emptyFilter}>暂无符合条件的题目</Text>
           ) : (
-            <View style={styles.grid} onLayout={({ nativeEvent: { layout: { width, y } } }) => {
-              setGrid((current) => current.width === width && current.y === y ? current : { width, y });
-            }}>
+            <View
+              style={styles.grid}
+              onLayout={({ nativeEvent: { layout: { width, y } } }) => {
+                setGrid((current) => current.width === width && current.y === y ? current : { width, y });
+              }}>
               {filteredTiles.map(({ id, starred, status, index }) => (
                 <AnswerTile
                   key={id}
@@ -189,6 +214,7 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
             <PressableScale
               accessibilityRole="button"
               onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 handleClose();
                 onSubmitExam();
               }}
@@ -205,25 +231,40 @@ export function AnswerSheetDrawer({ visible, currentIndex, tiles, onClose, onSel
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   sheetBody: { flex: 1 },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 24, paddingBottom: 20, gap: 12 },
+  content: { paddingHorizontal: 24, paddingBottom: 20, gap: 14 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   filterChip: {
-    minHeight: 30, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999,
-    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSubtle,
-    alignItems: 'center', justifyContent: 'center',
+    minHeight: 32,
+    paddingHorizontal: 13,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  filterChipActive: { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder },
+  filterChipActive: { backgroundColor: colors.blueSoft, borderColor: colors.blueAccent },
   filterLabel: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '600' },
   filterLabelActive: { color: colors.blueText },
   emptyFilter: { color: colors.textSecondary, fontSize: 13.5, textAlign: 'center', paddingVertical: 28 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 14, rowGap: 6 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendLabel: { color: colors.textSecondary, fontSize: 12 },
-  swatch: { width: 16, height: 16, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  swatch: { width: 15, height: 15, borderWidth: StyleSheet.hairlineWidth, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap, justifyContent: 'flex-start' },
   tile: {
-    minWidth: minimumTileWidth, minHeight: tileHeight, height: tileHeight, borderRadius: 12, borderWidth: 1,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, overflow: 'hidden',
+    minWidth: minimumTileWidth,
+    minHeight: tileHeight,
+    height: tileHeight,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    overflow: 'hidden',
   },
   tilePressed: { opacity: 0.72, transform: [{ scale: 0.96 }] },
   unanswered: { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
@@ -231,17 +272,28 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   correct: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },
   wrong: { backgroundColor: colors.redSoft, borderColor: colors.redBorder },
   current: { borderColor: colors.blueAccent, borderWidth: 2 },
+  currentTint: { backgroundColor: colors.blueSoft },
   number: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  currentNumber: { color: colors.blueText, fontWeight: '700' },
   answeredNumber: { color: colors.onPrimary },
-  marker: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.yellow },
+  marker: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.orange },
   star: { position: 'absolute', top: 5, right: 5 },
   footer: {
-    paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.surface,
+    paddingHorizontal: 24,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
   },
   submitButton: {
-    minHeight: 46, borderRadius: 999, backgroundColor: colors.primary,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, overflow: 'hidden',
+    minHeight: 46,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    overflow: 'hidden',
   },
   submitText: { color: colors.onPrimary, fontSize: 14, fontWeight: '600' },
 });

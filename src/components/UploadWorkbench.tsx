@@ -1,13 +1,10 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useIsFocused } from 'expo-router';
-import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, ScanLine, X, type LucideIcon } from 'lucide-react-native';
+import { BookOpen, Camera, ChevronDown, ChevronUp, ClipboardPaste, FileText, FileUp, Images, Library, X, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { ActivityIndicator, Alert, AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import Animated, {
-  cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle,
-  useReducedMotion, useSharedValue, withRepeat, withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 
 import {
   fetchJobStatus,
@@ -41,9 +38,8 @@ const pollInterval = 2500;
 const maxPolls = 720;
 
 export type WorkMode = 'transcribe' | 'mock';
-const accordion = LinearTransition.springify().damping(18);
-const drawerIn = FadeIn.duration(180);
-const drawerOut = FadeOut.duration(140);
+const drawerIn = FadeIn.duration(140);
+const drawerOut = FadeOut.duration(120);
 const workshopModes = [
   { key: 'transcribe', label: '原卷转录' },
   { key: 'mock', label: 'AI 生成模拟卷' },
@@ -456,7 +452,6 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
     : importStatus === 'uploading' ? `正在上传 ${uploadingLabel}`
       : importStatus === 'submittingText' ? '正在提交文本…' : '';
 
-  const layout = reduced ? undefined : accordion;
   const entering = reduced ? undefined : drawerIn;
   const exiting = reduced ? undefined : drawerOut;
   const canMinimize = Boolean(activeJob && !readyId && !paused && !visibleError && !importStatus && !globalSubmitting);
@@ -471,7 +466,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
 
   return (
     <>
-      <Animated.View layout={layout}>
+      <View>
         <Animated.View key={showExpandedStatus ? 'status' : 'paper'} entering={entering}>
           {showExpandedStatus ? (
             <View className="gap-3">
@@ -491,7 +486,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
               {!!importMessage && <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>}
               {!activeJob && !importMessage && globalSubmitting && (
                 <View className="flex-row items-center gap-2.5 rounded-2xl bg-surface-subtle px-3.5 py-2.5">
-                  <ActivityIndicator size="small" color={colors.blueAccent} />
+                  {reduced
+                    ? <View style={[styles.statusDot, { backgroundColor: colors.textMuted }]} />
+                    : <ActivityIndicator size="small" color={colors.ink} />}
                   <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">正在启动生成任务…</Text>
                 </View>
               )}
@@ -522,7 +519,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                 <View
                   style={[styles.minimizedPill, {
                     backgroundColor: colors.surface,
-                    borderColor: colors.glassBorder,
+                    borderColor: colors.border,
                   }]}
                 >
                   <PressableScale
@@ -530,17 +527,13 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                     onPress={() => setMinimized(false)}
                     style={styles.minimizedMain}
                   >
-                    {!reconnecting && !readyId && job?.status !== 'failed' ? (
-                      <ActivityIndicator size="small" color={colors.blueAccent} />
-                    ) : (
-                      <ScanLine size={15} color={reconnecting ? colors.orange : colors.blueAccent} />
-                    )}
+                    <View style={[styles.statusDot, { backgroundColor: reconnecting ? colors.textMuted : colors.accentDot }]} />
                     <Text className="min-w-0 flex-1 text-xs font-medium text-ink" numberOfLines={1}>
                       {reconnecting
                         ? '网络波动，正在重连…'
                         : (job?.liveActivity || `后台进行中 · ${activeJob.fileName}`)}
                     </Text>
-                    <Text className="text-xs font-semibold text-blue-text tabular-nums">
+                    <Text className="text-xs font-semibold text-ink tabular-nums">
                       {Math.round(job?.progressPercent ?? 0)}%
                     </Text>
                   </PressableScale>
@@ -559,7 +552,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
             </View>
           )}
         </Animated.View>
-      </Animated.View>
+      </View>
 
       <DragSheet visible={open && focused} title="制卷工坊" height={580} allowExpand onClose={close} onDismiss={finishClose}>
         <ScrollView ref={sheetScroll} style={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
@@ -568,7 +561,6 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
             revealNewDraft.current = false;
             revealTextForm();
           }}>
-          <WorkshopOrb active={open && focused} />
           <SegmentedControl options={workshopModes} value={workMode} onChange={onWorkModeChange} disabled={disabled || !!activeJob} />
           {!!activeJob && !readyId && (
             <View className="flex-row items-center justify-between gap-2">
@@ -586,9 +578,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
             }}><Text>开始答题</Text></Button>
           )}
           {!activeJob && (
-            <Animated.View layout={layout} style={styles.controls}>
+            <View style={styles.controls}>
               {workMode === 'mock' && (
-                <Animated.View layout={layout} style={styles.controls}>
+                <View style={styles.controls}>
                   <View className="flex-row gap-1.5" accessibilityRole="radiogroup" aria-label="模拟卷来源">
                     {([
                       { key: 'mock-material', label: '学习资料', Icon: BookOpen },
@@ -602,7 +594,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                           label={label}
                           selected={selected}
                           disabled={disabled}
-                          icon={<Icon size={13} color={selected ? colors.blueText : colors.textSecondary} />}
+                          icon={<Icon size={13} color={selected ? colors.ink : colors.textSecondary} />}
                           onPress={() => {
                             setMockSource(key);
                             if (key === 'mock-material' && scale === 'match') setScale('material');
@@ -614,9 +606,10 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                     })}
                   </View>
                   {mockSource !== 'existing-paper' ? (
-                    <Animated.View layout={layout}>
+                    <View>
                       <DirectoryRow label="出题参数" detail={`${difficultyLabels[difficulty]} · ${customDetail}`}
                         expanded={configOpen} disabled={disabled} onPress={() => {
+                          void Haptics.selectionAsync().catch(() => {});
                           if (configOpen) Keyboard.dismiss();
                           setConfigOpen(!configOpen);
                         }} disclosure={<ConfigIcon size={15} color={colors.textMuted} />} />
@@ -658,39 +651,40 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                           )}
                         </Animated.View>
                       )}
-                    </Animated.View>
+                    </View>
                   ) : (
                     <Button className="min-h-12 rounded-full" disabled={disabled} onPress={() => {
                       openMockAfterDismiss.current = true;
                       close();
                     }}><Text>选择站内试卷并生成</Text></Button>
                   )}
-                </Animated.View>
+                </View>
               )}
               {!(workMode === 'mock' && mockSource === 'existing-paper') && (
-                <Animated.View layout={layout} style={styles.controls}>
+                <View style={styles.controls}>
                   <View className="flex-row gap-2">
-                    <ImportButton Icon={FileUp} title="导入文件" detail="支持多选"
+                    <ImportButton Icon={FileUp} title="导入文件"
                       disabled={disabled || selecting} onPress={() => chooseImport('file')} />
                     <ImportButton Icon={ClipboardPaste} title="粘贴文本" expanded={showText}
                       disabled={disabled || selecting} onPress={() => {
+                        void Haptics.selectionAsync().catch(() => {});
                         if (showText) Keyboard.dismiss();
                         revealNewDraft.current = !showText;
                         setShowText(!showText);
                       }} />
                   </View>
                   <View className="flex-row gap-2">
-                    <ImportButton Icon={Camera} title="拍照识题" detail="支持连拍" disabled={disabled || selecting} onPress={() => chooseImport('camera')} />
-                    <ImportButton Icon={Images} title="相册选图" detail="支持多选" disabled={disabled || selecting} onPress={() => chooseImport('photos')} />
+                    <ImportButton Icon={Camera} title="拍照识题" disabled={disabled || selecting} onPress={() => chooseImport('camera')} />
+                    <ImportButton Icon={Images} title="相册选图" disabled={disabled || selecting} onPress={() => chooseImport('photos')} />
                   </View>
                   {selectedFiles.length > 0 && (
-                    <View className="gap-2 rounded-2xl border border-border bg-surface-subtle p-3">
+                    <View className="gap-2 rounded-2xl bg-surface-subtle p-3" style={[styles.hairline, { borderColor: colors.border }]}>
                       <View className="flex-row items-center justify-between gap-2">
                         <Text className="text-xs font-semibold text-ink">已选 {selectedFiles.length} 个文件</Text>
                         <View className="flex-row items-center gap-2">
                           <PressableScale disabled={disabled} onPress={() => chooseImport(lastPickKind)}
                             style={styles.queueMiniAction}>
-                            <Text className="text-xs font-medium text-blue-text">
+                            <Text className="text-xs font-medium text-ink">
                               {lastPickKind === 'camera' ? '+ 继续拍照' : '+ 继续添加'}
                             </Text>
                           </PressableScale>
@@ -706,11 +700,11 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                             {isImagePickedFile(file) ? (
                               <Image source={{ uri: file.uri }} style={styles.queueThumb} contentFit="cover" />
                             ) : (
-                              <View style={[styles.queueThumb, { backgroundColor: colors.blueSoft }]}>
-                                <FileText size={15} color={colors.blueText} />
+                              <View style={[styles.queueThumb, { backgroundColor: colors.surfaceSubtle }]}>
+                                <FileText size={15} color={colors.textSecondary} />
                               </View>
                             )}
-                            <Text className="text-xs font-semibold text-blue-text tabular-nums">#{index + 1}</Text>
+                            <Text className="text-xs font-semibold text-ink tabular-nums">#{index + 1}</Text>
                             <Text className="min-w-0 flex-1 text-xs text-ink" numberOfLines={1}>{file.name}</Text>
                             <PressableScale
                               accessibilityLabel={`移除 ${file.name}`}
@@ -735,10 +729,10 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
                   {!!importMessage && (
                     <Text accessibilityLiveRegion="polite" className="text-sm text-text-secondary">{importMessage}</Text>
                   )}
-                </Animated.View>
+                </View>
               )}
               {showText && !(workMode === 'mock' && mockSource === 'existing-paper') && (
-                <Animated.View layout={layout} entering={entering} exiting={exiting}>
+                <Animated.View entering={entering} exiting={exiting}>
                   <View className="gap-2">
                     <Input
                       accessibilityLabel={workMode === 'mock' ? '学习资料或真题文本' : '试卷文本'}
@@ -772,7 +766,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
               {!!visibleError && !retryInSheet && (
                 <Text accessibilityRole="alert" className="text-sm text-red-text">{visibleError}</Text>
               )}
-            </Animated.View>
+            </View>
           )}
         </ScrollView>
       </DragSheet>
@@ -781,45 +775,13 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   );
 }
 
-const orb = require('@/assets/brand3d/b02-orb.jpg');
-
-function WorkshopOrb({ active }: { active: boolean }) {
-  const { colors, isDark } = useTheme();
-  const reduced = useReducedMotion();
-  const float = useSharedValue(0);
-  useEffect(() => {
-    if (!active || reduced) return;
-    float.set(0);
-    float.set(withRepeat(withTiming(-4, { duration: 2200, easing: Easing.inOut(Easing.sin) }), -1, true));
-    return () => cancelAnimation(float);
-  }, [active, float, reduced]);
-  const orbMotion = useAnimatedStyle(() => ({ transform: [{ translateY: reduced ? 0 : float.get() }] }));
-  const haloMotion = useAnimatedStyle(() => ({
-    opacity: reduced ? 0.36 : 0.36 - float.get() * 0.05,
-    transform: [{ scale: reduced ? 1 : 1 - float.get() * 0.025 }],
-  }));
-
-  return (
-    <View accessible={false} aria-hidden style={styles.orbPosition}>
-      <Animated.View style={[styles.halo, { backgroundColor: colors.blueSurface }, haloMotion]} />
-      <Animated.View style={[styles.orbFrame, orbMotion]}>
-        <Image source={orb} contentFit="cover" style={styles.orb} />
-        {isDark && <View pointerEvents="none" style={styles.orbDarkScrim} />}
-      </Animated.View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
   sheetContent: { gap: 14, paddingHorizontal: 24, paddingBottom: 24 },
   controls: { gap: 10 },
   config: { gap: 8, paddingVertical: 10 },
-  orbPosition: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', width: 94, height: 94 },
-  orbFrame: { width: 84, height: 84, borderRadius: 42, overflow: 'hidden' },
-  orb: { width: 124, height: 124, marginLeft: -20, marginTop: -20 },
-  orbDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 14, 24, 0.22)' },
-  halo: { position: 'absolute', width: 90, height: 90, borderRadius: 999 },
+  hairline: { borderWidth: StyleSheet.hairlineWidth },
+  statusDot: { width: 5, height: 5, borderRadius: 2.5 },
   minimizedPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -867,10 +829,9 @@ const styles = StyleSheet.create({
   },
 });
 
-function ImportButton({ Icon, title, detail, onPress, expanded, disabled }: {
+function ImportButton({ Icon, title, onPress, expanded, disabled }: {
   Icon: LucideIcon;
   title: string;
-  detail?: string;
   onPress: () => void;
   expanded?: boolean;
   disabled: boolean;
@@ -878,16 +839,14 @@ function ImportButton({ Icon, title, detail, onPress, expanded, disabled }: {
   const { colors } = useTheme();
   return (
     <Button
-      variant="ghost"
+      variant={expanded ? 'outline' : 'secondary'}
       disabled={disabled}
-      aria-expanded={expanded}
+      accessibilityState={{ expanded }}
       onPress={onPress}
-      className={'min-h-16 min-w-0 flex-1 justify-start gap-2 rounded-2xl px-3 py-2.5 ' + (expanded ? 'bg-blue-soft' : 'bg-surface-subtle')}>
-      <Icon color={colors.textSecondary} size={18} />
-      <View className="min-w-0 flex-1">
-        <Text className="text-sm leading-5 font-medium text-ink">{title}</Text>
-        {detail && <Text className="text-xs text-text-secondary">{detail}</Text>}
-      </View>
+      style={expanded ? { borderColor: colors.ink } : undefined}
+      className="min-h-[52px] min-w-0 flex-1 justify-start gap-2 rounded-2xl px-3 py-2.5">
+      <Icon color={expanded ? colors.ink : colors.textSecondary} size={18} />
+      <Text className="min-w-0 flex-1 text-sm leading-5 font-medium text-ink">{title}</Text>
     </Button>
   );
 }

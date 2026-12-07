@@ -15,7 +15,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![Backend](https://img.shields.io/badge/Backend-TPaper--2.0-1D63ED?style=flat-square&logo=nextdotjs)](https://github.com/TPGoFighting/TPaper-2.0)
 
-[后端与网页端仓库](https://github.com/TPGoFighting/TPaper-2.0) · [线上服务](https://tpaper.tpgofighting.top) · [产品亮点](#-核心体验与产品亮点) · [本地运行](#-本地开发与运行) · [OTA 热更新](#-ci-构建与-ota-热更新)
+[后端与网页端仓库](https://github.com/TPGoFighting/TPaper-2.0) · [线上服务](https://transpaper.space) · [产品亮点](#-核心体验与产品亮点) · [本地运行](#-本地开发与运行) · [OTA 热更新](#-ci-构建与-ota-热更新)
 
 </div>
 
@@ -63,7 +63,7 @@ flowchart TD
   Workshop --> API["TransPaper API Client<br/>(src/api/tpaper.ts)"]
   Store --> API
   AuthCtx --> API
-  API <--> Backend["TPaper-2.0 Server<br/>https://tpaper.tpgofighting.top"]
+  API <--> Backend["TPaper-2.0 Server<br/>https://transpaper.space"]
 ```
 
 ---

@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect, type Href } from 'expo-router';
+import { X } from 'lucide-react-native';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -20,8 +21,10 @@ import { PressableScale } from '@/components/motion/PressableScale';
 import { ProgressLine } from '@/components/motion/ProgressLine';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
+import { countDueReviewPapers, detectWeakTypeStreaks, type WeakTypeStreak } from '@/lib/exam-report';
 import { computeHeroMetrics } from '@/lib/paper-view';
-import { loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
+import { subscribeProgressSync } from '@/lib/progress-sync';
+import { listStoredExamRecords, loadLastStudiedPaper, loadPaperProgressSummary, loadRecentPapers } from '@/storage/exam-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
 
@@ -114,6 +117,8 @@ export default function WorkbenchScreen() {
   const [recent, setRecent] = useState<PaperSummary[]>([]);
   const [lastStudied, setLastStudied] = useState<PaperSummary | null>(null);
   const [progressMap, setProgressMap] = useState<ProgressMap | null>(null);
+  const [topStreak, setTopStreak] = useState<WeakTypeStreak | null>(null);
+  const [streakDismissed, setStreakDismissed] = useState(false);
   const latestRequest = useRef(0);
   const catalogRequest = useRef(0);
 
@@ -146,13 +151,44 @@ export default function WorkbenchScreen() {
     ...recent, ...(lastStudied ? [lastStudied] : []), ...(papers ?? []),
   ].map((paper) => [paper.id, paper])), [lastStudied, papers, recent]);
   const progressIds = useMemo(() => [...knownPapers.keys()], [knownPapers]);
+  const refreshProgress = useCallback(() => {
+    return Promise.all([
+      loadPaperProgressSummary(progressIds, { includeExamDates: true }),
+      listStoredExamRecords(),
+    ]).then(([progress, records]) => {
+      setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
+      const streaks = detectWeakTypeStreaks(records.flatMap((item) => item.record.history));
+      const nextTop = streaks[0] ?? null;
+      setTopStreak((prev) => (
+        prev?.type === nextTop?.type && prev?.streak === nextTop?.streak && prev?.avgRate === nextTop?.avgRate
+          ? prev
+          : nextTop
+      ));
+    }).catch(() => {});
+  }, [progressIds]);
+
   useFocusEffect(useCallback(() => {
     let active = true;
-    void loadPaperProgressSummary(progressIds, { includeExamDates: true }).then((progress) => {
-      if (active) setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
+    void Promise.all([
+      loadPaperProgressSummary(progressIds, { includeExamDates: true }),
+      listStoredExamRecords(),
+    ]).then(([progress, records]) => {
+      if (!active) return;
+      setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
+      const streaks = detectWeakTypeStreaks(records.flatMap((item) => item.record.history));
+      const nextTop = streaks[0] ?? null;
+      setTopStreak((prev) => (
+        prev?.type === nextTop?.type && prev?.streak === nextTop?.streak && prev?.avgRate === nextTop?.avgRate
+          ? prev
+          : nextTop
+      ));
     }).catch(() => {});
     return () => { active = false; };
   }, [progressIds]));
+
+  useEffect(() => subscribeProgressSync(() => {
+    void refreshProgress();
+  }), [refreshProgress]);
 
   const onPaperReady = useCallback(() => {
     refreshRecent();
@@ -190,6 +226,9 @@ export default function WorkbenchScreen() {
   } = computeHeroMetrics(heroPaper, progressMap?.[heroPaper.id]);
   const progress = Object.values(progressMap ?? {});
   const wrong = progress.reduce((sum, item) => sum + item.wrong, 0);
+  const dueReviewCount = countDueReviewPapers(
+    progress.map((item) => ({ wrongCount: item.wrong, reviewDueAt: item.reviewDueAt })),
+  );
   const wrongPapers = [...knownPapers.values()].filter((paper) => (progressMap?.[paper.id]?.wrong ?? 0) > 0);
   const reviewPaper = [latest, ...wrongPapers].find((paper) => paper && (progressMap?.[paper.id]?.wrong ?? 0) > 0);
   const heroPaperId = heroPaper.id;
@@ -385,19 +424,61 @@ export default function WorkbenchScreen() {
                 </PressableScale>
               </View>
 
+              {topStreak && !streakDismissed && (
+                <View
+                  style={[
+                    styles.streakPill,
+                    { backgroundColor: colors.orangeSoft, borderColor: colors.orangeBorder },
+                  ]}>
+                  <PressableScale
+                    style={styles.streakPillTouch}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      router.push('/mistakes?tab=wrong' as Href);
+                    }}>
+                    <Text
+                      style={{ color: colors.orangeText }}
+                      className="text-xs font-semibold tabular-nums"
+                      numberOfLines={1}>
+                      {`${topStreak.label}连续 ${topStreak.streak} 次 < 60%`}
+                    </Text>
+                  </PressableScale>
+                  <PressableScale
+                    accessibilityLabel="忽略薄弱题型提醒"
+                    hitSlop={8}
+                    onPress={() => setStreakDismissed(true)}
+                    style={styles.streakDismiss}>
+                    <X size={13} color={colors.orangeText} />
+                  </PressableScale>
+                </View>
+              )}
+
               <View style={styles.quickAnchors}>
                 {reviewPaper && wrong > 0 && (
                   <PressableScale style={styles.anchorButton}
                     onPress={() => {
-                      if (wrongPapers.length > 1) {
+                      if (wrongPapers.length > 1 || dueReviewCount > 0) {
                         router.push('/mistakes?tab=wrong' as Href);
                       } else {
                         router.push({ pathname: '/paper/[slug]', params: { slug: reviewPaper.id, review: '1' } });
                       }
                     }}>
-                    <Text className="text-xs font-medium text-text-secondary">
-                      错题回顾 <Text className="text-xs font-semibold text-ink tabular-nums">{wrong} 题</Text>
-                    </Text>
+                    <View style={styles.anchorRow}>
+                      <Text className="text-xs font-medium text-text-secondary">
+                        错题回顾 <Text className="text-xs font-semibold text-ink tabular-nums">{wrong} 题</Text>
+                      </Text>
+                      {dueReviewCount > 0 && (
+                        <View
+                          style={[
+                            styles.dueBadge,
+                            { backgroundColor: colors.orangeSoft, borderColor: colors.orangeBorder },
+                          ]}>
+                          <Text style={{ color: colors.orangeText }} className="text-[10.5px] font-semibold tabular-nums">
+                            {`到期 ${dueReviewCount}`}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
                   </PressableScale>
                 )}
 
@@ -502,6 +583,36 @@ const styles = StyleSheet.create({
   tileTitle: { fontSize: 14.5, fontWeight: '600', letterSpacing: -0.2 },
   quickAnchors: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 },
   anchorButton: { minWidth: 44, minHeight: 44, justifyContent: 'center' },
+  anchorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dueBadge: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+  },
+  streakPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 12,
+    paddingRight: 8,
+    minHeight: 34,
+    gap: 4,
+  },
+  streakPillTouch: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+    paddingVertical: 6,
+  },
+  streakDismiss: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   anchorRight: { marginLeft: 'auto' },
   sheetContent: { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 20 },
 });

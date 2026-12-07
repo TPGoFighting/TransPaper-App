@@ -13,10 +13,10 @@ const buttonVariants = cva('flex-row items-center justify-center gap-2', {
     variant: {
       default: 'bg-primary',
       navy: 'bg-navy-deep',
-      secondary: 'border border-blue-border bg-blue-soft',
-      outline: 'border border-border bg-surface',
+      secondary: 'border-border bg-surface-subtle',
+      outline: 'border-border bg-surface',
       ghost: 'bg-transparent',
-      destructive: 'border border-red-border bg-red-soft',
+      destructive: 'border-red-border bg-red-soft',
     },
     size: {
       xs: 'min-h-[36px] gap-1.5 rounded-[10px] px-3 py-1',
@@ -34,7 +34,7 @@ const buttonTextVariants = cva('shrink text-[15px] leading-5 font-semibold', {
     variant: {
       default: 'text-on-primary',
       navy: 'text-on-navy',
-      secondary: 'text-blue-text',
+      secondary: 'text-ink',
       outline: 'text-ink',
       ghost: 'text-ink',
       destructive: 'text-red-text',
@@ -50,10 +50,12 @@ type ButtonProps = ComponentProps<typeof PressableScale> & VariantProps<typeof b
 export function Button({ variant, size, className, children, disabled, style, hitSlop, ...props }: ButtonProps) {
   const resolvedStyle = useResolveClassNames(cn(buttonVariants({ variant, size }), disabled && 'opacity-50', className));
   const resolvedHitSlop = hitSlop ?? (size === 'xs' || size === 'sm' ? 4 : 0);
+  const bordered = variant === 'secondary' || variant === 'outline' || variant === 'destructive';
 
   return (
     <TextClassContext.Provider value={buttonTextVariants({ variant })}>
-      <PressableScale {...props} hitSlop={resolvedHitSlop} disabled={disabled} style={[resolvedStyle, styles.continuous, style]}>
+      <PressableScale {...props} hitSlop={resolvedHitSlop} disabled={disabled}
+        style={[styles.continuous, bordered && styles.hairline, resolvedStyle, style]}>
         {children}
       </PressableScale>
     </TextClassContext.Provider>
@@ -62,4 +64,5 @@ export function Button({ variant, size, className, children, disabled, style, hi
 
 const styles = StyleSheet.create({
   continuous: { borderCurve: 'continuous' },
+  hairline: { borderWidth: StyleSheet.hairlineWidth },
 });

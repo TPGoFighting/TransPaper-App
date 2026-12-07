@@ -37,15 +37,13 @@ export const PaperCard = memo(function PaperCard({ paper, onPress, progress, sho
     <PressableScale onPressIn={handlePressIn} onPress={handlePress}
       accessibilityLabel={[paper.title, source, count, wrong > 0 && `错 ${wrong} 题`].filter(Boolean).join('，')}
       style={[styles.row, { borderBottomColor: colors.border }]}>
-      <View className="flex-row items-center gap-3">
+      <View className="flex-row items-baseline gap-3">
         <Text className="min-w-0 flex-1 text-[15.5px] leading-[22px] font-medium" numberOfLines={2}>{paper.title}</Text>
+        {answered > 0 && wrong > 0 && <Text className="shrink-0 text-xs text-red-text tabular-nums">错 {wrong}</Text>}
         {!!count && <Text className="shrink-0 text-xs text-text-secondary tabular-nums">{count}</Text>}
       </View>
       {answered > 0 && (
-        <View className="flex-row items-center gap-3">
-          <ProgressLine value={answered} total={total} style={styles.progress} />
-          {wrong > 0 && <Text className="text-xs text-red-text tabular-nums">错 {wrong}</Text>}
-        </View>
+        <ProgressLine value={answered} total={total} color={colors.ink} />
       )}
       {footer}
     </PressableScale>
@@ -54,5 +52,4 @@ export const PaperCard = memo(function PaperCard({ paper, onPress, progress, sho
 
 const styles = StyleSheet.create({
   row: { gap: 9, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
-  progress: { flex: 1 },
 });

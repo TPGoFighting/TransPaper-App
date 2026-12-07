@@ -33,7 +33,7 @@
 6. **Reduced Motion**：
    - 全程支持 `useReducedMotion()` 与 `ReduceMotion.System`，原生栈在减弱动态模式下退化为 `animation: 'fade'`。
 
-## 3. 后端接口契约（`https://tpaper.tpgofighting.top`）
+## 3. 后端接口契约（`https://transpaper.space`）
 - `GET /api/papers` -> `{ success: true, papers: PaperSummary[] }`
 - `POST /api/papers/upload` (`FormData`: `file` 或 `text`) -> `{ success: true, jobId }`
 - `POST /api/papers/generate` (`{ fileName, paperId }`) -> `{ success: true, jobId }`

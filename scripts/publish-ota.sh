@@ -50,7 +50,7 @@ curl -fsS \
   -H 'expo-protocol-version: 1' \
   -H "expo-platform: $PLATFORM" \
   -H "expo-runtime-version: $TARGET_RUNTIME_VERSION" \
-  https://tpaper.tpgofighting.top/api/ota/manifest |
+  https://transpaper.space/api/ota/manifest |
   node -e '
     let body = require("node:fs").readFileSync(0, "utf8");
     const manifestPart = body.split(/^--[^\r\n]+/m).find(part =>

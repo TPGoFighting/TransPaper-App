@@ -1,24 +1,13 @@
-import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { router, useFocusEffect } from 'expo-router';
-import { Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Files, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, Platform, RefreshControl, ScrollView, StyleSheet, View, type ListRenderItem } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fetchPapers, getCachedPapersSync, loadOfflinePapers, type PaperSummary } from '@/api/tpaper';
 import { getPaperSchool, PaperCard } from '@/components/PaperCard';
 import { AppIcon } from '@/components/apple/AppIcon';
-import { GlassSurface } from '@/components/apple/GlassSurface';
-import { MetallicPillButton } from '@/components/atmosphere/MetallicPillButton';
 import { DragSheet } from '@/components/motion/DragSheet';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { SegmentedControl } from '@/components/motion/SegmentedControl';
@@ -28,6 +17,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Text } from '@/components/ui/Text';
 import { useAuth } from '@/context/AuthProvider';
 import { useWorkbenchAction } from '@/context/WorkbenchActionContext';
+import { subscribeProgressSync } from '@/lib/progress-sync';
 import {
   ALL_SCHOOLS,
   ALL_SUBJECTS,
@@ -58,8 +48,6 @@ const paperKey = (paper: PaperSummary) => paper.id;
 const openPaper = (id: string) => router.push({ pathname: '/paper/[slug]', params: { slug: id } });
 const editorialSerif = Platform.select({ ios: 'Georgia', android: 'serif', web: 'Georgia, "Times New Roman", serif' });
 
-const emptyStylus = require('@/assets/brand3d/b08-empty-stylus.jpg');
-
 type ProgressMap = Awaited<ReturnType<typeof loadPaperProgressSummary>>;
 
 function sameProgressMap(a: ProgressMap, b: ProgressMap): boolean {
@@ -80,24 +68,18 @@ function sameStringArray(a: string[], b: string[]): boolean {
   return true;
 }
 
-const skeletonPulse = {
-  animationName: { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0.65 } },
-  animationDuration: '1200ms',
-  animationIterationCount: 'infinite',
-  animationTimingFunction: 'ease-in-out',
-} as const;
-
 function LibrarySkeleton() {
-  const reduced = useReducedMotion();
+  const { colors } = useTheme();
   return (
-    <Animated.View accessible accessibilityLabel="正在加载试卷" style={!reduced ? skeletonPulse : undefined}>
+    <View accessible accessibilityLabel="正在加载试卷">
       {[0, 1, 2].map((row) => (
-        <View key={row} className="flex-row items-center justify-between border-b border-border py-5">
+        <View key={row} className="flex-row items-center justify-between py-5"
+          style={[styles.rowDivider, { borderColor: colors.border }]}>
           <Skeleton className={row === 1 ? 'h-4 w-4/5 rounded' : 'h-4 w-3/5 rounded'} />
           <Skeleton className="h-3 w-8 rounded" />
         </View>
       ))}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -107,6 +89,7 @@ function FilterRow<T extends string>({ label, options, value, onChange }: {
   value: T;
   onChange: (key: T) => void;
 }) {
+  const { colors } = useTheme();
   return (
     <View className="gap-2">
       <Text accessibilityRole="header" className="text-sm font-semibold">{label}</Text>
@@ -122,14 +105,25 @@ function FilterRow<T extends string>({ label, options, value, onChange }: {
           return (
             <Button
               key={key}
-              variant={selected ? 'navy' : 'outline'}
+              variant={selected ? 'secondary' : 'outline'}
+              style={selected
+                ? { backgroundColor: colors.blueSoft, borderColor: colors.blueAccent, borderWidth: 1 }
+                : undefined}
               size="xs"
               className="min-h-[44px] max-w-[160px] rounded-full"
               accessibilityLabel={optionLabel}
               accessibilityRole="radio"
               aria-checked={selected}
-              onPress={() => onChange(key)}>
-              <Text numberOfLines={1}>{optionLabel}</Text>
+              onPress={() => {
+                if (selected) return;
+                void Haptics.selectionAsync().catch(() => {});
+                onChange(key);
+              }}>
+              <Text
+                numberOfLines={1}
+                style={selected ? { color: colors.blueText, fontWeight: '600' } : undefined}>
+                {optionLabel}
+              </Text>
             </Button>
           );
         })}
@@ -139,9 +133,8 @@ function FilterRow<T extends string>({ label, options, value, onChange }: {
 }
 
 export default function LibraryScreen() {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const reduced = useReducedMotion();
   const { request } = useWorkbenchAction();
   const openWorkshop = useCallback(() => {
     Keyboard.dismiss();
@@ -187,6 +180,21 @@ export default function LibraryScreen() {
   const userIdRef = useRef(userId);
   const prevAuthUserId = useRef<string | null>(userId);
 
+  const [libraryUserId, setLibraryUserId] = useState(userId);
+  if (libraryUserId !== userId) {
+    setLibraryUserId(userId);
+    setQuery('');
+    setSource('all');
+    setSchool(allSchools);
+    setSubject(allSubjects);
+    setSort('default');
+    setWrongOnly(false);
+    setOfflineMode(false);
+    setFailed(false);
+    setPapers([]);
+    setRefreshing(Boolean(userId));
+  }
+
   useEffect(() => {
     hasPapersRef.current = papers.length > 0;
   }, [papers.length]);
@@ -194,20 +202,6 @@ export default function LibraryScreen() {
   useEffect(() => {
     userIdRef.current = userId;
   }, [userId]);
-
-  const floatY = useSharedValue(0);
-  useFocusEffect(useCallback(() => {
-    if (reduced) {
-      floatY.set(0);
-      return;
-    }
-    floatY.set(-3);
-    floatY.set(withRepeat(withTiming(3, { duration: 2400, easing: Easing.inOut(Easing.sin) }), -1, true));
-    return () => cancelAnimation(floatY);
-  }, [floatY, reduced]));
-  const emptyArtStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: reduced ? 0 : floatY.get() }],
-  }));
 
   const refresh = useCallback(async ({ force = false, silent = false }: { force?: boolean; silent?: boolean } = {}) => {
     if (!userIdRef.current) {
@@ -254,22 +248,15 @@ export default function LibraryScreen() {
 
   useEffect(() => {
     if (prevAuthUserId.current === userId) return;
-    prevAuthUserId.current = userId;
-    setQuery('');
-    setSource('all');
-    setSchool(allSchools);
-    setSubject(allSubjects);
-    setSort('default');
-    setWrongOnly(false);
-    setOfflineMode(false);
-    setFailed(false);
     if (!userId) {
-      setPapers([]);
-      setRefreshing(false);
+      prevAuthUserId.current = null;
       return;
     }
-    setPapers([]);
-    void refresh({ force: true, silent: false });
+    const frame = requestAnimationFrame(() => {
+      prevAuthUserId.current = userId;
+      void refresh({ force: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [refresh, userId]);
 
   useFocusEffect(useCallback(() => {
@@ -283,6 +270,12 @@ export default function LibraryScreen() {
     }).catch(() => {});
     return () => { active = false; };
   }, [papers]));
+
+  useEffect(() => subscribeProgressSync(() => {
+    void loadPaperProgressSummary(papers.map(({ id }) => id)).then((progress) => {
+      setProgressMap((prev) => (sameProgressMap(prev, progress) ? prev : progress));
+    }).catch(() => {});
+  }), [papers]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -329,10 +322,6 @@ export default function LibraryScreen() {
     query,
   }), [activeSchool, activeSubject, papers, progressMap, query, recentOrder, sort, source, wrongOnly]);
 
-  const studyingCount = visiblePapers.filter(({ id, questionCount }) => {
-    const answered = progressMap[id]?.answered ?? 0;
-    return answered > 0 && (questionCount <= 0 || answered < questionCount);
-  }).length;
   const initialLoading = refreshing && papers.length === 0;
   const totalWrongCount = papers.reduce((sum, { id }) => sum + (progressMap[id]?.wrong ?? 0), 0);
   const showSource = source === 'all';
@@ -354,21 +343,25 @@ export default function LibraryScreen() {
           accessibilityLabel={activeFilterCount ? '筛选，已启用 ' + activeFilterCount + ' 项' : '筛选'}
           accessibilityState={{ expanded: filterOpen }}
           onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
-          <GlassSurface
-            glassStyle="regular"
-            interactive
-            fallbackColor={colors.surfaceSubtle}
-            fallbackBorderColor={colors.border}
-            style={styles.utility}>
-            <AppIcon sf="line.3.horizontal.decrease" fallback={SlidersHorizontal} color={colors.ink} size={18} />
-          </GlassSurface>
-          {activeFilterCount > 0 && <View className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-blue-accent" />}
+          <View style={[
+            styles.utility,
+            activeFilterCount > 0
+              ? { backgroundColor: colors.blueSoft, borderColor: colors.blueBorder }
+              : { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+          ]}>
+            <AppIcon
+              sf="line.3.horizontal.decrease"
+              fallback={SlidersHorizontal}
+              color={activeFilterCount > 0 ? colors.blueAccent : colors.ink}
+              size={18}
+            />
+          </View>
+          {activeFilterCount > 0 && <View style={[styles.filterDot, { backgroundColor: colors.accentDot }]} />}
         </PressableScale>
       </View>
       {showControls && (
         <>
-          <View className="relative justify-center rounded-full bg-surface-subtle"
-            style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder, borderCurve: 'continuous' }}>
+          <View className="relative justify-center">
             <Input
               accessibilityLabel="搜索试卷"
               placeholder="搜索试卷"
@@ -376,7 +369,7 @@ export default function LibraryScreen() {
               value={query}
               onChangeText={setQuery}
               returnKeyType="search"
-              className={'min-h-11 rounded-full border-0 bg-transparent pl-10 ' + (query ? 'pr-12' : 'pr-4')}
+              className={'min-h-11 rounded-full bg-surface-subtle pl-10 ' + (query ? 'pr-12' : 'pr-4')}
             />
             <View pointerEvents="none" className="absolute left-3.5">
               <AppIcon sf="magnifyingglass" fallback={Search} color={colors.textSecondary} size={17} />
@@ -400,7 +393,7 @@ export default function LibraryScreen() {
         </View>
       )}
     </View>
-  ), [activeFilterCount, colors.border, colors.glassBorder, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, offlineMode, papers.length, query, showControls, source]);
+  ), [activeFilterCount, colors.accentDot, colors.blueAccent, colors.blueBorder, colors.blueSoft, colors.border, colors.ink, colors.placeholder, colors.surfaceSubtle, colors.textSecondary, failed, filterOpen, forceRefresh, offlineMode, papers.length, query, showControls, source]);
 
   return (
     <View className="flex-1 bg-canvas">
@@ -417,7 +410,7 @@ export default function LibraryScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.content, { paddingBottom: 120 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={forceRefresh} colors={[colors.blueAccent]} tintColor={colors.blueAccent} />}
+          refreshControl={<RefreshControl refreshing={refreshing && !initialLoading} onRefresh={forceRefresh} colors={[colors.ink]} tintColor={colors.ink} />}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={initialLoading ? <LibrarySkeleton /> : (() => {
             const emptyError = failed && papers.length === 0;
@@ -445,12 +438,10 @@ export default function LibraryScreen() {
 
             return (
               <View style={styles.emptyStage}>
-                <Animated.View style={emptyArtStyle}>
-                  <View style={[styles.emptyArtWrap, { backgroundColor: colors.canvas }]}>
-                    <Image source={emptyStylus} cachePolicy="memory-disk" transition={0} contentFit="cover" style={styles.emptyArtImage} accessible={false} />
-                    {isDark && <View pointerEvents="none" style={styles.emptyDarkScrim} />}
-                  </View>
-                </Animated.View>
+                <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+                  accessible={false}>
+                  <Files color={colors.textSecondary} size={30} strokeWidth={1.4} />
+                </View>
                 <Text
                   accessibilityRole={emptyError ? 'alert' : undefined}
                   style={[styles.emptyHeadline, { fontFamily: editorialSerif }]}
@@ -472,7 +463,7 @@ export default function LibraryScreen() {
           })()}
         />
         <DragSheet visible={filterOpen} title="筛选试卷" height={452} onClose={closeFilters}>
-          <View className="flex-1 px-4">
+          <View className="flex-1 px-6">
             <ScrollView
               className="flex-1"
               keyboardShouldPersistTaps="handled"
@@ -488,13 +479,10 @@ export default function LibraryScreen() {
                   onChange={(value) => setWrongOnly(value === 'wrong')}
                 />
               )}
-              {!initialLoading && (!failed || papers.length > 0) && (
-                <Text className="text-xs text-text-secondary tabular-nums">{visiblePapers.length} 份试卷 · {studyingCount} 份在练</Text>
-              )}
             </ScrollView>
-            <View className="flex-row gap-2 border-t border-border pt-3 pb-2.5">
-              <MetallicPillButton variant="glass" disabled={!hasFilters} onPress={resetFilters} label="重置" />
-              <MetallicPillButton className="flex-1" onPress={closeFilters} label={'查看 ' + visiblePapers.length + ' 份试卷'} />
+            <View className="flex-row gap-2 pt-3 pb-2.5" style={[styles.filterFooter, { borderColor: colors.border }]}>
+              <Button variant="secondary" size="lg" disabled={!hasFilters} onPress={resetFilters}><Text>重置</Text></Button>
+              <Button size="lg" className="flex-1" onPress={closeFilters}><Text>查看 {visiblePapers.length} 份试卷</Text></Button>
             </View>
           </View>
         </DragSheet>
@@ -507,10 +495,17 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24 },
   editorialTitle: { fontSize: 28, lineHeight: 34, fontWeight: '600', letterSpacing: -0.4 },
   utilityTouch: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22 },
-  utility: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  utility: {
+    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  filterDot: { position: 'absolute', top: 3, right: 3, width: 5, height: 5, borderRadius: 2.5 },
+  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth },
+  filterFooter: { borderTopWidth: StyleSheet.hairlineWidth },
   emptyStage: { alignItems: 'center', paddingTop: 48, paddingBottom: 24, gap: 20 },
-  emptyArtWrap: { width: 152, height: 152, borderRadius: 36, borderCurve: 'continuous', overflow: 'hidden' },
-  emptyArtImage: { width: '100%', height: '100%' },
-  emptyDarkScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 11, 14, 0.34)' },
+  emptyIcon: {
+    width: 68, height: 68, borderRadius: 20, borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center',
+  },
   emptyHeadline: { fontSize: 21, lineHeight: 30, fontWeight: '500', letterSpacing: -0.3 },
 });

@@ -25,6 +25,8 @@ export function Input({
     <TextInput
       underlineColorAndroid="transparent"
       placeholderTextColorClassName="accent-placeholder"
+      selectionColor={colors.borderStrong}
+      cursorColor={colors.ink}
       {...props}
       editable={editable}
       multiline={multiline}
@@ -38,12 +40,12 @@ export function Input({
         onBlur?.(event);
       }}
       className={cn(
-        'min-h-[44px] rounded-[12px] border border-input-border bg-input-fill px-3.5 py-2 text-[15px] text-ink disabled:opacity-50',
+        'min-h-[44px] rounded-[12px] border-input-border bg-input-fill px-3.5 py-2 text-[15px] text-ink disabled:opacity-50',
         className,
         canReveal && 'pr-12',
       )}
-      style={[{ borderCurve: 'continuous', borderWidth: focused ? 1.5 : StyleSheet.hairlineWidth }, style, (focused || error) && {
-        borderColor: error ? colors.redText : colors.blueAccent,
+      style={[styles.field, style, (focused || error) && {
+        borderColor: error ? colors.redText : colors.ink,
       }]}
     />
   );
@@ -63,3 +65,7 @@ export function Input({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  field: { borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth },
+});

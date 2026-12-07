@@ -13,20 +13,20 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { useResolveClassNames } from 'uniwind';
 
 import { AppIcon } from '@/components/apple/AppIcon';
-import { GlassSurface } from '@/components/apple/GlassSurface';
 import { PressableScale } from '@/components/motion/PressableScale';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing, type ThemeColors } from '@/theme/tokens';
 
-import { project, rubberband } from './worklets';
+import { EASE_OUT, project, rubberband } from './worklets';
 
 type Props = {
   visible: boolean;
@@ -40,6 +40,7 @@ type Props = {
 };
 
 const SPRING = { duration: 300, dampingRatio: 0.94, reduceMotion: ReduceMotion.System };
+const SHEET_TIMING = { duration: 220, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 type ScrollProps = ComponentPropsWithRef<typeof ScrollView>;
 
 function SheetScrollView({ className = '', contentContainerClassName = '', style, contentContainerStyle, ...props }: ScrollProps) {
@@ -77,31 +78,31 @@ function playSettleHaptic() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 }
 
-export function DragSheet({ visible, ...props }: Props) {
-  return visible || props.onDismiss ? <Sheet visible={visible} {...props} /> : null;
-}
-
-function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false, showCloseButton = true, children }: Props) {
-  const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+export function DragSheet({ visible, onClose, onDismiss, title, height, allowExpand = false, showCloseButton = true, children }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [viewportHeight, setViewportHeight] = useState(screenHeight);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [unoccludedHeight, setUnoccludedHeight] = useState(screenHeight);
+  // Keep the native modal in place until the sheet and backdrop finish exiting.
+  const [presented, setPresented] = useState(visible);
+  if (visible && !presented) setPresented(true);
+  const modalVisible = visible || presented;
   const wasVisible = useRef(false);
 
   useEffect(() => {
-    if (Platform.OS !== 'ios' && wasVisible.current && !visible && onDismiss) {
+    const justClosed = wasVisible.current && !modalVisible;
+    wasVisible.current = modalVisible;
+    if (Platform.OS !== 'ios' && justClosed && onDismiss) {
       const frame = requestAnimationFrame(onDismiss);
-      wasVisible.current = false;
       return () => cancelAnimationFrame(frame);
     }
-    wasVisible.current = visible;
-  }, [onDismiss, visible]);
+  }, [modalVisible, onDismiss]);
 
   useEffect(() => {
-    if (!visible || Platform.OS !== 'android') return;
+    if (!modalVisible || Platform.OS !== 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', (event) => {
       const { height: keyboard, screenY } = event.endCoordinates;
       setKeyboardHeight(Math.max(keyboard, Dimensions.get('screen').height - screenY));
@@ -113,7 +114,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
       show.remove();
       hide.remove();
     };
-  }, [visible]);
+  }, [modalVisible]);
 
   const android = Platform.OS === 'android';
   // The Android dialog may already resize for the IME. Reserve only the overlap left in its viewport.
@@ -125,10 +126,8 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   const expandDistance = allowExpand ? Math.max(0, expandedHeight - collapsedHeight) : 0;
   const reducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
-  if (!visible && expanded) setExpanded(false);
-  if (!visible && keyboardHeight) setKeyboardHeight(0);
   // -1 is hidden, 0 is collapsed, and 1 is expanded.
-  const position = useSharedValue(reducedMotion ? 0 : -1);
+  const position = useSharedValue(-1);
   const snap = useSharedValue(0);
   const startPosition = useSharedValue(0);
   const startTranslation = useSharedValue(0);
@@ -136,25 +135,41 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   const touchStart = useSharedValue({ x: 0, y: 0, active: false });
 
   useEffect(() => {
-    if (!visible) return;
-    snap.set(0);
-    scrollOffset.set(0);
-    position.set(reducedMotion ? 0 : -1);
-    position.set(withSpring(0, { ...SPRING, overshootClamping: true }));
-    return () => cancelAnimation(position);
-  }, [position, reducedMotion, scrollOffset, snap, visible]);
+    if (!modalVisible) return;
+    if (visible) {
+      position.set(reducedMotion ? snap.get() : withTiming(snap.get(), SHEET_TIMING));
+      return () => cancelAnimation(position);
+    }
+
+    let closing = true;
+    const finishExit = () => {
+      if (!closing) return;
+      snap.set(0);
+      scrollOffset.set(0);
+      setExpanded(false);
+      setKeyboardHeight(0);
+      setPresented(false);
+    };
+    position.set(withTiming(-1, SHEET_TIMING, (finished) => {
+      if (finished) scheduleOnRN(finishExit);
+    }));
+    return () => {
+      closing = false;
+      cancelAnimation(position);
+    };
+  }, [modalVisible, position, reducedMotion, scrollOffset, snap, visible]);
 
   const { headerPan, scrollGesture, settle } = useMemo(() => {
     const settle = (target: -1 | 0 | 1, velocity = 0) => {
       'worklet';
-      if (target === -1 && position.get() <= -0.99) {
+      if (target === -1) {
         scheduleOnRN(onClose);
         return;
       }
-      if (target >= 0) {
-        if (snap.get() !== target) scheduleOnRN(playSettleHaptic);
-        snap.set(target);
-        if (target === 1) scheduleOnRN(setExpanded, true);
+      if (snap.get() !== target) scheduleOnRN(playSettleHaptic);
+      snap.set(target);
+      if (reducedMotion || target === 1) {
+        scheduleOnRN(setExpanded, target === 1);
       }
       position.set(withSpring(target, {
         ...SPRING,
@@ -163,12 +178,11 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
       }, (finished) => {
         'worklet';
         if (!finished) return;
-        if (target === -1) scheduleOnRN(onClose);
-        else if (target === 0) scheduleOnRN(setExpanded, false);
+        if (!reducedMotion && target === 0) scheduleOnRN(setExpanded, false);
       }));
     };
 
-    const pan = () => Gesture.Pan()
+    const pan = () => Gesture.Pan().enabled(visible)
       .onStart(({ translationY }) => {
         'worklet';
         cancelAnimation(position);
@@ -192,6 +206,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
         const target = !success ? (snap.get() === 1 ? 1 : 0)
           : projected < -collapsedHeight * 0.3 ? -1
             : expandDistance > 0 && projected > expandDistance * 0.45 ? 1 : 0;
+        if (target === -1) scheduleOnRN(playSettleHaptic);
         settle(target, success ? -velocityY / (target === 1 ? expandDistance : collapsedHeight) : 0);
       });
 
@@ -221,19 +236,20 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
       });
 
     return { headerPan, scrollGesture: Gesture.Exclusive(scrollPan, Gesture.Native()), settle };
-  }, [collapsedHeight, expandDistance, onClose, position, scrollOffset, snap, startPosition, startTranslation, touchStart]);
+  }, [collapsedHeight, expandDistance, onClose, position, reducedMotion, scrollOffset, snap, startPosition, startTranslation, touchStart, visible]);
 
-  const dismiss = () => scheduleOnUI(settle, -1);
   const sheetStyle = useAnimatedStyle(() => {
     const progress = position.get();
     const visibleExpansion = Math.min(1, progress) * expandDistance;
-    return { transform: [{ translateY: reducedMotion
-      ? (expanded ? 0 : expandDistance)
-      : expandDistance - (progress >= 0 ? visibleExpansion : 0) + Math.max(0, -progress) * collapsedHeight
-    }] };
+    return {
+      opacity: reducedMotion && !visible ? 0 : 1,
+      transform: [{ translateY: reducedMotion
+        ? (expanded ? 0 : expandDistance)
+        : expandDistance - (progress >= 0 ? visibleExpansion : 0) + Math.max(0, -progress) * collapsedHeight }],
+    };
   });
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(position.get(), [-1, 0], [0, isDark ? 0.62 : 0.44], Extrapolation.CLAMP),
+    opacity: reducedMotion ? Number(visible) : interpolate(position.get(), [-1, 0], [0, 1], Extrapolation.CLAMP),
   }));
   const dividerStyle = useAnimatedStyle(() => ({ opacity: scrollOffset.get() > 1 ? 1 : 0 }));
   const onSheetScroll = useAnimatedScrollHandler((event) => {
@@ -241,8 +257,8 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   });
 
   const connectedChildren = useMemo(
-    () => connectScrollView(children, scrollGesture, onSheetScroll) ?? children,
-    [children, onSheetScroll, scrollGesture],
+    () => modalVisible ? connectScrollView(children, scrollGesture, onSheetScroll) ?? children : null,
+    [children, modalVisible, onSheetScroll, scrollGesture],
   );
 
   const sheetNode = (
@@ -264,15 +280,10 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
                   <PressableScale
                     style={styles.closeTouch}
                     accessibilityLabel="关闭面板"
-                    onPress={dismiss}>
-                    <GlassSurface
-                      glassStyle="regular"
-                      interactive
-                      fallbackColor={colors.surfaceSubtle}
-                      fallbackBorderColor={colors.border}
-                      style={styles.closeButton}>
+                    onPress={onClose}>
+                    <View style={styles.closeButton}>
                       <AppIcon sf="xmark" fallback={X} size={16} weight="semibold" color={colors.ink} />
-                    </GlassSurface>
+                    </View>
                   </PressableScale>
                 )}
               </View>
@@ -286,8 +297,8 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   );
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={dismiss} onDismiss={onDismiss}>
-      <GestureHandlerRootView style={styles.body} onLayout={android ? ({ nativeEvent: { layout } }) => {
+    <Modal visible={modalVisible} transparent animationType="none" onRequestClose={onClose} onDismiss={onDismiss}>
+      <GestureHandlerRootView style={styles.body} pointerEvents={visible ? 'auto' : 'none'} onLayout={android ? ({ nativeEvent: { layout } }) => {
         if (!Keyboard.isVisible() && layout.height >= screenHeight - insets.top - insets.bottom - 24) {
           setUnoccludedHeight(layout.height);
         }
@@ -299,7 +310,7 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
             accessibilityLabel="关闭面板"
             focusable={!showCloseButton}
             aria-hidden={showCloseButton}
-            onPress={dismiss}
+            onPress={onClose}
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
@@ -323,16 +334,16 @@ function Sheet({ visible, onClose, onDismiss, title, height, allowExpand = false
   );
 }
 
-const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create({
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.overlay },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderCurve: 'continuous',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   inner: { flex: 1 },
@@ -342,7 +353,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     width: 36,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: isDark ? 'rgba(235, 235, 245, 0.30)' : 'rgba(60, 60, 67, 0.26)',
+    backgroundColor: colors.borderStrong,
     marginBottom: 6,
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44 },
@@ -351,6 +362,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   closeButton: {
     width: 44, height: 44, borderRadius: 22,
     overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.surfaceSubtle, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
   },
   divider: { position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   body: { flex: 1 },

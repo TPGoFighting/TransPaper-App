@@ -2,11 +2,10 @@ import { usePathname } from 'expo-router';
 import { CircleAlert, CircleCheck, Info } from 'lucide-react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeInDown, FadeOutDown, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/apple/AppIcon';
-import { GlassSurface } from '@/components/apple/GlassSurface';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing, type ThemeColors } from '@/theme/tokens';
 
@@ -18,8 +17,14 @@ type Toast = { message: string; tone: ToastTone; options?: ToastOptions };
 type ShowToast = (message: string, tone?: ToastTone, options?: ToastOptions) => void;
 
 const ToastContext = createContext<{ showToast: ShowToast; reportTabBarHeight: (height: number) => void } | null>(null);
-const entering = FadeInDown.duration(300).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
-const exiting = FadeOutDown.duration(240).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
+const entering = FadeIn.duration(140).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
+const exiting = FadeOut.duration(120).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
+
+const tones = {
+  info: { Icon: Info, sf: 'info.circle' },
+  success: { Icon: CircleCheck, sf: 'checkmark.circle' },
+  error: { Icon: CircleAlert, sf: 'exclamationmark.circle' },
+} as const;
 
 
 type ToastListener = {
@@ -57,20 +62,19 @@ function ToastViewport({ register }: { register: (listener: ToastListener | null
   const pathname = usePathname();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
-  const tones = useMemo(() => ({
-    info: { Icon: Info, sf: 'info.circle.fill' as const, ink: colors.blueText, surface: colors.blueSoft, border: colors.blueBorder },
-    success: { Icon: CircleCheck, sf: 'checkmark.circle.fill' as const, ink: colors.greenText, surface: colors.greenSoft, border: colors.greenBorder },
-    error: { Icon: CircleAlert, sf: 'exclamationmark.circle.fill' as const, ink: colors.redText, surface: colors.redSoft, border: colors.redBorder },
-  }), [colors]);
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [toast, setToast] = useState<Toast | null>(null);
+  const [visible, setVisible] = useState(false);
   const [tabBarHeight, setTabBarHeight] = useState(0);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
 
   useEffect(() => {
     register({
-      showToast: (message, tone = 'info', options) => setToast({ message, tone, options }),
+      showToast: (message, tone = 'info', options) => {
+        setToast({ message, tone, options });
+        setVisible(true);
+      },
       reportTabBarHeight: (height) => setTabBarHeight(height),
     });
     return () => register(null);
@@ -87,7 +91,7 @@ function ToastViewport({ register }: { register: (listener: ToastListener | null
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3200);
+    const timer = setTimeout(() => setVisible(false), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -99,22 +103,19 @@ function ToastViewport({ register }: { register: (listener: ToastListener | null
   const bottomOffset = toast.options?.bottomOffset ?? (onTab ? tabBarHeight : 0);
 
   return (
-    <View pointerEvents="none" style={[styles.host, {
-      left: insets.left + spacing.lg,
-      right: insets.right + spacing.lg,
+    <View collapsable={false} pointerEvents="none" style={[styles.host, {
+      left: insets.left + spacing.xl,
+      right: insets.right + spacing.xl,
     }, placement === 'top'
       ? { top: insets.top + spacing.md }
       : { bottom: insets.bottom + bottomOffset + spacing.md }]}>
-      <Animated.View entering={reduced ? undefined : entering} exiting={reduced ? undefined : exiting} accessibilityLiveRegion="polite">
-        <GlassSurface
-          glassStyle="regular"
-          fallbackColor={tone.surface}
-          fallbackBorderColor={tone.border}
-          style={styles.toast}>
-          <AppIcon sf={tone.sf} fallback={tone.Icon} color={tone.ink} size={19} weight="semibold" />
+      {visible && (
+        <Animated.View entering={reduced ? undefined : entering} exiting={reduced ? undefined : exiting}
+          accessibilityLiveRegion="polite" style={styles.toast}>
+          <AppIcon sf={tone.sf} fallback={tone.Icon} color={colors.ink} size={18} weight="semibold" />
           <Text style={styles.message}>{toast.message}</Text>
-        </GlassSurface>
-      </Animated.View>
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -137,6 +138,9 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     gap: spacing.sm,
     borderRadius: 999,
     borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     ...(Platform.OS !== 'android'
