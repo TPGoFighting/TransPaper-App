@@ -168,8 +168,8 @@ node scripts/verify-exam-rendering.cjs
 npm run ota:android
 
 # 或指定平台与 runtimeVersion 发布
-./scripts/publish-ota.sh android 1.4.0
-./scripts/publish-ota.sh ios 1.4.0
+./scripts/publish-ota.sh android 1.5.0
+./scripts/publish-ota.sh ios 1.5.0
 ```
 
 ---
