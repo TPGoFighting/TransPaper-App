@@ -2,8 +2,8 @@
   "expo": {
     "name": "TransPaper",
     "slug": "tpaper",
-    "version": "1.4.0",
-    "runtimeVersion": "1.4.0",
+    "version": "1.5.0",
+    "runtimeVersion": "1.5.0",
     "updates": {
       "enabled": true,
       "url": "https://transpaper.space/api/ota/manifest",
@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "top.tpgofighting.tpaper",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "infoPlist": {
         "NSCameraUsageDescription": "用于拍摄纸质试卷以转录为交互式电子试卷",
         "NSPhotoLibraryUsageDescription": "用于从相册选择试卷图片或学习资料",
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "top.tpgofighting.tpaper",
-      "versionCode": 6,
+      "versionCode": 7,
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {

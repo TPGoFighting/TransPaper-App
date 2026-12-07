@@ -25,7 +25,7 @@ function compareSemver(a: string, b: string) {
 }
 
 export function useNativeApkUpgrade() {
-  const appVersion = Constants.expoConfig?.version ?? '1.4.0';
+  const appVersion = Constants.expoConfig?.version ?? '1.5.0';
   const currentRuntime = Updates.runtimeVersion;
   const enabled = Platform.OS !== 'web' && !__DEV__;
   const [candidate, setCandidate] = useState<{ release: NativeApkRelease; needsUpgrade: boolean } | null>(null);
