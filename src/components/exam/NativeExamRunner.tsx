@@ -1019,7 +1019,9 @@ export function NativeExamRunner({
               setGradingProgress({ done: completed, total: pendingSubjective.length });
             }
           };
-          await Promise.all(Array.from({ length: Math.min(3, pendingSubjective.length) }, worker));
+          const results = await Promise.allSettled(Array.from({ length: Math.min(3, pendingSubjective.length) }, worker));
+          const failure = results.find((result) => result.status === 'rejected');
+          if (failure) throw failure.reason;
           if (!mounted.current) return;
         }
         prepared = {
