@@ -375,6 +375,7 @@ export const QuestionStage = memo(function QuestionStage({
   const reduceMotion = useReducedMotion();
 
   const useTwoColumnOptions = isChoice && width >= 350 && shouldUseTwoColumnOptions(question, isBilingual, lang);
+  const zeroPointSubjective = !isChoice && question.points === 0;
 
   return (
     <>
@@ -578,8 +579,11 @@ export const QuestionStage = memo(function QuestionStage({
           <View style={styles.accordionLine}>
             <Text style={[styles.smallButton, styles.accordionLabel]}>查看答案解析</Text>
             {score !== undefined && (
-              <Text style={[styles.scoreStamp, score >= question.points ? styles.correctStamp : styles.wrongStamp]}>
-                {score} / {question.points} 分
+              <Text style={[
+                styles.scoreStamp,
+                zeroPointSubjective ? styles.reviewedStamp : score >= question.points ? styles.correctStamp : styles.wrongStamp,
+              ]}>
+                {zeroPointSubjective ? 'AI 已评阅' : `${score} / ${question.points} 分`}
               </Text>
             )}
             <ChevronRight size={17} color={colors.textSecondary} />
@@ -851,6 +855,11 @@ const createStyles = (colors: ThemeColors, fontScale = 1, appFontFamily?: string
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
       overflow: 'hidden',
+    },
+    reviewedStamp: {
+      borderColor: colors.border,
+      color: colors.textSecondary,
+      backgroundColor: colors.surfaceSubtle,
     },
     correctStamp: {
       borderColor: colors.greenBorder,

@@ -4,10 +4,10 @@ export class ApiHttpError extends Error {
   readonly status: number;
   readonly retryable: boolean;
 
-  constructor(message: string, status: number, retryable = false) {
+  constructor(message: string, status: number, retryable = false, nonJsonProxyError = false) {
     super(message);
     this.status = status;
-    this.retryable = retryable;
+    this.retryable = status === 400 ? nonJsonProxyError : retryable;
   }
 }
 
@@ -51,7 +51,7 @@ export function normalizeUploadFileName(
 export function isRetryableApiError(error: unknown): boolean {
   if (error instanceof TransportError) return true;
   if (!(error instanceof ApiHttpError)) return false;
-  if ([400, 401, 402, 403, 404, 413].includes(error.status)) return false;
+  if ([401, 402, 403, 404, 413].includes(error.status)) return false;
   return error.retryable || [408, 429, 500, 502, 503, 504].includes(error.status);
 }
 

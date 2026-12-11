@@ -87,6 +87,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const [selectedFiles, setSelectedFiles] = useState<PickedWorkbenchFile[]>([]);
   const [lastPickKind, setLastPickKind] = useState<'file' | 'camera' | 'photos'>('file');
   const [uploadingLabel, setUploadingLabel] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [textSubmitFailed, setTextSubmitFailed] = useState(false);
   const { activeJob, setActiveJob, setGenerating, activateJob, restoring, restoreFailed, submitting: globalSubmitting, beginSubmission, endSubmission } = useActiveGeneration();
   const [job, setJob] = useState<JobState | null>(null);
@@ -282,6 +283,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
       submitting.current = false;
       setBusy(false);
       setImportStatus(undefined);
+      setUploadProgress(null);
       endSubmission();
     }
   }
@@ -327,8 +329,9 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
       ? files[0].name
       : `${files[0].name.replace(/\.[^.]+$/, '')} 等 ${files.length} 个文件`;
     setUploadingLabel(label);
+    setUploadProgress(null);
     setImportStatus('uploading');
-    const receipt = await uploadPaperFiles(files, options);
+    const receipt = await uploadPaperFiles(files, { ...options, onProgress: setUploadProgress });
     return {
       jobId: receipt.jobId,
       fileName: receipt.fileName || label,
@@ -449,7 +452,7 @@ export function UploadWorkbench({ workMode, onWorkModeChange, onPaperReady, onRe
   const disabled = restoring || busy || globalSubmitting;
   const selecting = importStatus === 'selecting';
   const importMessage = selecting ? '正在选择文件…'
-    : importStatus === 'uploading' ? `正在上传 ${uploadingLabel}`
+    : importStatus === 'uploading' ? `正在上传 ${uploadingLabel}${uploadProgress !== null && uploadProgress > 0 ? `（${uploadProgress}%）` : ''}`
       : importStatus === 'submittingText' ? '正在提交文本…' : '';
 
   const entering = reduced ? undefined : drawerIn;

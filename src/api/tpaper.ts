@@ -111,6 +111,7 @@ export interface MockExamConfig {
 export interface UploadOptions {
   mode?: UploadMode;
   mockConfig?: MockExamConfig;
+  onProgress?: (percent: number) => void;
 }
 
 export interface SamplePaper {
@@ -298,7 +299,7 @@ function parseApiResponse<T>(action: string, status: number, body: string): T {
   try {
     result = JSON.parse(body);
   } catch {
-    throw new ApiHttpError(fallback, status);
+    throw new ApiHttpError(fallback, status, false, status === 400);
   }
 
   if (!ok || result?.success !== true) {
@@ -351,59 +352,78 @@ function jsonPost(payload: object): RequestInit {
   };
 }
 
+function preferredUploadBaseUrl(): string {
+  return Platform.OS === 'web' ? BASE_URL : UPLOAD_BASE_URL;
+}
+
 const singleUploadLimit = 1 * 1024 * 1024;
-const uploadChunkSize = 96 * 1024;
+const uploadChunkSize = 128 * 1024;
 const maxUploadSize = 2000 * 32 * 1024;
 
-function encodeChunkBase64(bytes: Uint8Array): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let encoded = '';
-  for (let index = 0; index < bytes.length; index += 3) {
-    const first = bytes[index];
-    const second = bytes[index + 1] ?? 0;
-    const third = bytes[index + 2] ?? 0;
-    encoded += alphabet[first >> 2] + alphabet[((first & 3) << 4) | (second >> 4)];
-    encoded += index + 1 < bytes.length ? alphabet[((second & 15) << 2) | (third >> 6)] : '=';
-    encoded += index + 2 < bytes.length ? alphabet[third & 63] : '=';
-  }
-  return encoded;
+type ReadUploadChunk = (start: number, end: number) => Uint8Array<ArrayBuffer> | Promise<Uint8Array<ArrayBuffer>>;
+
+function trackUploadProgress(totalBytes: number, onProgress?: UploadOptions['onProgress']) {
+  if (!onProgress) return;
+  let uploadedBytes = 0;
+  onProgress(0);
+  return (chunkBytes: number) => {
+    uploadedBytes += chunkBytes;
+    onProgress(Math.max(1, Math.floor(uploadedBytes * 100 / totalBytes)));
+  };
 }
 
 async function uploadChunksToStaging(
   size: number,
-  readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
+  readChunk: ReadUploadChunk,
   fileName: string,
   mimeType?: string | null,
   mode?: UploadMode,
-): Promise<{ uploadId: string; totalChunks: number; fileName: string; mimeType?: string }> {
+  onChunkUploaded?: (bytes: number) => void,
+  initialBaseUrl = preferredUploadBaseUrl(),
+): Promise<{ uploadId: string; totalChunks: number; fileName: string; mimeType?: string; baseUrl: string }> {
   if (size > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
 
   const randomId = globalThis.crypto?.randomUUID?.()
     ?? [Math.random(), Math.random()].map(value => value.toString(36).slice(2)).join('');
   const uploadId = `up_${Date.now()}_${randomId}`;
   const totalChunks = Math.max(1, Math.ceil(size / uploadChunkSize));
-  let nextIndex = 0;
+  let activeBaseUrl = initialBaseUrl;
+  let nextIndex = 1;
   let failed = false;
+
+  async function uploadChunk(chunkIndex: number) {
+    const start = chunkIndex * uploadChunkSize;
+    const bytes = await readChunk(start, Math.min(start + uploadChunkSize, size));
+    const params = new URLSearchParams({
+      uploadId, chunkIndex: String(chunkIndex), totalChunks: String(totalChunks),
+      ...(mode && mode !== 'transcribe' ? { mode } : {}),
+    });
+    const init: RequestInit = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes,
+    };
+    for (let retries = 0; !failed;) {
+      try {
+        await request(`/upload/chunk?${params}`, '上传试卷分片', init, 45_000, activeBaseUrl);
+        break;
+      } catch (error) {
+        if (!isRetryableApiError(error) || retries === 3) throw error;
+        if (chunkIndex === 0 && activeBaseUrl !== BASE_URL) {
+          activeBaseUrl = BASE_URL;
+          continue;
+        }
+        if (!failed) await new Promise(resolve => setTimeout(resolve, 300 * 2 ** retries));
+        retries++;
+      }
+    }
+    if (!failed) onChunkUploaded?.(bytes.byteLength);
+  }
 
   async function uploadChunks() {
     try {
       while (!failed && nextIndex < totalChunks) {
-        const chunkIndex = nextIndex++;
-        const start = chunkIndex * uploadChunkSize;
-        const bytes = await readChunk(start, Math.min(start + uploadChunkSize, size));
-        const body = jsonPost({
-          uploadId, chunkIndex, totalChunks, dataBase64: encodeChunkBase64(bytes),
-          ...(mode && mode !== 'transcribe' ? { mode } : {}),
-        });
-        for (let attempt = 0; !failed; attempt++) {
-          try {
-            await request('/upload/chunk', '上传试卷分片', body, 25_000, UPLOAD_BASE_URL);
-            break;
-          } catch (error) {
-            if (!isRetryableApiError(error) || attempt === 3) throw error;
-            if (!failed) await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
-          }
-        }
+        await uploadChunk(nextIndex++);
       }
     } catch (error) {
       failed = true;
@@ -411,8 +431,10 @@ async function uploadChunksToStaging(
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(4, totalChunks) }, uploadChunks));
+  await uploadChunk(0);
+  await Promise.all(Array.from({ length: Math.min(6, totalChunks - 1) }, uploadChunks));
   return {
+    baseUrl: activeBaseUrl,
     uploadId,
     totalChunks,
     fileName,
@@ -422,13 +444,15 @@ async function uploadChunksToStaging(
 
 async function uploadChunkedPaper(
   size: number,
-  readChunk: (start: number, end: number) => Uint8Array | Promise<Uint8Array>,
+  readChunk: ReadUploadChunk,
   fileName: string,
   mimeType?: string | null,
   options?: UploadOptions,
 ): Promise<JobReceipt> {
   if (size <= 0) throw new Error('所选文件为空，请重新选择');
-  const staged = await uploadChunksToStaging(size, readChunk, fileName, mimeType, options?.mode);
+  const { baseUrl, ...staged } = await uploadChunksToStaging(
+    size, readChunk, fileName, mimeType, options?.mode, trackUploadProgress(size, options?.onProgress),
+  );
   const modePayload = options?.mode && options.mode !== 'transcribe'
     ? { mode: options.mode, mockConfig: options.mockConfig }
     : {};
@@ -436,8 +460,8 @@ async function uploadChunkedPaper(
     '/upload/complete',
     '完成试卷上传',
     jsonPost({ ...staged, ...modePayload }),
-    25_000,
-    UPLOAD_BASE_URL,
+    45_000,
+    baseUrl,
   );
 }
 
@@ -526,7 +550,7 @@ export async function uploadPaperFile({
     body.append('fileName', webName);
     if (uploadMode) body.append('mode', uploadMode);
     if (mockConfigJson) body.append('mockConfig', mockConfigJson);
-    return request<JobReceipt>('/upload', action, { method: 'POST', body }, uploadTimeout, UPLOAD_BASE_URL);
+    return request<JobReceipt>('/upload', action, { method: 'POST', body }, uploadTimeout, BASE_URL);
   }
 
   let sourceFile: File;
@@ -557,7 +581,7 @@ export async function uploadPaperFile({
           if (uploadMode) parameters.mode = uploadMode;
           if (mockConfigJson) parameters.mockConfig = mockConfigJson;
           const cookie = await getSessionCookie();
-          task = new UploadTask(uploadFile, `${UPLOAD_BASE_URL}/api/papers/upload`, {
+          task = new UploadTask(uploadFile, `${preferredUploadBaseUrl()}/api/papers/upload`, {
             httpMethod: 'POST',
             uploadType: UploadType.MULTIPART,
             fieldName: 'file',
@@ -592,7 +616,7 @@ export async function uploadPaperFile({
   });
   if (!bytes.length) throw new Error('所选文件为空，请重新选择');
   if (bytes.length > maxUploadSize) throw new Error('试卷文件超过 62.5 MiB');
-  return uploadChunkedPaper(bytes.length, (start, end) => bytes.subarray(start, end), safeName, mimeType, options);
+  return uploadChunkedPaper(bytes.length, (start, end) => bytes.slice(start, end), safeName, mimeType, options);
 }
 
 export async function uploadPaperFiles(
@@ -606,12 +630,16 @@ export async function uploadPaperFiles(
   if (files.length > 30) throw new Error('单次最多上传 30 个文件');
 
   let totalBytes = 0;
-  const descriptors: { uploadId: string; totalChunks: number; fileName: string; mimeType?: string }[] = [];
+  const sources: { file: Blob | File; size: number; fileName: string; mimeType?: string | null }[] = [];
   for (const [index, item] of files.entries()) {
     const safeName = normalizeUploadFileName(item.name, item.mimeType, `试卷_${index + 1}`);
+    let file: Blob | File;
+    let size: number;
+    let fileName = safeName;
+    let mimeType = item.mimeType;
     if (Platform.OS === 'web') {
       const readAction = '读取试卷文件';
-      const blob = await withTimeout(readAction, 15_000, async (signal) => {
+      file = await withTimeout(readAction, 15_000, async (signal) => {
         try {
           const response = await fetch(item.uri, { signal });
           if (response.ok) return await response.blob();
@@ -620,34 +648,42 @@ export async function uploadPaperFiles(
         }
         throw new Error(`读取文件 ${safeName} 失败，请重新选择`);
       });
-      if (!blob.size) throw new Error(`文件 ${safeName} 为空，请重新选择`);
-      totalBytes += blob.size;
-      if (totalBytes > maxUploadSize) throw new Error('多文件总大小超过 62.5 MiB');
-      descriptors.push(await uploadChunksToStaging(
-        blob.size,
-        async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()),
-        normalizeUploadFileName(safeName, item.mimeType || blob.type),
-        item.mimeType || blob.type,
-        options?.mode,
-      ));
+      size = file.size;
+      mimeType = item.mimeType || file.type;
+      fileName = normalizeUploadFileName(safeName, mimeType);
     } else {
-      let bytes: Uint8Array;
       try {
-        bytes = await new File(item.uri).bytes();
+        file = new File(item.uri);
+        size = file.size;
       } catch (error) {
         throw toTransportError('读取试卷文件', error);
       }
-      if (!bytes.length) throw new Error(`文件 ${safeName} 为空，请重新选择`);
-      totalBytes += bytes.length;
-      if (totalBytes > maxUploadSize) throw new Error('多文件总大小超过 62.5 MiB');
-      descriptors.push(await uploadChunksToStaging(
-        bytes.length,
-        (start, end) => bytes.subarray(start, end),
-        safeName,
-        item.mimeType,
-        options?.mode,
-      ));
     }
+    if (!size) throw new Error(`文件 ${safeName} 为空，请重新选择`);
+    totalBytes += size;
+    if (totalBytes > maxUploadSize) throw new Error('多文件总大小超过 62.5 MiB');
+    sources.push({ file, size, fileName, mimeType });
+  }
+
+  const onChunkUploaded = trackUploadProgress(totalBytes, options?.onProgress);
+  const descriptors: { uploadId: string; totalChunks: number; fileName: string; mimeType?: string }[] = [];
+  let activeBaseUrl = preferredUploadBaseUrl();
+  for (const { file, size, fileName, mimeType } of sources) {
+    let readChunk: ReadUploadChunk;
+    if ('uri' in file) {
+      const bytes = await file.bytes().catch(error => {
+        throw toTransportError('读取试卷文件', error);
+      });
+      if (bytes.length !== size) throw new Error(`文件 ${fileName} 已变更，请重新选择`);
+      readChunk = (start, end) => bytes.slice(start, end);
+    } else {
+      readChunk = async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer());
+    }
+    const { baseUrl, ...descriptor } = await uploadChunksToStaging(
+      size, readChunk, fileName, mimeType, options?.mode, onChunkUploaded, activeBaseUrl,
+    );
+    activeBaseUrl = baseUrl;
+    descriptors.push(descriptor);
   }
 
   const compositeName = `${descriptors[0].fileName.replace(/\.[^.]+$/, '')} 等 ${files.length} 个文件`;
@@ -658,8 +694,8 @@ export async function uploadPaperFiles(
     '/upload/complete',
     '完成多文件上传',
     jsonPost({ files: descriptors, fileName: compositeName, ...modePayload }),
-    25_000,
-    UPLOAD_BASE_URL,
+    45_000,
+    activeBaseUrl,
   );
 }
 
@@ -667,8 +703,13 @@ export function uploadPaperText(text: string, options?: UploadOptions): Promise<
   const modePayload = options?.mode && options.mode !== 'transcribe'
     ? { mode: options.mode, mockConfig: options.mockConfig }
     : {};
+  let textBaseUrl = preferredUploadBaseUrl();
   let init = jsonPost({ text, ...modePayload });
-  const send = () => request<JobReceipt>('/upload', '上传试卷文本', init, 60_000, UPLOAD_BASE_URL);
+  const send = () => request<JobReceipt>('/upload', '上传试卷文本', init, 60_000, textBaseUrl)
+    .catch((error: unknown) => {
+      if (textBaseUrl !== BASE_URL && error instanceof TransportError) textBaseUrl = BASE_URL;
+      throw error;
+    });
   return retryTransient(async () => {
     try {
       return await send();
@@ -732,7 +773,7 @@ export async function fetchJobStatus(jobId: string): Promise<JobState> {
 
 function requestPaperDetail(path: string) {
   const action = '加载试卷详情';
-  return request<PaperDetail>(path, action, undefined, 8_000, UPLOAD_BASE_URL)
+  return request<PaperDetail>(path, action, undefined, 8_000)
     .catch(() => request<PaperDetail>(path, action, undefined, 45_000));
 }
 

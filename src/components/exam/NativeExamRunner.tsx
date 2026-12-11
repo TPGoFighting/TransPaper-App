@@ -115,6 +115,10 @@ function normalizeBlankAnswer(value: string) {
   return value.replace(/\u3000/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function isCorrectSubjectiveGrade(grade: SubjectiveGrade, points: number, tolerance = 0): boolean {
+  return points === 0 ? grade.missingPoints?.length === 0 : grade.score >= points - tolerance;
+}
+
 function tryLocalBlankGrade(question: Question, answer: string): SubjectiveGrade | undefined {
   if (question.type !== 'fill-blank' || question.answerUnconfirmed) return undefined;
   if (question.blanks?.length) {
@@ -867,7 +871,7 @@ export function NativeExamRunner({
       const wasAllEvaluated = !reviewing && gradableQuestions.length > 0 && gradableQuestions.every((item) =>
         isPracticeQuestionEvaluated(item, currentProgress.answers, currentSession.practiceGrades, currentProgress.pendingMultipleChoices),
       );
-      const isCorrect = graded.score >= question.points - 0.01;
+      const isCorrect = isCorrectSubjectiveGrade(graded, question.points, 0.01);
       const wasWrong = currentProgress.wrongIds.includes(question.id);
       const resolved = resolveWrongQuestionProgress(
         currentProgress.wrongIds,
@@ -943,7 +947,7 @@ export function NativeExamRunner({
       const graded = await requestGrade(question, answer, passageContent);
       if (!mounted.current) return;
       commitPracticeGrade(graded, answer);
-      const tone = graded.score >= question.points
+      const tone = isCorrectSubjectiveGrade(graded, question.points)
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Warning;
       void Haptics.notificationAsync(tone).catch(() => {});
@@ -991,7 +995,7 @@ export function NativeExamRunner({
             if (cachedGrade) {
               nextGrades[item.id] = cachedGrade;
               totalScore += cachedGrade.score;
-              if (cachedGrade.score >= item.points) correct.add(item.id);
+              if (isCorrectSubjectiveGrade(cachedGrade, item.points)) correct.add(item.id);
             } else {
               pendingSubjective.push({ item, response, cacheKey });
             }
@@ -1014,7 +1018,7 @@ export function NativeExamRunner({
               gradedCacheRef.current.set(task.cacheKey, itemGrade);
               nextGrades[task.item.id] = itemGrade;
               totalScore += itemGrade.score;
-              if (itemGrade.score >= task.item.points) correct.add(task.item.id);
+              if (isCorrectSubjectiveGrade(itemGrade, task.item.points)) correct.add(task.item.id);
               completed += 1;
               setGradingProgress({ done: completed, total: pendingSubjective.length });
             }
@@ -1148,7 +1152,7 @@ export function NativeExamRunner({
     else if (isChoiceAnswer(item)) status = isCorrectChoice(item, response) ? 'correct' : 'wrong';
     else {
       const scored = grades?.[item.id];
-      if (scored) status = scored.score >= item.points ? 'correct' : 'wrong';
+      if (scored) status = isCorrectSubjectiveGrade(scored, item.points) ? 'correct' : 'wrong';
       else status = !examMode && wrongIdSet.has(item.id) ? 'wrong' : 'answered';
     }
     return { id: item.id, starred: starredSet.has(item.id), status };
